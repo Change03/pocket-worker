@@ -1,0 +1,17 @@
+{
+  "name": "pocket-worker-relay",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22.12.0" },
+  "scripts": {
+    "dev": "wrangler dev --local",
+    "test": "node --test test/*.test.js",
+    "deploy": "wrangler deploy"
+  },
+  "devDependencies": {
+    "miniflare": "4.20260504.0",
+    "wrangler": "4.88.0",
+    "ws": "8.18.0"
+  }
+}

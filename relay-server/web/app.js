@@ -1,0 +1,187 @@
+import { strings } from "./i18n.js";
+import { nextActivePoll } from "./poll-policy.js";
+
+const $ = id => document.getElementById(id);
+const terminal = new Set(["DONE", "FAILED", "CANCELLED", "EXPIRED", "OUTCOME_UNKNOWN"]);
+const states = ["QUEUED","RUNNING","PENDING_APPROVAL","PENDING_INPUT","REAUTH_REQUIRED","DEVICE_LOCKED","CANCEL_REQUESTED","DONE","FAILED","CANCELLED","EXPIRED","OUTCOME_UNKNOWN"];
+const read = (store, key) => { try { return store.getItem(key); } catch { return null; } };
+const save = (store, key, value) => { try { if (value == null) store.removeItem(key); else store.setItem(key,value); } catch {} };
+let lang = read(localStorage,"pw-lang") || (navigator.language.toLowerCase().startsWith("ko") ? "ko" : "en");
+let data, selected = "", socket, timer, failures = 0, refreshing, pendingStatus, offset = 0;
+let jobs = new Map(), busy = new Set(), phrase = "", enabled = false;
+const lastSeen = new Map();
+let activeTimer, polling = false, readGate = new AbortController(), retryAt = 0, pollErrors = 0;
+const approvalControls = new Map();
+const t = key => strings[lang][key];
+const stateName = state => t("states").split("|")[states.indexOf(state)] || state;
+const local = value => new Date(value).toLocaleTimeString(lang,{hour:"2-digit",minute:"2-digit"});
+const duration = millis => { const seconds = Math.max(0, Math.ceil(millis/1000)); return [Math.floor(seconds/3600),Math.floor(seconds/60)%60,seconds%60].map(n=>String(n).padStart(2,"0")).join(":"); };
+const node = (tag, text, cls) => { const el = document.createElement(tag); if(text != null) el.textContent = text; if(cls)el.className=cls; return el; };
+const say = text => { $("notice").textContent = text; $("notice").hidden = !text; };
+const isIos = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+const aTicket = value => /^\d{6}(?:\.[\w-]{20,80})?$/.test(value);
+const fromQR = new URLSearchParams(location.hash.slice(1)).get("pair");
+if (fromQR && aTicket(fromQR)) { save(sessionStorage,"pw-pair",fromQR); history.replaceState(null,"",location.pathname); }
+$("code").value = read(sessionStorage,"pw-pair") || "";
+$("pair").open = !!$("code").value;
+$("dismiss").onclick = () => { save(localStorage,"pw-ios","1"); $("ios").hidden=true; };
+function translate() {
+  document.documentElement.lang=lang;
+  document.querySelectorAll("[data-t]").forEach(el=>el.textContent=t(el.dataset.t));
+  $("lang").textContent=lang==="en"?"한국어":"English";
+  $("lang").lang=lang==="en"?"ko":"en";
+  $("loginlink").href="/web/login?lang="+lang;
+  $("ios").hidden=!isIos || read(localStorage,"pw-ios")==="1";
+  if(data)render();
+}
+$("lang").onclick=()=>{lang=lang==="en"?"ko":"en";save(localStorage,"pw-lang",lang);say("");translate();};
+function stop() { clearTimeout(timer);clearTimeout(activeTimer);readGate.abort();readGate=new AbortController();pendingStatus=null; if(socket){const old=socket;socket=null;old.onclose=null;old.close();} }
+function signedOut() { stop();enabled=false;data=null;jobs.clear();$("desk").hidden=true;$("live").hidden=true;$("logout").hidden=true;$("login").hidden=false; }
+async function api(path, body, retry=true) {
+  const r=await fetch(path,{method:body===undefined?"GET":"POST",signal:body===undefined?readGate.signal:undefined,credentials:"same-origin",cache:"no-store",headers:body===undefined?{}:{"Content-Type":"application/json"},body:body===undefined?undefined:JSON.stringify(body)});
+  if(r.status===401 && retry) {
+    if(!refreshing) refreshing=fetch("/web/refresh",{method:"POST",credentials:"same-origin",cache:"no-store"}).finally(()=>refreshing=null);
+    if((await refreshing).ok)return api(path,body,false);
+  }
+  if(r.status===401){signedOut();throw Error(t("privacy"));}
+  if(!r.ok){const d=await r.json().catch(()=>({}));const error=Error(t("error")+" · "+(d.code||r.status));error.retryAfterMs=1000*(Number(r.headers.get("Retry-After"))||0);throw error;}
+  return r.status===204 ? null : r.json();
+}
+const run = async action => { try {await action();} catch(e){if(e.name!=="AbortError")say(navigator.onLine?e.message:t("offlineMsg"));} };
+$("logout").onclick=()=>run(async()=>{await api("/web/logout",{},false);save(sessionStorage,"pw-pair",null);save(sessionStorage,"pw-draft",null);phrase="";signedOut();say("");});
+async function update() {
+  if(document.hidden)return;
+  if(pendingStatus)return pendingStatus;
+  const gate=readGate;
+  const request=(async()=>{
+    const snapshot=await api("/status");
+    if(gate.signal.aborted || document.hidden)return;
+    data=snapshot;offset=Date.parse(data.server_time)-Date.now();enabled=true;
+    for(const job of snapshot.jobs) merge(job);
+    const listed = new Set(snapshot.jobs.map(j=>j.commandId));
+    for(const [id,j] of jobs) if(!listed.has(id) && Date.parse(j.updatedAt)<=Date.parse(snapshot.server_time)) jobs.delete(id);
+    $("desk").hidden=false;$("live").hidden=false;$("logout").hidden=false;$("login").hidden=true;
+    render();planActive();
+  })();
+  pendingStatus=request;
+  try {return await request;} finally {if(pendingStatus===request)pendingStatus=null;}
+}
+function merge(job) {
+  const prev=jobs.get(job.commandId);
+  if(!prev || Date.parse(job.updatedAt)>=Date.parse(prev.updatedAt)) {jobs.set(job.commandId,job);lastSeen.set(job.commandId,Date.now());}
+  if(jobs.size>32){const old=[...jobs.values()].filter(j=>terminal.has(j.state)).sort((a,b)=>a.updatedAt.localeCompare(b.updatedAt))[0];if(old)jobs.delete(old.commandId);}
+}
+function planActive() {
+  clearTimeout(activeTimer);
+  if(polling || !enabled || !navigator.onLine)return;
+  const next=nextActivePoll(jobs.values(),document.visibilityState,Date.now(),lastSeen);
+  if(!next)return;
+  activeTimer=setTimeout(async()=>{
+    if(document.visibilityState!=="visible" || !enabled)return;
+    polling=true;
+    try {
+      const current=await api("/v1/commands/"+next.id);
+      if(document.visibilityState==="visible"){const changed=jobs.get(next.id)?.updatedAt!==current.updatedAt;merge(current);if(changed){renderJobs();updateSelectedButton();}}
+      pollErrors=0;retryAt=0;
+    } catch(e) {
+      if(e.name!=="AbortError")retryAt=Date.now()+Math.max(e.retryAfterMs||0,Math.min(120000,5000*2**Math.min(pollErrors++,5)));
+    } finally {polling=false;planActive();}
+  },Math.max(next.delay,retryAt-Date.now()));
+}
+function schedule(delay,task){clearTimeout(timer);if(enabled && !document.hidden)timer=setTimeout(()=>run(task),delay);}
+function stream() {
+  if(socket || !enabled || document.hidden)return;
+  const ws=new WebSocket(location.origin.replace(/^http/,"ws")+"/v1/controller/socket");socket=ws;
+  ws.onopen=()=>{if(ws!==socket)return;failures=0;renderLink();schedule(300000,async function refresh(){try{await update();}finally{schedule(300000,refresh);}});};
+  ws.onmessage=e=>{if(ws!==socket)return;try{const msg=JSON.parse(e.data);if(msg.type==="STATUS"){merge(msg.job);renderJobs();if(data) updateSelectedButton();planActive();}}catch{}};
+  ws.onclose=()=>{if(ws!==socket)return;socket=null;renderLink();const delay=Math.min(120000,15000*2**Math.min(failures++,3))*(0.85+Math.random()*.3);
+    schedule(delay,recover);};
+}
+async function recover(){try{await update();stream();}catch(e){if(enabled)schedule(60000,recover);throw e;}}
+function renderLink() {
+  const live=socket?.readyState===WebSocket.OPEN;
+  $("live").textContent=t(live?"live":"retry");$("live").className="chip "+(live?"ok":"warn");
+}
+function control(label, op, cls="") {
+  const b=node("button",label,cls);b.type="button";
+  b.onclick=()=>run(async()=>{b.disabled=true;try{await op();}finally{b.disabled=false;tick();}});return b;
+}
+function updateSelectedButton() {
+  const device=data?.devices.find(d=>d.deviceId===selected);
+  $("send").disabled=!device || device.connection==="offline" || busy.has("command") ||
+    [...jobs.values()].some(j=>j.deviceId===selected && !terminal.has(j.state));
+}
+function render() {
+  renderLink();$("devices").replaceChildren();
+  if(!data.devices.some(d=>d.deviceId===selected))selected=data.devices[0]?.deviceId || "";
+  if(!data.devices.length){$("devices").append(node("p",t("empty"),"muted"));$("pair").open=true;}
+  else {
+    const select=node("select");select.setAttribute("aria-label",t("select"));
+    data.devices.forEach(d=>{const option=node("option",d.displayName+" · "+t(d.connection));option.value=d.deviceId;select.append(option);});
+    select.value=selected;select.onchange=()=>{selected=select.value;renderJobs();updateSelectedButton();};$("devices").append(select);
+  }
+  $("phrase").textContent=phrase?t("pending")+" · "+phrase:"";
+  const meters=$("meters");meters.replaceChildren();
+  for(const [key,label] of [["daily_requests","requests"],["daily_sqlite_writes","writes"]]){
+    const percent=data.estimated_percent[key],box=node("div",null,"meter");
+    box.append(node("div",t(label)+" · "+data[key].toLocaleString(lang)+" / "+data.limits[key].toLocaleString(lang)+" · "+percent+"%"));
+    const bar=node("progress");bar.max=100;bar.value=Math.min(100,percent);bar.setAttribute("aria-label",t(label));box.append(bar);meters.append(box);
+  }
+  $("calls").textContent=data.daily_gpt_calls.toLocaleString(lang);updateSelectedButton();renderJobs();tick();
+}
+function decision(job,p,answer){
+  return async()=>{
+    if(busy.has(p.approvalId) || Date.parse(p.expiresAt)<=Date.now()+offset)return;
+    busy.add(p.approvalId);tick();
+    try{await api("/v1/commands/"+job.commandId+"/approvals/"+p.approvalId,{decision:answer,observationId:p.observationId,actionDigest:p.actionDigest});await update();}
+    finally{busy.delete(p.approvalId);tick();}
+  };
+}
+function renderJobs() {
+  const top=$("approvals"), list=$("jobs");
+  const answers=new Map([...list.querySelectorAll("input[data-question]")].map(i=>[i.dataset.question,i.value]));
+  top.replaceChildren();list.replaceChildren();approvalControls.clear();
+  const ordered=[...jobs.values()].sort((a,b)=>b.updatedAt.localeCompare(a.updatedAt));
+  for(const j of ordered){
+    const p=j.pendingApproval;
+    if(j.state==="PENDING_APPROVAL" && p) {
+      const card=node("section",null,"review"), actions=node("div",null,"actions"), expiry=node("small");
+      card.append(node("h2",t("review")),node("small",data?.devices.find(d=>d.deviceId===j.deviceId)?.displayName || j.deviceId),node("p",j.display_status),node("p",p.summary),node("p",t("button")+" · "+(p.button_label||t("untitled"))));
+      const yes=control(t("approve"),decision(j,p,"APPROVE")), no=control(t("deny"),decision(j,p,"DENY"),"danger");
+      actions.append(yes,no);card.append(expiry,actions);top.append(card);approvalControls.set(p.approvalId,{p,yes,no,expiry});
+    }
+    if(j.deviceId!==selected)continue;
+    const box=node("article",null,"job"), events=node("div",null,"events");
+    box.append(node("h3",stateName(j.state)+" · "+j.commandId.slice(0,8)));
+    for(const h of (j.history||[]).slice(-48).reverse()){
+      const e=node("div",null,"event");e.append(node("small",t("step")+" "+h.step+" · "+local(h.at)+" · "+duration(h.elapsed_ms||0)),node("p",h.display_status || stateName(h.state)));events.append(e);
+    }
+    if(j.result)box.append(node("p",j.result));
+    if(j.pendingQuestion){const q=j.pendingQuestion,i=node("input");i.dataset.question=q.questionId;i.value=answers.get(q.questionId)||"";i.maxLength=500;i.setAttribute("aria-label",t("answer"));
+      box.append(node("p",q.prompt),i,control(t("reply"),async()=>{if(i.value.trim()){await api("/v1/commands/"+j.commandId+"/questions/"+q.questionId,{answer:i.value.trim()});await update();}}));}
+    if(!terminal.has(j.state))box.append(control(t("cancel"),async()=>{await api("/v1/commands/"+j.commandId+"/cancel",{});await update();},"ghost"));
+    box.append(events);const details=node("details");details.append(node("summary",t("logs")),node("pre",JSON.stringify({state:j.state,step:j.step,commandId:j.commandId},null,2)));box.append(details);list.append(box);
+  }
+  if(!list.children.length)list.append(node("p",t("nojobs"),"muted"));tick();
+}
+function tick(){
+  if(!data || document.hidden)return;const now=Date.now()+offset;
+  const reset=Date.parse(data.reset_at_utc);
+  $("reset").textContent=t("reset")+" · "+new Date(reset).toLocaleString(lang,{month:"short",day:"numeric",hour:"2-digit",minute:"2-digit"})+" ("+t("local")+", 00:00 UTC) · "+duration(reset-now);
+  for(const [id,{p,yes,no,expiry}] of approvalControls){const remaining=Date.parse(p.expiresAt)-now;yes.disabled=no.disabled=remaining<=0||busy.has(id);expiry.textContent=t("expires")+" · "+duration(remaining);}
+}
+$("pairform").onsubmit=e=>{e.preventDefault();run(async()=>{const value=$("code").value.trim();if(!aTicket(value))throw Error(t("pairLabel"));
+  const res=await api("/controller/pairings/claim",value.length===6?{code:value}:{ticket:value});phrase=res.phrase;save(sessionStorage,"pw-pair",null);$("code").value="";await update();});};
+$("commandform").onsubmit=e=>{e.preventDefault();if($("send").disabled)return;run(async()=>{
+  const goal=$("goal").value.trim();if(!goal)return;busy.add("command");updateSelectedButton();
+  try{let draft=JSON.parse(read(sessionStorage,"pw-draft")||"null");if(!draft || draft.deviceId!==selected || draft.goal!==goal || draft.language!==lang)draft={requestId:crypto.randomUUID(),goal,deviceId:selected,language:lang};
+    save(sessionStorage,"pw-draft",JSON.stringify(draft));await api("/v1/commands",draft);save(sessionStorage,"pw-draft",null);$("goal").value="";say(t("submitted"));await update();
+  }finally{busy.delete("command");updateSelectedButton();}
+});};
+$("refresh").onclick=()=>run(update);
+document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="hidden")stop();else if(enabled)run(recover);});
+window.addEventListener("online",()=>{if(enabled)run(recover);});window.addEventListener("offline",()=>{stop();renderLink();say(t("offlineMsg"));});
+setInterval(tick,1000);
+translate();
+run(async()=>{try{await update();stream();}catch(e){if(!$("login").hidden || e.message!==t("privacy"))throw e;}});
+if("serviceWorker" in navigator)navigator.serviceWorker.register("/sw.js").catch(()=>{});

@@ -1,0 +1,354 @@
+import { DurableObject } from "cloudflare:workers";
+import { Usage, nextReset } from "./usage.js";
+import { DAY, JOB_LIFETIME, TERMINAL, Fault, bodyText, check, failure, fields, id, json, parse, string } from "./common.js";
+
+const REPORT_STATES = ["RUNNING", "PENDING_APPROVAL", "PENDING_INPUT", "DEVICE_LOCKED", "REAUTH_REQUIRED",
+  "DONE", "FAILED", "CANCELLED", "OUTCOME_UNKNOWN"];
+const receipt = job => json({ commandId: job.id }, 202);
+const iso = value => new Date(value).toISOString();
+
+const phrase = (job,en,ko) => job.language === "ko" ? ko : en;
+function transition(job, state, summary, now, display = summary) {
+  const elapsed = Math.max(0, now - (job.updated || now));
+  job.state = state;
+  job.summary = summary;
+  job.updated = now;
+  job.display_status = display.slice(0,180);
+  job.history.push({ state, step: job.step, at: now, elapsed_ms: elapsed, display_status: job.display_status });
+  job.history = job.history.slice(-48);
+}
+
+function status(job, now) {
+  const result = { commandId: job.id, deviceId: job.deviceId, state: job.state, step: job.step,
+    summary: job.summary, display_status: job.display_status || job.summary, language: job.language || "en", updatedAt: iso(job.updated), history: job.history };
+  if (job.state === "PENDING_APPROVAL") result.pendingApproval = job.pending;
+  if (job.state === "PENDING_INPUT") result.pendingQuestion = job.pending;
+  if (job.state === "DONE") result.result = job.result;
+  if (!TERMINAL.has(job.state)) result.retryAfterSeconds = now - job.updated < 60_000 ? 15 : 60;
+  return result;
+}
+
+function due(job) {
+  if (TERMINAL.has(job.state)) return job.updated + DAY;
+  const expires = job.pending?.expiresAt || job.control?.expiresAt;
+  return Math.min(job.deadline, expires ? Date.parse(expires) : Infinity);
+}
+
+export class OwnerRelay extends DurableObject {
+  constructor(ctx, env) {
+    super(ctx, env);
+    this.meter = new Usage(ctx.storage);
+    this.sql = this.meter.sql;
+    this.ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
+    if (!this.sql.exec("SELECT name FROM sqlite_master WHERE name='jobs'").toArray().length) {
+      ctx.storage.transactionSync(() => {
+        this.sql.exec("CREATE TABLE devices (id TEXT PRIMARY KEY, name TEXT NOT NULL, generation TEXT NOT NULL)");
+        this.sql.exec("CREATE TABLE jobs (id TEXT PRIMARY KEY, request_id TEXT UNIQUE NOT NULL, device TEXT NOT NULL, active INTEGER NOT NULL, due INTEGER NOT NULL, data TEXT NOT NULL)");
+        this.sql.exec("CREATE INDEX jobs_due ON jobs(due)");
+        this.sql.exec("CREATE UNIQUE INDEX active_job ON jobs(device) WHERE active=1");
+      });
+    }
+    if (!this.sql.exec("PRAGMA table_info(devices)").toArray().some(column => column.name === "last_active")) {
+      this.sql.exec("ALTER TABLE devices ADD COLUMN last_active INTEGER");
+    }
+  }
+
+  one(query, ...args) { return this.sql.exec(query, ...args).toArray()[0]; }
+
+  async ensureAlarm(time) {
+    const current = await this.ctx.storage.getAlarm();
+    if (current === null || time < current) await this.meter.setAlarm(time);
+  }
+
+  write(job) {
+    this.sql.exec("INSERT INTO jobs VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET active=excluded.active,due=excluded.due,data=excluded.data",
+      job.id, job.requestId, job.deviceId, Number(!TERMINAL.has(job.state)), due(job), JSON.stringify(job));
+  }
+
+  async save(job) {
+    await this.ensureAlarm(due(job));
+    this.write(job);
+    this.notifyControllers(job);
+  }
+
+  notifyControllers(job) {
+    for (const ws of this.ctx.getWebSockets("controllers")) {
+      if (ws.deserializeAttachment()?.exp <= Date.now()) { ws.close(1008, "session expired"); continue; }
+      if (ws.readyState === 1) {
+        try { ws.send(JSON.stringify({type:"STATUS",job:status(job,Date.now())})); }
+        catch { ws.close(1011,"delivery interrupted"); }
+      }
+    }
+  }
+
+  expire(row, now) {
+    if (!row) return null;
+    const job = JSON.parse(row.data);
+    if (row.due > now) return job;
+    if (!row.active || row.due + DAY <= now) {
+      this.sql.exec("DELETE FROM jobs WHERE id=?", job.id);
+      return null;
+    }
+    const waitingForApproval = job.state === "PENDING_APPROVAL" || job.control?.type === "APPROVAL_DECISION";
+    job.pending = job.control = null;
+    transition(job, "EXPIRED", phrase(job,"The job or approval expired.","작업 또는 응답 기한이 지났습니다."), row.due);
+    this.write(job);
+    this.notifyControllers(job);
+    if (waitingForApproval) {
+      const ws=this.socket(job.deviceId);
+      if (ws) try { ws.send(JSON.stringify({type:"CANCEL",commandId:job.id,reason:"APPROVAL_EXPIRED"})); } catch { ws.close(1011,"delivery interrupted"); }
+    }
+    return job;
+  }
+
+  async alarm() {
+    await this.ctx.blockConcurrencyWhile(() => this.meter.event("alarm_invocations", async () => {
+      const now = Date.now();
+      const batch = this.sql.exec("SELECT * FROM jobs WHERE due<=? ORDER BY due LIMIT 64", now).toArray();
+      for (const row of batch) this.expire(row, now);
+      const next = this.one("SELECT due FROM jobs ORDER BY due LIMIT 1");
+      if (next) await this.ensureAlarm(Math.max(now + 1000, next.due));
+    }));
+  }
+
+  socket(device) {
+    return this.ctx.getWebSockets(device).find(s => s.readyState === 1 && s.deserializeAttachment()?.exp > Date.now());
+  }
+
+  deliver(job, initial = false) {
+    const ws = this.socket(job.deviceId);
+    if (!ws) return;
+    let message = job.control;
+    if (!message && job.state === "QUEUED") message = { type: "COMMAND", goal: job.goal, language: job.language || "en" };
+    if (!message && initial) message = { type: "RESUME", state: job.state };
+    if (message) {
+      try { ws.send(JSON.stringify({ ...message, commandId: job.id, seq: job.seq, step: job.step, deadline: iso(job.deadline) })); }
+      catch { ws.close(1011, "delivery interrupted"); }
+    }
+  }
+
+  attach(device, generation, exp) {
+    check(this.one("SELECT id FROM devices WHERE id=? AND generation=?", device, generation), 403, "DEVICE_REVOKED");
+    const previous = this.ctx.getWebSockets(device);
+    const [client, server] = Object.values(new WebSocketPair());
+    this.ctx.acceptWebSocket(server, [device]);
+    server.serializeAttachment({ device, generation, exp, lastActive: Date.now() });
+    for (const old of previous) old.close(4001, "session replaced");
+    const job = this.expire(this.one("SELECT * FROM jobs WHERE active=1 AND device=?", device), Date.now());
+    if (job) this.deliver(job, true);
+    return new Response(null, { status: 101, webSocket: client });
+  }
+
+  async create(data, now) {
+    fields(data, ["requestId", "deviceId", "goal", "language"]);
+    const language = data.language ?? "en";
+    check(["en","ko"].includes(language),400,"INVALID_LANGUAGE");
+    const requestId = id(data.requestId), deviceId = id(data.deviceId), goal = string(data.goal, 2000);
+    const prior = this.expire(this.one("SELECT * FROM jobs WHERE request_id=?", requestId), now);
+    if (prior) {
+      check(prior.deviceId === deviceId && prior.goal === goal && (prior.language || "en") === language, 409, "REQUEST_ID_CONFLICT");
+      return receipt(prior);
+    }
+    check(this.one("SELECT id FROM devices WHERE id=?", deviceId), 404, "NOT_FOUND");
+    check(this.socket(deviceId), 409, "DEVICE_OFFLINE");
+    const active = this.expire(this.one("SELECT * FROM jobs WHERE active=1 AND device=?", deviceId), now);
+    check(!active || TERMINAL.has(active.state), 409, "DEVICE_BUSY");
+    const job = { id: crypto.randomUUID(), requestId, deviceId, goal, language, deadline: now + JOB_LIFETIME,
+      step: 0, seq: 0, history: [], decisions: [], pending: null, control: null };
+    transition(job, "QUEUED", phrase(job,"Waiting for the worker.","공기계 전달 대기"), now);
+    await this.save(job);
+    this.deliver(job);
+    return receipt(job);
+  }
+
+  async decide(job, kind, interaction, data, now) {
+    const approval = kind === "approvals";
+    fields(data, approval ? ["decision", "observationId", "actionDigest"] : ["answer"]);
+    if (approval) {
+      check(["APPROVE", "DENY"].includes(data.decision), 400, "INVALID_DECISION");
+      id(data.observationId);
+      check(/^[a-f0-9]{64}$/.test(data.actionDigest), 400, "INVALID_DIGEST");
+    } else string(data.answer, 500);
+    const value = approval ? [data.decision, data.observationId, data.actionDigest] : [data.answer];
+    const recorded = job.decisions.find(x => x.id === interaction && x.kind === kind);
+    if (recorded) {
+      check(JSON.stringify(recorded.value) === JSON.stringify(value), 409, "DECISION_CONFLICT");
+      return receipt(job);
+    }
+    check(job.state !== "EXPIRED", 410, "EXPIRED");
+    const p = job.pending;
+    check(job.state === (approval ? "PENDING_APPROVAL" : "PENDING_INPUT") &&
+      p?.[approval ? "approvalId" : "questionId"] === interaction, 409, "STALE_INTERACTION");
+    if (approval) check(p.observationId === data.observationId && p.actionDigest === data.actionDigest, 409, "STALE_OBSERVATION");
+    job.decisions.push({ id: interaction, kind, value });
+    job.pending = null;
+    job.control = { type: approval ? "APPROVAL_DECISION" : "INPUT_ANSWER", ...p, ...data };
+    if (approval && data.decision === "DENY") {
+      transition(job, "CANCELLED", phrase(job,"You declined this action.","사용자가 거절했습니다."), now);
+    } else {
+      transition(job, "RUNNING", phrase(job,"Sending your decision to the worker.","사용자 응답을 공기계에 전달합니다."), now);
+    }
+    await this.save(job);
+    this.deliver(job);
+    return receipt(job);
+  }
+
+  async fetch(request) {
+    let data;
+    try {
+      if (request.method === "POST") {
+        const raw = await bodyText(request);
+        data = raw ? parse(raw) : {};
+      }
+    } catch (e) { return failure(e); }
+    const route = new URL(request.url).pathname;
+    if (route === "/internal/usage" || route === "/v1/usage") return json(this.meter.snapshot());
+    return this.ctx.blockConcurrencyWhile(() => this.meter.event(route.startsWith("/internal/") ? null : "daily_requests", async () => {
+      try {
+        const path = new URL(request.url).pathname;
+        const now = Date.now();
+        if (path === "/internal/check-device") return json({}, this.one("SELECT id FROM devices WHERE id=? AND generation=?", data.deviceId, data.generation) ? 200 : 403);
+        if (path === "/internal/enroll") {
+          this.sql.exec("INSERT INTO devices(id,name,generation) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,generation=excluded.generation",
+            id(data.deviceId), string(data.name, 80), id(data.generation));
+          return json({ ok: true });
+        }
+        if (path === "/v1/worker/socket") return this.attach(request.headers.get("X-Device"), request.headers.get("X-Generation"), Number(request.headers.get("X-Expires")));
+        if (path === "/status") {
+          const device = request.headers.get("X-Device");
+          if (device) check(this.one("SELECT id FROM devices WHERE id=? AND generation=?", device, request.headers.get("X-Generation")),403,"DEVICE_REVOKED");
+          const rows = device ? this.sql.exec("SELECT * FROM devices WHERE id=?",device) : this.sql.exec("SELECT * FROM devices ORDER BY name");
+          const devices = rows.toArray().map(row => {
+            const socket = this.socket(row.id);
+            const last = socket?.deserializeAttachment()?.lastActive || row.last_active;
+            return {deviceId:row.id, displayName:row.name, connection:!socket ? "offline" : last && now-last>=60000 ? "hibernating" : "online",
+              last_activity_at:last ? iso(last) : null};
+          });
+          const jobs = (device ? this.sql.exec("SELECT * FROM jobs WHERE device=? ORDER BY active DESC,due DESC LIMIT 8",device)
+            : this.sql.exec("SELECT * FROM jobs ORDER BY active DESC,due DESC LIMIT 16")).toArray()
+            .map(r=>this.expire(r,now)).filter(Boolean).map(j=>status(j,now));
+          const usage = this.meter.snapshot(now), reset = nextReset(usage.day);
+          const percent = n => Math.round(n / 100000 * 10000) / 100;
+          return json({...usage, scope:"owner", server_time:iso(now), reset_at_utc:reset, seconds_until_reset:Math.ceil((Date.parse(reset)-now)/1000),
+            limits:{daily_requests:100000,daily_sqlite_writes:100000}, estimated_percent:{daily_requests:percent(usage.daily_requests),daily_sqlite_writes:percent(usage.daily_sqlite_writes)}, devices,jobs});
+        }
+        if (path === "/v1/controller/socket") {
+          const older = this.ctx.getWebSockets("controllers");
+          if (older.length >= 4) older[0].close(4001,"session replaced");
+          const [client, server] = Object.values(new WebSocketPair());
+          this.ctx.acceptWebSocket(server,["controllers"]);
+          server.serializeAttachment({controller:true,exp:Number(request.headers.get("X-Expires"))});
+          for (const r of this.sql.exec("SELECT * FROM jobs ORDER BY active DESC,due DESC LIMIT 12").toArray().reverse()) {
+            const job = this.expire(r,now);
+            if (job) server.send(JSON.stringify({type:"STATUS",job:status(job,now)}));
+          }
+          return new Response(null,{status:101,webSocket:client});
+        }
+        if (path === "/v1/devices") return json({ devices: this.sql.exec("SELECT id,name FROM devices ORDER BY id").toArray()
+          .map(d => ({ deviceId: d.id, displayName: d.name, online: !!this.socket(d.id) })) });
+        if (path.startsWith("/v1/devices/")) {
+          const device = id(path.split("/")[3]);
+          this.sql.exec("DELETE FROM devices WHERE id=?", device);
+          for (const ws of this.ctx.getWebSockets(device)) ws.close(1008, "device revoked");
+          const active = this.expire(this.one("SELECT * FROM jobs WHERE active=1 AND device=?", device), now);
+          if (active && !TERMINAL.has(active.state)) {
+            active.control = active.pending = null;
+            transition(active, "CANCELLED", phrase(active,"Device disconnected.","기기 연결 해제"), now);
+            await this.save(active);
+          }
+          return json({ ok: true });
+        }
+        if (path === "/v1/commands") return await this.create(data, now);
+        const [, , , command, kind, interaction] = path.split("/");
+        const job = this.expire(this.one("SELECT * FROM jobs WHERE id=?", id(command)), now);
+        check(job, 404, "NOT_FOUND");
+        if (!kind) return json(status(job, now));
+        if (kind === "cancel") {
+          if (!TERMINAL.has(job.state) && job.state !== "CANCEL_REQUESTED") {
+            job.pending = null;
+            job.control = { type: "CANCEL" };
+            transition(job, "CANCEL_REQUESTED", phrase(job,"Stop requested.","중지 요청"), now);
+            await this.save(job);
+            this.deliver(job);
+          }
+          return receipt(job);
+        }
+        return await this.decide(job, kind, id(interaction), data, now);
+      } catch (e) { return failure(e); }
+    }));
+  }
+
+  async webSocketMessage(ws, frame) {
+    await this.ctx.blockConcurrencyWhile(() => this.meter.event("websocket_messages", async () => {
+      try {
+        const peer = ws.deserializeAttachment(), now = Date.now();
+        if (!peer || peer.controller || peer.exp <= now || this.socket(peer.device) !== ws) { ws.close(1008, "session unavailable"); return; }
+        check(typeof frame === "string" && frame.length <= 24_576 && new TextEncoder().encode(frame).length <= 24_576, 413, "FRAME_SIZE");
+        const e = parse(frame);
+        ws.serializeAttachment({...peer,lastActive:now});
+        if (e.type === "MODEL_CALL") {
+          fields(e, ["type", "commandId", "callId"]);
+          const job = this.expire(this.one("SELECT * FROM jobs WHERE id=?", id(e.commandId)), now);
+          check(job?.deviceId === peer.device && ["QUEUED","RUNNING"].includes(job.state), 409, "NOT_RUNNING");
+          const call = id(e.callId);
+          job.calls ||= [];
+          if (!job.calls.includes(call)) {
+            check(job.calls.length < 40, 429, "CALL_LIMIT");
+            job.calls.push(call);
+            await this.save(job);
+            this.meter.delta.daily_gpt_calls++;
+          }
+          ws.send(JSON.stringify({ type:"MODEL_CALL_ACK", commandId:job.id, callId:call }));
+          return;
+        }
+        fields(e, ["type", "commandId", "seq", "state", "step", "summary", "display_status", "result", "pending"]);
+        check(e.type === "REPORT", 400, "UNKNOWN_FRAME");
+        const job = this.expire(this.one("SELECT * FROM jobs WHERE id=?", id(e.commandId)), now);
+        check(job?.deviceId === peer.device, 404, "NOT_FOUND");
+        check(Number.isInteger(e.seq) && e.seq >= 1 && e.seq <= 64, 400, "INVALID_SEQUENCE");
+        if (e.seq === job.seq + 1 && !TERMINAL.has(job.state)) {
+          check(REPORT_STATES.includes(e.state) && Number.isInteger(e.step) && e.step >= job.step && e.step <= 20, 400, "INVALID_PROGRESS");
+          const blocked = ["PENDING_APPROVAL", "PENDING_INPUT", "CANCEL_REQUESTED"].includes(job.state);
+          check(!blocked || ["FAILED", "CANCELLED", "OUTCOME_UNKNOWN"].includes(e.state), 409, "HUMAN_RESPONSE_REQUIRED");
+          const summary = string(e.summary, 1000);
+          let pending = null, result;
+          if (e.state === "PENDING_APPROVAL" || e.state === "PENDING_INPUT") {
+            const p = e.pending;
+            if (e.state === "PENDING_APPROVAL") {
+              fields(p, ["approvalId", "observationId", "actionDigest", "summary", "button_label"]);
+              check(typeof p.actionDigest === "string" && /^[0-9a-f]{64}$/.test(p.actionDigest), 400, "INVALID_DIGEST");
+              pending = { approvalId: id(p.approvalId), observationId: id(p.observationId), actionDigest: p.actionDigest, summary: string(p.summary, 600) };
+              if (p.button_label !== undefined) pending.button_label = string(p.button_label,120);
+            } else {
+              fields(p, ["questionId", "prompt"]);
+              pending = { questionId: id(p.questionId), prompt: string(p.prompt, 500) };
+            }
+            const interaction = pending.approvalId || pending.questionId;
+            check(!job.decisions.some(x => x.id === interaction), 409, "INTERACTION_REUSED");
+            pending.expiresAt = iso(Math.min(job.deadline, now + (pending.approvalId ? 180_000 : 300_000)));
+          } else check(e.pending === undefined, 400, "UNEXPECTED_PENDING");
+          if (e.state === "DONE") result = string(e.result, 4000);
+          else check(e.result === undefined, 400, "UNEXPECTED_RESULT");
+          Object.assign(job, { pending, control: null, result, step: e.step, seq: e.seq });
+          transition(job, e.state, summary, now, e.display_status === undefined ? summary : string(e.display_status,180));
+          await this.save(job);
+        } else check(e.seq <= job.seq, 409, "OUT_OF_SEQUENCE");
+        ws.send(JSON.stringify({ type: "ACK", commandId: job.id, seq: job.seq, state: job.state }));
+      } catch (e) {
+        if (!(e instanceof Fault)) throw e;
+        ws.send(JSON.stringify({ type: "ERROR", code: e.code }));
+      }
+    }));
+  }
+
+  async webSocketClose(ws, code, reason, wasClean) {
+    const peer = ws.deserializeAttachment();
+    if (peer?.device) await this.ctx.blockConcurrencyWhile(() => this.meter.event(null, () => {
+      if (!this.socket(peer.device)) this.sql.exec("UPDATE devices SET last_active=? WHERE id=? AND generation=?",peer.lastActive || Date.now(),peer.device,peer.generation);
+    }));
+    if (wasClean && code !== 1005 && code !== 1006 && code !== 1015) ws.close(code, reason);
+    else ws.close();
+  }
+
+  webSocketError(ws) { ws.close(1011, "transport error"); }
+}

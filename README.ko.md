@@ -1,0 +1,127 @@
+[English](README.md) | [한국어](README.ko.md)
+
+# Pocket Worker
+
+**iPhone·Android·PC에서 명령하고, Android 공기계에서 실행합니다.**
+
+| 역할 | 지원 플랫폼 | 사용 방법 |
+| --- | --- | --- |
+| 컨트롤러 | iPhone·iPad | Safari 또는 홈 화면에 추가한 PWA |
+| 컨트롤러 | Android | 모바일 웹·PWA 또는 APK의 원래 폰 모드 |
+| 컨트롤러 | PC | 데스크톱 브라우저 |
+| 컨트롤러 | ChatGPT 앱·웹 | Relay와 연결한 Custom GPT Actions |
+| Worker | **Android 10 이상 공기계 필요** | 접근성 서비스를 사용자가 켠 APK |
+| 선택적 비전 | Android 11 이상 | 소유자가 허용한 화면 캡처 |
+
+[웹 컨트롤러 열기](https://pocket-worker-relay.pocket-43cc40f1fb.workers.dev/) · [서명된 APK 받기](https://github.com/Change03/pocket-worker/releases) · [GPT Actions용 OpenAPI](https://pocket-worker-relay.pocket-43cc40f1fb.workers.dev/openapi.yaml)
+
+## iPhone 또는 PC에서 시작하기
+
+1. Android 공기계에 APK를 설치하고 **공기계 초기 설정**에서 접근성 → 배터리 설정 → 모델 로그인 → 페어링을 진행한다. 배터리 최적화 제외는 선택 사항이다.
+2. 원래 폰 카메라로 공기계 QR을 읽거나 위 웹 컨트롤러를 열고 로그인한다. 6자리 코드를 입력할 수도 있다. 두 기기의 확인 문구가 같으면 공기계에서 승인한다.
+3. 공기계에서 허용할 앱을 고르고 세션을 시작한다. 컨트롤러의 **새로고침**을 누르고 기기를 선택해 명령을 보낸다. 승인 카드에는 실제 버튼명과 대상·금액이 표시된다.
+4. iOS에서는 Safari의 **공유 → 홈 화면에 추가**로 설치한다. 설치형 PWA에서 로그인 세션을 새로 만들 수 있다. iOS가 페이지를 정지한 동안 도착한 승인·결과는 다시 열었을 때 확인한다.
+
+웹은 브라우저 언어를 따르며 상단 버튼으로 전환한다. Android는 시스템·English·한국어를 지원한다. 명령을 만들 때 선택한 언어가 모델의 타임라인과 승인 설명에 적용된다.
+
+## 일일 대시보드
+
+웹·Android 모두 `GET /status`로 소유자 Object의 요청, SQLite 쓰기, ChatGPT·OpenAI 호출 시도와 다음 UTC 자정을 조회한다. 기기 전용 토큰은 자신의 기기와 작업만 조회한다. 무료 한도 사용률은 이 소유자의 관측치로 계산한다. 60초 이상 업무 메시지가 없는 열린 소켓은 **절전 대기 · 유휴 추정**으로 표시한다. 실행·승인 대기 상태에서 화면이 보이고 푸시가 2.5초간 없을 때만 작업을 보완 조회한다. 백그라운드에서는 조회를 멈추고 복귀하면 한 번 갱신한다.
+
+작업 중에는 화면 상단 정지 버튼으로 세션을 끝낼 수 있다. 앱이 전면에서 유휴 상태로 60초간 있으면 저밝기 대기 화면에 배터리 잔량·온도와 충전 보호 안내가 표시된다. 정지와 승인 거절은 공기계에서 이미 완료된 외부 동작을 되돌리지 않는다. [화면 구성과 응답 예시](docs/controller-design.ko.md) · [운영 가이드](relay-server/protocol.md)
+
+## 두 폰 연결하기
+
+1. 두 폰에 APK를 설치한다. 이 저장소에서 만든 APK에는 위 Relay 주소가 들어 있다. 자체 배포했다면 두 폰에 같은 HTTPS 주소를 저장한다.
+2. 원래 폰에서 **원래 폰 → Relay 로그인**을 누른다. 개인 배포는 운영자의 **개인 Relay 연결 키**로 로그인한다. 운영자가 OpenAI Identity 클라이언트를 등록한 배포에는 브라우저에 **ChatGPT로 계속**도 표시된다.
+3. 공기계에서 **새 페어링 코드**를 누른다. 원래 폰에서 6자리 코드를 입력하거나 QR을 스캔하고 **기기 연결**을 누른다. 양쪽 확인 문구가 같으면 공기계에서 **이 원래 폰과 연결**을 누른다. 코드는 5분간 유효하다.
+4. 공기계에서 모델을 연결한다. **ChatGPT → ChatGPT로 로그인**은 시스템 브라우저에서 해당 계정의 플랜 사용 권한을 받는다. **OpenAI API / Gemini**는 기기 소유자의 키와 그 계정에서 사용할 수 있는 모델 ID를 입력하고 저장한다.
+5. 공기계에서 제어할 앱을 고르고 **접근성 설정 열기 → 설치된 앱/서비스 → Pocket Worker 기기 제어**를 켠다. 앱으로 돌아와 화면 정보 전송·조작 범위를 확인하고 **공기계 세션 시작**을 누른다. 네이버·쿠팡·카카오톡 또는 **설치한 다른 앱**에서 직접 선택한다. 이 APK 자체와 시스템 설정 앱은 목록에서 제외된다. 스크린샷 전송은 별도 선택이다.
+6. 원래 폰에서 **기기 새로고침 → 온라인 공기계 선택 → 명령 보내기**를 누른다. 백그라운드에서도 승인 요청과 결과를 받으려면 **ChatGPT 명령도 실시간 알림 받기**를 켜고 알림을 허용한다. 세션은 앱이나 상시 알림에서 중지할 수 있다.
+
+계정 로그인이 필요한 대상 앱은 공기계에서 직접 로그인한다. 비밀번호·인증번호·CAPTCHA 화면은 소유자가 처리한다. 최초 확인은 검색처럼 외부 효과가 없는 작업으로 시작한다.
+
+## 원래 폰의 ChatGPT에서 연결하기
+
+Relay가 배포되어 있고 공기계 페어링을 마친 후의 절차다. GPT 만들기는 웹 편집기에서 진행하며, 생성·사용 자격은 계정과 워크스페이스 설정에 따른다. [GPT 만들기](https://help.openai.com/en/articles/8554397-creating-and-editing-gpts)
+
+1. 웹 GPT 편집기의 **Actions → Import from URL**에 위 **GPT Actions 가져오기용 OpenAPI** 링크를 넣는다. 내용 붙여넣기에는 [openapi.yaml](relay-server/openapi.yaml)을 사용한다.
+2. 인증을 **OAuth**로 선택한다. 운영자가 제공한 GPT client ID와 secret을 넣는다. 운영 Relay의 인증 URL은 `https://pocket-worker-relay.pocket-43cc40f1fb.workers.dev/oauth/authorize`, 토큰 URL은 같은 도메인의 `/oauth/token`이다. scope는 `devices.read commands.read commands.write approvals.write`이다.
+3. 편집기에 표시된 **정확한 콜백 URL**을 복사한다. Relay의 GPT 설정 화면에 개인 Relay 연결 키와 콜백을 입력해 등록한다. [운영 Relay의 GPT 설정](https://pocket-worker-relay.pocket-43cc40f1fb.workers.dev/setup/gpt)
+4. GPT 지침에는 “사용자가 요청한 기기에서만 명령을 실행한다. 작업 ID를 보관하고 상태를 조회한다. 승인 요청에는 앱·대상·금액 또는 수신인을 보여 주고 해당 동작에 대한 사용자의 명시적 결정을 받는다”를 넣는다.
+5. 원래 폰의 ChatGPT에서 “내 공기계 목록 보여줘”라고 요청한다. 최초 1회 Relay에 로그인한 뒤, 검색을 맡기고 “방금 작업 결과 보여줘”로 조회한다.
+
+Actions는 장시간 열린 요청을 유지하기 어려워 서버가 `202`와 작업 ID를 먼저 반환한다. 열린 대화에서는 `getCommand`로 상태를 읽고, 닫힌 대화의 알림은 원래 폰 APK가 받는다. 민감 동작의 승인·거절 Action에는 `x-openai-isConsequential`을 설정했다. [Actions 인증](https://developers.openai.com/api/docs/actions/authentication) · [시간 제한과 확인 동작](https://developers.openai.com/api/docs/actions/production)
+
+## 실행 구조
+
+```mermaid
+flowchart LR
+    P["iPhone · Android · PC 브라우저/PWA"] <-->|"HTTPS / 상태 WSS"| R
+    G["원래 폰 · ChatGPT Actions"] -->|"사용자별 OAuth / HTTPS"| R
+    C["원래 폰 · Controller APK"] <-->|"HTTPS / 상태 알림 WSS"| R
+    R["Cloudflare Worker"] --> O["소유자별 SQLite Durable Object"]
+    R --> P["OAuth 및 페어링 Registry"]
+    W["공기계 · Worker APK"] <-->|"기기 Bearer / WSS"| O
+    W -->|"선택한 앱의 관찰값"| L["ChatGPT 플랜 / OpenAI API / Gemini"]
+    L -->|"단일 JSON 액션"| W
+    W <-->|"UI 트리·제스처·선택적 캡처"| A["네이버 · 쿠팡 · 카카오톡"]
+```
+
+공기계가 외부로 WebSocket을 연다. 공유기 포트 포워딩과 상시 PC가 필요하지 않다. 한 소유자의 여러 공기계는 같은 Object에서 기기 ID로 구분한다. 명령 조회와 소유권 확인을 한 번에 처리하고, 다른 소유자의 요청은 다른 SQLite 데이터베이스로 라우팅한다. [중계 프로토콜과 무료 한도](relay-server/protocol.md)
+
+공기계는 관찰 → 모델 제안 → 로컬 검증 → 실행 → 보고 순서로 최대 20스텝을 수행한다. 매 단계마다 작업 언어에 맞는 `display_status`, 시각, 경과 시간을 기록한다. 민감한 클릭·입력·화면 이동은 실행 전에 멈춘다. 승인은 특정 작업·단계·화면·동작에 묶이고 최대 180초 또는 남은 작업 기한까지 유효하다. 공기계가 클릭 직전에 실제 노드와 원문 버튼명을 다시 읽는다. 화면·금액·버튼명이 바뀌면 작업을 취소한다. 정지 알약은 기존 접근성 권한의 `TYPE_ACCESSIBILITY_OVERLAY`를 사용한다. 터치 직후 결과가 불확실하면 `OUTCOME_UNKNOWN`으로 중단한다.
+
+### GPT 로그인과 API 키
+
+공기계의 `ChatGptPlanProvider`는 공식 OSS 로그인 흐름, PKCE, 127.0.0.1 콜백, 검증된 ID 토큰과 플랜 사용 동의를 사용한다. 발급받은 모델 실행 토큰으로 공기계가 직접 Responses API를 호출한다. 사용 가능한 모델은 해당 계정의 카탈로그에서 가져온다. 적용 대상은 지원되는 계정과 로컬 실행 프로젝트 등 공식 연동 자격에 따른다. 원래 폰에 기기 제어권을 주는 **Relay OAuth**는 별도 권한이다. [플랜 연동 자격](https://developers.openai.com/siwc/quickstart) · [OSS 로그인](https://developers.openai.com/siwc/token-sharing-open-source/sign-in) · [모델 호출](https://developers.openai.com/siwc/token-sharing-open-source/models-and-inference)
+
+이 구현은 ChatGPT WebView 쿠키나 DOM을 수집하지 않는다. OpenAI 이용약관에는 출력의 자동 추출 제한이 있으며, 모바일 인증 가이드는 시스템 브라우저를 지정한다. 독립 Controller에 **ChatGPT로 계속**을 제공하려면 운영자가 해당 Identity 클라이언트의 등록과 리디렉션 설정을 마쳐야 한다. 개인 키 모드와 공식 플랜 모드의 비용·한도는 각 제공자 계정에 적용된다. [모바일 로그인](https://developers.openai.com/siwc/native-mobile) · [OpenAI 이용약관](https://openai.com/policies/terms-of-use/) · [플랜 연동 약관](https://openai.com/policies/sign-in-with-chatgpt-terms/)
+
+### 공기계 운영
+
+- Android 10(API 29) 이상에서 UI 트리를 쓴다. Android 11(API 30)부터 선택적 비전을 지원하고, API 34부터 창 단위 캡처를 사용한다. 노출되지 않는 뷰·라벨이 없는 버튼·보안 화면에서는 직접 조작이 필요할 수 있다. [Android 접근성 서비스](https://developer.android.com/guide/topics/ui/accessibility/service)
+- 공기계의 **장시간 운영 설정**에서 디스플레이와 배터리 최적화 설정을 열 수 있다. 충전 중 화면 켜짐이 필요하면 기기 개발자 옵션의 해당 항목을 선택한다. 보안 잠금이 걸리면 현장에서 잠금을 해제한다. 부분 웨이크록은 작업 중 최대 15분으로 제한한다. 장시간 연결 지속 여부는 제조사 절전 정책과 네트워크에 영향을 받는다. [포그라운드 서비스](https://developer.android.com/develop/background-work/services/fgs/service-types) · [Keyguard](https://developer.android.com/reference/android/app/KeyguardManager)
+- API 키·토큰은 공기계의 Android Keystore 키로 암호화한다. 비전 이미지는 선택한 모델에만 보내며 Relay SQLite에는 저장하지 않는다. 승인 화면과 작업 결과는 원래 폰에서 확인할 수 있도록 Relay에 제한된 기간 저장한다.
+- 이 저장소의 배포 방식은 직접 설치 APK다. Google Play는 일반 앱이 접근성 API로 자율적으로 행동을 계획·실행하는 용도를 제한한다. 이 앱은 `isAccessibilityTool=false`로 선언한다. [Google Play 정책](https://support.google.com/googleplay/android-developer/answer/10964491)
+
+## 개발·검증
+
+| 위치 | 내용 |
+| --- | --- |
+| [android-agent](android-agent/) | Kotlin DSL, Compose, Coroutines, OkHttp, Gradle Wrapper |
+| [core/accessibility](android-agent/app/src/main/java/dev/pocketworker/agent/core/accessibility/) | 화면 트리, 노드 클릭·텍스트·제스처·비전 |
+| [core/llm](android-agent/app/src/main/java/dev/pocketworker/agent/core/llm/) · [core/agent](android-agent/app/src/main/java/dev/pocketworker/agent/core/agent/) | 제공자와 실행·승인 루프 |
+| [core/network](android-agent/app/src/main/java/dev/pocketworker/agent/core/network/) · [ui](android-agent/app/src/main/java/dev/pocketworker/agent/ui/) | 인증·페어링·백오프·알림과 두 기기의 화면 |
+| [relay-server](relay-server/) | Cloudflare Worker, SQLite Objects, OAuth, OpenAPI, 로컬 통합 테스트 |
+| [개발 프롬프트](docs/implementation-prompt.ko.md) | 재사용할 수 있는 요구사항과 단계별 완료 조건 |
+
+Android Studio에서 `android-agent`를 연다. JDK 17 또는 21, Android SDK Platform 36.1, Build Tools 36.0.0이 필요하다. Windows에서 다음을 실행한다.
+
+```powershell
+cd android-agent
+.\gradlew.bat :app:assembleDebug :app:testDebugUnitTest
+```
+
+macOS·Linux에서는 `./gradlew`를 사용한다. APK는 `app/build/outputs/apk/debug/app-debug.apk`에 생성된다. 자체 Relay를 기본값으로 넣으려면 `-PpocketWorkerRelayUrl=https://YOUR-WORKER.workers.dev`를 추가한다. 에뮬레이터에서 승인·거절·화면 변경·20스텝 계측 검사는 `:app:connectedDebugAndroidTest`로 실행한다. 승인 테스트는 모의 모델과 화면을 사용한다. 별도 검증용 에뮬레이터에서 실제 네이티브 입력·클릭·스크롤도 검사하려면 디버그 APK와 androidTest APK를 `-PpocketWorkerInstrumentFixture=true`로 빌드·설치하고 접근성 서비스 활성화 후 계측 테스트를 실행한다. 검증용 앱은 릴리스 APK의 기본 목록에서 제외된다.
+
+Relay는 Node 22.12 이상에서 실행한다.
+
+```sh
+cd relay-server
+npm ci
+npm test
+npm run dev
+```
+
+`npm test`는 임의의 루프백 포트에서 `wrangler dev --local`을 띄우고 임시 SQLite와 임의의 테스트 키를 쓴다. 테스트 전용 상태 조정 경로는 `test/wrangler.jsonc`에서만 빌드된다. 자체 서버의 비밀키·배포·사용량 확인 절차는 [Relay 운영 문서](relay-server/protocol.md)에 있다.
+
+### 베타 검증 범위
+
+로컬 Wrangler에서 인증·페어링·소유자 격리·자동 pong·일일 카운터·UTC 자정·승인 만료와 SQLite 정리를 검사한다. Android 테스트는 재연결 정책, 거절·중복·만료 승인, 변경된 버튼·화면, 20단계 상한을 다룬다. 전용 에뮬레이터에서 실제 입력 필드·버튼·스크롤을 접근성 서비스로 조작했다. 모바일 WebKit·Chromium에서 QR 링크·페어링과 Relay 승인을 검사했다. 실물 iPhone 홈 화면 설치, 사용자 모델 계정 추론, 서드파티 앱 계정 및 24시간 연속 운영은 해당 기기에서 확인해야 한다.
+
+## 라이선스·후원·면책
+
+프로젝트는 GNU Affero General Public License v3.0 only로 제공한다. Gradle Wrapper에는 기존 Apache-2.0이 적용된다. 후원 템플릿에 실제 GitHub Sponsors 계정, Buy Me a Coffee 계정 또는 직접 후원 링크를 넣으면 활성화할 수 있다. [프로젝트 라이선스](LICENSE) · [제3자 고지](NOTICE) · [후원 템플릿](.github/FUNDING.yml)
+
+자신이 관리하는 기기·계정을 대상으로 하는 개인 연구 및 자동화 프로젝트다. 대상 앱과 모델 제공자의 이용약관을 지키고, 외부 효과가 있는 동작을 승인하기 전에 대상과 금액을 확인해야 한다. 실행 결과에 대한 책임은 사용자에게 있다.

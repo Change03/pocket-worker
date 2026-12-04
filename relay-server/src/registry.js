@@ -1,0 +1,252 @@
+import { DurableObject } from "cloudflare:workers";
+import { Usage, addUsage } from "./usage.js";
+import { browserSession, WEB_CLIENT } from "./browser-session.js";
+import { DAY, SCOPES, Fault, bearer, bodyText, check, digest, failure, fields, id, json, open, parse, random, seal, string, unb64 } from "./common.js";
+
+const ISSUER = "https://auth.openai.com";
+const CLIENT = "pocket-worker-android";
+const PAGE_HEADERS = { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store",
+  "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+  "Referrer-Policy": "same-origin", "X-Content-Type-Options": "nosniff" };
+const redirect = (location, cookie) => new Response(null, { status: 302, headers: {
+  Location: String(location), "Cache-Control": "no-store", ...(cookie ? { "Set-Cookie": cookie } : {}) } });
+const cookie = key => "pw_flow=" + key + "; HttpOnly; Secure; SameSite=Lax; Path=/oauth; Max-Age=600";
+const html = content => "<!doctype html><html lang=ko><meta charset=utf-8><meta name=viewport content='width=device-width, initial-scale=1'><title>Pocket Worker</title><style>body{font:17px/1.6 system-ui;max-width:30rem;margin:10vh auto;padding:1.5rem;color:#14282a}label,input,button,a{display:block;margin:.8rem 0}input,button{font:inherit;padding:.6rem}a{color:#006558}</style><main><h1>Pocket Worker</h1>" + content + "</main></html>";
+
+async function identity(token, expectedAudience, nonce) {
+  try {
+    const [h, b, s] = token.split(".");
+    const header = JSON.parse(new TextDecoder().decode(unb64(h)));
+    const claims = JSON.parse(new TextDecoder().decode(unb64(b)));
+    check(header.alg === "RS256" && typeof header.kid === "string", 401, "BAD_ID_TOKEN");
+    const keys = await (await fetch(ISSUER + "/.well-known/jwks.json")).json();
+    const jwk = keys.keys.find(k => k.kid === header.kid && k.kty === "RSA");
+    const key = await crypto.subtle.importKey("jwk", jwk, { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["verify"]);
+    const valid = await crypto.subtle.verify("RSASSA-PKCS1-v1_5", key, unb64(s), new TextEncoder().encode(h + "." + b));
+    const audiences = Array.isArray(claims.aud) ? claims.aud : [claims.aud];
+    check(valid && claims.iss === ISSUER && claims.nonce === nonce && typeof claims.sub === "string" &&
+      audiences.includes(expectedAudience) && (audiences.length === 1 || claims.azp === expectedAudience) &&
+      Number.isFinite(claims.exp) && claims.exp * 1000 > Date.now(), 401, "BAD_ID_TOKEN");
+    return { owner: await digest(ISSUER + "|" + claims.sub), label: String(claims.name || "ChatGPT 사용자").slice(0, 80) };
+  } catch { throw new Fault(401, "IDENTITY_VERIFICATION_FAILED"); }
+}
+
+export class Registry extends DurableObject {
+  constructor(ctx, env) {
+    super(ctx, env);
+    this.meter = new Usage(ctx.storage);
+    this.sql = this.meter.sql;
+    this.sql.exec("CREATE TABLE IF NOT EXISTS owners(id TEXT PRIMARY KEY)");
+    this.sql.exec("CREATE TABLE IF NOT EXISTS settings(k TEXT PRIMARY KEY,v TEXT NOT NULL)");
+    this.sql.exec("CREATE TABLE IF NOT EXISTS temp(k TEXT PRIMARY KEY,v TEXT NOT NULL,due INTEGER NOT NULL)");
+    this.sql.exec("CREATE INDEX IF NOT EXISTS temp_due ON temp(due)");
+  }
+
+  get(k) {
+    const row = this.sql.exec("SELECT v FROM temp WHERE k=? AND due>?", k, Date.now()).toArray()[0];
+    return row ? JSON.parse(row.v) : null;
+  }
+  drop(k) { this.sql.exec("DELETE FROM temp WHERE k=?", k); }
+
+  async put(k, value, due) {
+    const a = await this.ctx.storage.getAlarm();
+    if (a === null || due < a) await this.meter.setAlarm(due);
+    this.sql.exec("INSERT OR REPLACE INTO temp VALUES (?,?,?)", k, JSON.stringify(value), due);
+  }
+
+  async alarm() {
+    await this.ctx.blockConcurrencyWhile(() => this.meter.event("alarm_invocations", async () => {
+    this.sql.exec("DELETE FROM temp WHERE k IN (SELECT k FROM temp WHERE due<=? ORDER BY due LIMIT 128)", Date.now());
+    const first = this.sql.exec("SELECT due FROM temp ORDER BY due LIMIT 1").toArray()[0];
+    if (first) await this.meter.setAlarm(Math.max(Date.now() + 1000, first.due));
+    }));
+  }
+
+  async limit(key, count) {
+    const bucket = Math.floor(Date.now() / 60_000);
+    const k = "rate:" + bucket + ":" + await digest(key);
+    const hits = this.get(k) || 0;
+    check(hits < count, 429, "TRY_LATER");
+    await this.put(k, hits + 1, (bucket + 1) * 60_000);
+  }
+
+  async fetch(request) {
+    try {
+      const url = new URL(request.url);
+      if (url.pathname === "/internal/count-rejected") return this.ctx.blockConcurrencyWhile(() => this.meter.event("daily_requests", () => json({})));
+      if (url.pathname === "/admin/usage") {
+        const after = url.searchParams.get("after") || "";
+        const all = this.sql.exec("SELECT id FROM owners WHERE id>? ORDER BY id LIMIT 21", after).toArray();
+        const total = this.meter.snapshot();
+        if (after) for (const k of Object.keys(total)) if (k !== "day") total[k] = 0;
+        const batch = all.slice(0,20);
+        for (const owner of batch) {
+          const res = await this.env.OWNERS.getByName(owner.id).fetch("https://relay.internal/internal/usage");
+          addUsage(total, await res.json());
+        }
+        return json({ ...total, nextCursor: all.length > 20 ? batch.at(-1).id : null });
+      }
+      const raw = request.method === "POST" ? await bodyText(request, 12_288) : "";
+      return await this.ctx.blockConcurrencyWhile(() => this.meter.event("daily_requests", async () => {
+        try {
+          const url = new URL(request.url), path = url.pathname;
+          const ip = request.headers.get("X-Peer") || "local";
+          if (path.startsWith("/web/")) return await browserSession(this, request, url, ip);
+          if (path === "/setup/gpt") {
+            if (request.method === "GET") return new Response(html("<p>GPT 편집기에서 표시한 콜백 주소를 이 Relay에 등록합니다.</p><form method=post><label>개인 Relay 연결 키<input name=key type=password required></label><label>GPT 콜백 URL<input name=callback type=url required></label><button>콜백 등록</button></form>"),{headers:PAGE_HEADERS});
+            check(request.method === "POST" && request.headers.get("Origin") === url.origin,403,"ORIGIN");
+            await this.limit("gpt-setup:" + ip,5);
+            const form = new URLSearchParams(raw);
+            check(this.env.OWNER_SETUP_KEY?.length >= 24 && await digest(form.get("key") || "") === await digest(this.env.OWNER_SETUP_KEY),401,"LOGIN_FAILED");
+            const target = form.get("callback") || "";
+            check(/^https:\/\/(?:chatgpt\.com|chat\.openai\.com)\/aip\/g-[a-zA-Z0-9_-]{1,100}\/oauth\/callback$/.test(target),400,"INVALID_GPT_CALLBACK");
+            this.sql.exec("INSERT OR REPLACE INTO settings VALUES('gpt_callback',?)",target);
+            return new Response(html("<p>GPT 콜백을 등록했습니다. GPT 편집기로 돌아가세요.</p>"),{headers:PAGE_HEADERS});
+          }
+          if (path.startsWith("/oauth/")) return await this.oauth(request, url, new URLSearchParams(raw), ip);
+          const data = raw ? parse(raw) : {};
+          if (path === "/device/pairings" && request.method === "POST") {
+            fields(data, ["name"]);
+            await this.limit("start:" + ip, 5);
+            let code;
+            do { code = String(crypto.getRandomValues(new Uint32Array(1))[0] % 1_000_000).padStart(6, "0"); } while (this.get("p:" + code));
+            const pairingId = code + "." + random(), secret = random(), ticket = code + "." + random();
+            const p = { pairingId, name: string(data.name, 80), proof: await digest(secret), ticket: await digest(ticket),
+              deviceId: crypto.randomUUID(), generation: crypto.randomUUID(), expires: Date.now() + 300_000 };
+            await this.put("p:" + code, p, p.expires);
+            return json({ pairingId, secret, code, ticket, expiresAt: new Date(p.expires).toISOString() }, 201);
+          }
+          if (path === "/controller/pairings/claim" && request.method === "POST") {
+            const owner = await open(this.env, "controller", bearer(request));
+            check(owner.scopes.includes("commands.write"), 403, "SCOPE");
+            await this.limit("claim:" + ip, 6);
+            await this.limit("owner:" + owner.owner, 6);
+            fields(data, ["code", "ticket"]);
+            const value = string(data.ticket || data.code, 100), code = value.split(".")[0];
+            const p = this.get("p:" + code);
+            check(/^\d{6}$/.test(code) && p && (!data.ticket || await digest(value) === p.ticket) &&
+              (!p.owner || p.owner === owner.owner), 404, "PAIRING_UNAVAILABLE");
+            if (!p.owner) {
+              Object.assign(p, { owner: owner.owner, label: owner.label, phrase: random().slice(0, 8) });
+              await this.put("p:" + code, p, p.expires);
+            }
+            return json({ deviceId: p.deviceId, name: p.name, phrase: p.phrase });
+          }
+          if (path.startsWith("/device/pairings/")) {
+            const [, , , pairingId, op] = path.split("/"), code = pairingId.split(".")[0];
+            const p = this.get("p:" + code);
+            check(p && p.pairingId === pairingId && await digest(bearer(request)) === p.proof, 404, "PAIRING_UNAVAILABLE");
+            if (!op && request.method === "GET") return json({ state: p.owner ? "CLAIMED" : "WAITING", phrase: p.phrase, owner: p.label });
+            check(op === "confirm" && request.method === "POST" && p.owner, 409, "PAIRING_NOT_CLAIMED");
+            const peer = { owner: p.owner, deviceId: p.deviceId, generation: p.generation };
+            if (!p.confirmed) {
+              const res = await this.env.OWNERS.getByName(p.owner).fetch("https://relay.internal/internal/enroll",
+                { method: "POST", body: JSON.stringify({ ...peer, name: p.name }) });
+              check(res.ok, 503, "ENROLLMENT_FAILED");
+              p.confirmed = true;
+              await this.put("p:" + code, p, p.expires);
+            }
+            return json({ ...peer, access_token: await seal(this.env, "worker", peer, 3600_000),
+              refresh_token: await seal(this.env, "device-refresh", peer, 30 * DAY), expires_in: 3600 });
+          }
+          if (path === "/device/token" && request.method === "POST") {
+            const t = await open(this.env, "device-refresh", bearer(request));
+            const peer = { owner: t.owner, deviceId: t.deviceId, generation: t.generation };
+            const valid = await this.env.OWNERS.getByName(t.owner).fetch("https://relay.internal/internal/check-device",
+              { method: "POST", body: JSON.stringify(peer) });
+            check(valid.ok, 401, "DEVICE_REVOKED");
+            return json({ access_token: await seal(this.env, "worker", peer, 3600_000),
+              refresh_token: await seal(this.env, "device-refresh", peer, 30 * DAY), expires_in: 3600 });
+          }
+          throw new Fault(404, "NOT_FOUND");
+        } catch (e) { return failure(e); }
+      }));
+    } catch (e) { return failure(e); }
+  }
+
+  async oauth(request, url, form, ip) {
+    const path = url.pathname, cfg = this.env;
+    if (path === "/oauth/authorize" && request.method === "GET") {
+      await this.limit("authorize:" + ip, 12);
+      const q = url.searchParams, client = q.get("client_id"), target = q.get("redirect_uri");
+      const native = client === CLIENT;
+      const gptCallback = this.sql.exec("SELECT v FROM settings WHERE k='gpt_callback'").toArray()[0]?.v || cfg.GPT_REDIRECT_URI;
+      const browser = client === WEB_CLIENT;
+      check(browser ? target === url.origin + "/web/callback" : native ? /^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}\/relay-callback$/.test(target) :
+        client && client === cfg.GPT_CLIENT_ID && target === gptCallback && target?.startsWith("https://"), 400, "CLIENT_OR_REDIRECT");
+      const challenge = q.get("code_challenge");
+      check(q.get("response_type") === "code" && q.get("state") && (!(native || browser) || challenge) &&
+        (!challenge || (q.get("code_challenge_method") === "S256" && /^[\w-]{43}$/.test(challenge))), 400, "OAUTH_REQUEST");
+      const scopes = (q.get("scope") || SCOPES.join(" ")).split(" ").filter(Boolean);
+      check(scopes.length && scopes.every(x => SCOPES.includes(x)), 400, "INVALID_SCOPE");
+      const key = random(), flow = { client, target, scopes, state: string(q.get("state"), 1024), challenge, nonce: random(), verifier: random(), until: Date.now() + 600_000 };
+      await this.put("f:" + key, flow, flow.until);
+      const ko = (q.get("ui_locales") || request.headers.get("Accept-Language") || "en").toLowerCase().startsWith("ko");
+      const methods = (cfg.OPENAI_IDENTITY_CLIENT_ID ? "<a href='/oauth/identity'>" + (ko ? "ChatGPT로 계속" : "Continue with ChatGPT") + "</a>" : "") +
+        (cfg.OWNER_SETUP_KEY ? "<form method=post action='/oauth/owner'><label>" + (ko ? "개인 Relay 연결 키" : "Personal relay key") + "<input required type=password name=key autocomplete=current-password></label><button>" + (ko ? "내 기기 제어 허용" : "Connect to my devices") + "</button></form>" : "");
+      check(methods, 503, "LOGIN_NOT_CONFIGURED");
+      return new Response(html("<p>" + (ko ? "이 Relay에 연결한 기기에 명령을 보내고 작업을 승인합니다." : "Send commands and review approvals for the devices paired to this relay.") + "</p>" + methods).replace("<html lang=ko>",ko ? "<html lang=ko>" : "<html lang=en>"),
+        { headers: { ...PAGE_HEADERS, "Set-Cookie": cookie(key) } });
+    }
+    if (path === "/oauth/token" && request.method === "POST") {
+      const basic = request.headers.get("Authorization") || "";
+      let client = form.get("client_id"), secret = form.get("client_secret");
+      if (basic.startsWith("Basic ")) {
+        try { const pair = atob(basic.slice(6)); const cut = pair.indexOf(":"); client = decodeURIComponent(pair.slice(0, cut)); secret = decodeURIComponent(pair.slice(cut + 1)); }
+        catch { throw new Fault(401, "CLIENT_AUTH"); }
+      }
+      check(client === CLIENT || (client && client === cfg.GPT_CLIENT_ID && cfg.GPT_CLIENT_SECRET &&
+        await digest(secret || "") === await digest(cfg.GPT_CLIENT_SECRET)), 401, "CLIENT_AUTH");
+      const refresh = form.get("grant_type") === "refresh_token";
+      check(refresh || form.get("grant_type") === "authorization_code", 400, "UNSUPPORTED_GRANT");
+      const k = (refresh ? "r:" : "c:") + await digest(string(form.get(refresh ? "refresh_token" : "code"), 512));
+      const grant = this.get(k);
+      check(grant && grant.client === client, 401, "INVALID_GRANT");
+      if (!refresh) {
+        check(grant.target === form.get("redirect_uri") && (!grant.challenge ||
+          await digest(string(form.get("code_verifier"), 128, 43)) === grant.challenge), 401, "INVALID_GRANT");
+      }
+      const next = random();
+      const claims = { owner: grant.owner, label: grant.label, scopes: grant.scopes };
+      const access = await seal(cfg, "controller", claims, 3600_000);
+      await this.put("r:" + await digest(next), { ...claims, client }, Date.now() + 30 * DAY);
+      this.drop(k);
+      return json({ token_type: "Bearer", access_token: access, refresh_token: next, expires_in: 3600, scope: grant.scopes.join(" ") });
+    }
+    const key = (request.headers.get("Cookie") || "").match(/(?:^|;\s*)pw_flow=([\w-]+)/)?.[1];
+    const flow = this.get("f:" + key);
+    check(flow, 400, "OAUTH_FLOW_EXPIRED");
+    if (path === "/oauth/identity" && request.method === "GET") {
+      check(cfg.OPENAI_IDENTITY_CLIENT_ID, 503, "IDENTITY_NOT_CONFIGURED");
+      const auth = new URL(ISSUER + "/api/accounts/authorize");
+      auth.search = new URLSearchParams({ client_id: cfg.OPENAI_IDENTITY_CLIENT_ID, redirect_uri: url.origin + "/oauth/callback",
+        response_type: "code", scope: "openid profile email", state: key, nonce: flow.nonce,
+        code_challenge: await digest(flow.verifier), code_challenge_method: "S256" });
+      return redirect(auth);
+    }
+    let owner;
+    if (path === "/oauth/owner" && request.method === "POST") {
+      check(request.headers.get("Origin") === url.origin, 403, "ORIGIN");
+      await this.limit("owner-login:" + ip, 5);
+      check(cfg.OWNER_SETUP_KEY?.length >= 24 && await digest(form.get("key") || "") === await digest(cfg.OWNER_SETUP_KEY), 401, "LOGIN_FAILED");
+      owner = { owner: "self-host-owner", label: "Relay 소유자" };
+    } else if (path === "/oauth/callback" && request.method === "GET") {
+      check(url.searchParams.get("state") === key && url.searchParams.has("code"), 400, "OAUTH_STATE");
+      const body = new URLSearchParams({ grant_type: "authorization_code", code: url.searchParams.get("code"),
+        code_verifier: flow.verifier, client_id: cfg.OPENAI_IDENTITY_CLIENT_ID, redirect_uri: url.origin + path });
+      if (cfg.OPENAI_IDENTITY_CLIENT_SECRET) body.set("client_secret", cfg.OPENAI_IDENTITY_CLIENT_SECRET);
+      const response = await fetch(ISSUER + "/api/accounts/oauth/token", { method: "POST", body });
+      check(response.ok, 401, "IDENTITY_LOGIN_FAILED");
+      owner = await identity((await response.json()).id_token, cfg.OPENAI_IDENTITY_CLIENT_ID, flow.nonce);
+    } else throw new Fault(404, "NOT_FOUND");
+    const code = random();
+    this.sql.exec("INSERT OR IGNORE INTO owners(id) VALUES(?)", owner.owner);
+    await this.put("c:" + await digest(code), { ...owner, client: flow.client, target: flow.target,
+      challenge: flow.challenge, scopes: flow.scopes }, Date.now() + 90_000);
+    this.drop("f:" + key);
+    const target = new URL(flow.target);
+    target.searchParams.set("code", code);
+    target.searchParams.set("state", flow.state);
+    return redirect(target, cookie(""));
+  }
+}

@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#102d2a">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Pocket Worker">
+<title>Pocket Worker</title>
+<link rel="manifest" href="/manifest.json">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="icon" href="/icon-192.png">
+<link rel="stylesheet" href="/style.css">
+<script type="module" src="/app.js"></script>
+</head>
+<body>
+<header><div class="bar"><a class="brand" href="/"><img src="/icon-192.png" alt="" width="38" height="38">Pocket Worker</a><nav><button id="lang" class="bare" lang="ko">한국어</button><button id="logout" class="bare" hidden data-t="logout"></button></nav></div></header>
+<main>
+<aside id="ios" hidden><span data-t="ios"></span><button id="dismiss" class="bare" data-t="dismiss"></button></aside>
+<div class="title"><div><p class="eyebrow" data-t="workspace"></p><h1 data-t="home"></h1></div><span id="live" class="chip" hidden></span></div>
+<p id="notice" role="status" aria-live="polite" hidden></p>
+<section id="login"><div class="loginmark" aria-hidden="true"><img src="/icon-192.png" alt="" width="48" height="48"></div><h2 data-t="connect"></h2><p data-t="intro"></p><a class="button" id="loginlink" href="/web/login" data-t="signin"></a></section>
+<div id="desk" hidden>
+<div id="approvals" aria-live="polite"></div>
+<div class="grid"><div class="stack">
+<section><div class="head"><h2 data-t="workers"></h2><button id="refresh" class="bare" data-t="refresh"></button></div><div id="devices"></div>
+<details id="pair"><summary data-t="pair"></summary><form id="pairform"><label for="code" data-t="pairLabel"></label><input id="code" autocapitalize="off" autocomplete="off" maxlength="120" required><button data-t="pairButton"></button></form><p id="phrase" role="status"></p></details></section>
+<section><h2 data-t="usage"></h2><p class="muted" data-t="scope"></p><div id="meters"></div><div class="metric"><span data-t="calls"></span><strong id="calls">—</strong></div><p id="reset" class="muted"></p></section>
+</div><div class="stack">
+<section><h2 data-t="command"></h2><form id="commandform"><label for="goal" data-t="goal"></label><textarea id="goal" rows="3" maxlength="2000" required></textarea><button id="send" data-t="send"></button></form></section>
+<section><h2 data-t="timeline"></h2><div id="jobs" aria-live="polite"></div></section>
+</div></div></div>
+</main><footer><span>Pocket Worker</span><a href="https://github.com/Change03/pocket-worker" data-t="source"></a></footer>
+</body></html>

@@ -1,0 +1,145 @@
+package dev.pocketworker.agent.ui
+
+import dev.pocketworker.agent.R
+import dev.pocketworker.agent.tr
+import android.Manifest
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import com.journeyapps.barcodescanner.ScanContract
+import com.journeyapps.barcodescanner.ScanOptions
+import dev.pocketworker.agent.core.network.*
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
+import org.json.JSONObject
+import java.util.UUID
+
+@Composable internal fun ControllerScreen(activity: MainActivity,api: RelayApi, visible:Boolean) {
+    val store=api.store; val scope=rememberCoroutineScope()
+    var info by remember { mutableStateOf("") }
+    fun issue(s:String){info=s}
+    var auth by remember {mutableStateOf(store.get("relay.controller").isNotEmpty())}
+    var code by remember {mutableStateOf("")}
+    var phrase by remember {mutableStateOf("")}
+    var devices by remember {mutableStateOf(listOf<JSONObject>())}
+    var selected by remember {mutableStateOf("")}
+    var goal by remember {mutableStateOf("")}
+    var jobId by remember {mutableStateOf(store.get("relay.job"))}
+    var data by remember {mutableStateOf<JSONObject?>(null)}
+    var rev by remember {mutableIntStateOf(0)}
+    var answer by remember {mutableStateOf("")}
+    val watch by ControllerWatchService.active.collectAsState()
+    val connected by ControllerWatchService.connected.collectAsState()
+    var focused by remember {mutableStateOf(activity.intent.getStringExtra("job"))}
+    val push by ControllerWatchService.latest.collectAsState()
+    val connection by ControllerWatchService.notice.collectAsState()
+    val permission=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { if(!it) issue(tr(R.string.notification_permission)) }
+    val scanner=rememberLauncherForActivityResult(ScanContract()) { if(it.contents!=null) code=it.contents }
+    suspend fun refreshDevices() {
+        val arr=api.controller("/v1/devices").getJSONArray("devices")
+        devices=(0 until arr.length()).map(arr::getJSONObject)
+        if(devices.none {it.getString("deviceId")==selected}) selected=devices.firstOrNull()?.getString("deviceId") ?: ""
+    }
+    Section(tr(R.string.controller_connect))
+    OutlinedButton(enabled=api.base.isNotEmpty(),onClick={scope.action(::issue){api.controllerLogin(activity);auth=true;refreshDevices();issue(tr(R.string.relay_signed))}}) {
+        Text(if(auth) tr(R.string.relay_relogin) else tr(R.string.relay_login))
+    }
+    if(!auth) {Text(tr(R.string.relay_intro));if(info.isNotBlank())Text(info);return}
+    RelayDashboard(api,"controller",visible)
+    Field(tr(R.string.pair_code),code,{code=it})
+    Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
+        OutlinedButton(onClick={scanner.launch(ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE).setPrompt(tr(R.string.scan_prompt)).setBeepEnabled(false))}){Text(tr(R.string.scan_qr))}
+        Button(enabled=code.isNotBlank(),onClick={scope.action(::issue){val p=api.claim(code);phrase=p.getString("phrase");issue(tr(R.string.verify_phrase))}}){Text(tr(R.string.pair_device))}
+    }
+    if(phrase.isNotEmpty())Text(tr(R.string.phrase,phrase))
+    LaunchedEffect(auth,api.base) {try{refreshDevices()}catch(e:Exception){issue(e.message?:tr(R.string.fetch_failed))}}
+    Section(tr(R.string.my_devices))
+    OutlinedButton(onClick={scope.action(::issue){refreshDevices()}}){Text(tr(R.string.refresh_devices))}
+    devices.forEach { d -> val id=d.getString("deviceId")
+        FilterChip(selected=id==selected,onClick={selected=id},label={Text(d.getString("displayName")+" · "+if(d.getBoolean("online")) tr(R.string.online) else tr(R.string.offline))})
+    }
+    if(devices.isEmpty()) Text(tr(R.string.refresh_tip))
+    Field(tr(R.string.command_goal),goal,{goal=it})
+    var submitting by remember {mutableStateOf(false)}
+    Button(enabled=selected.isNotBlank() && goal.isNotBlank() && !submitting,onClick={scope.action(::issue){
+        submitting=true
+        try {
+            val saved=JSONObject(store.get("relay.draft","{}"))
+            val request=if(saved.optString("goal")==goal && saved.optString("deviceId")==selected) saved.getString("requestId") else UUID.randomUUID().toString()
+            store.put("relay.draft",JSONObject().put("goal",goal).put("deviceId",selected).put("requestId",request).toString())
+            jobId=api.command(selected,goal,request);focused=jobId;store.put("relay.draft","");data=null;rev++;issue(tr(R.string.command_received))
+        } finally {submitting=false}
+    }}){Text(tr(R.string.send_command))}
+    OutlinedButton(onClick={
+        if (!watch && Build.VERSION.SDK_INT>=33) permission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        activity.toggleService(ControllerWatchService::class.java,!watch)
+    }){Text(if(watch)tr(R.string.stop_watch) else tr(R.string.start_watch))}
+    if(watch && connection.isNotEmpty())Text(connection)
+    LaunchedEffect(push,watch){if(watch && push.isNotEmpty()){val item=JSONObject(push);if(focused==null || focused==item.getString("commandId")){jobId=item.getString("commandId");data=item}}}
+    LaunchedEffect(jobId,visible,connected,rev) {
+        if(!visible || jobId.isEmpty())return@LaunchedEffect
+        var same=0;var snapshot="";var failures=0
+        while(true) {
+            try {
+                val item=api.controller("/v1/commands/"+jobId);data=item;failures=0
+                val state=item.getString("state")
+                if(connected || state !in setOf("QUEUED","RUNNING","CANCEL_REQUESTED")) break
+                val current=item.getString("updatedAt")
+                same=if(current==snapshot) same+1 else 0;snapshot=current
+                delay(NetworkPolicy.poll(same,item.optInt("retryAfterSeconds",15)))
+            } catch(e:CancellationException){throw e}
+            catch(e:Exception) {
+                if(e is HttpFailure && e.status in listOf(400,401,403,404)){issue(e.message?:tr(R.string.poll_end));break}
+                delay(maxOf(15_000L,NetworkPolicy.reconnect(failures++),(e as? HttpFailure)?.retryAfter ?: 0))
+            }
+        }
+    }
+    data?.let { j ->
+        val state=j.getString("state");val route="/v1/commands/"+j.getString("commandId")
+        Section(tr(R.string.job_status))
+        Text(tr(R.string.job_reference,j.getString("deviceId").take(8),j.getString("commandId").take(8)),style=MaterialTheme.typography.labelMedium)
+        Text(stateLabel(state)+" · "+tr(R.string.step_count,j.getInt("step")),color=stateColor(state))
+        Text(j.optString("result",j.optString("display_status",j.getString("summary"))))
+        if(state=="PENDING_APPROVAL") j.optJSONObject("pendingApproval")?.let { p ->
+            val expiry=java.time.Instant.parse(p.getString("expiresAt")).toEpochMilli()
+            var valid by remember(p.getString("approvalId")) { mutableStateOf(System.currentTimeMillis()<expiry) }
+            var deciding by remember(p.getString("approvalId")) {mutableStateOf(false)}
+            LaunchedEffect(p.getString("approvalId"),visible) {
+                if(visible){delay((expiry-System.currentTimeMillis()).coerceAtLeast(0));valid=false;rev++}
+            }
+            Text(p.getString("summary"),style=MaterialTheme.typography.titleMedium);Text(tr(R.string.expires,p.getString("expiresAt")))
+            p.optString("button_label").takeIf{it.isNotBlank()}?.let{Text(tr(R.string.detected_button,it))}
+            Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) { listOf("APPROVE" to tr(R.string.approve),"DENY" to tr(R.string.deny)).forEach { (v,label) ->
+                Button(enabled=valid && !deciding,onClick={scope.action(::issue){
+                    if(System.currentTimeMillis()>=expiry){valid=false;rev++;return@action}
+                    deciding=true
+                    try{api.controller(route+"/approvals/"+p.getString("approvalId"),
+                        JSONObject().put("decision",v).put("observationId",p.getString("observationId")).put("actionDigest",p.getString("actionDigest")))}
+                    finally{deciding=false;rev++}
+                }}){Text(label)}
+            } }
+        }
+        if(state=="PENDING_INPUT") j.optJSONObject("pendingQuestion")?.let { p ->
+            Text(p.getString("prompt"));Field(tr(R.string.answer),answer,{answer=it})
+            Button(enabled=answer.isNotBlank(),onClick={scope.action(::issue){api.controller(route+"/questions/"+p.getString("questionId"),JSONObject().put("answer",answer));answer="";rev++}}){Text(tr(R.string.send_answer))}
+        }
+        if(state !in setOf("DONE","FAILED","CANCELLED","EXPIRED","OUTCOME_UNKNOWN"))
+            OutlinedButton(onClick={scope.action(::issue){api.controller(route+"/cancel",JSONObject());rev++}}){Text(tr(R.string.cancel_job))}
+        TextButton(onClick={rev++}){Text(tr(R.string.refresh_status))}
+        j.optJSONArray("history")?.let { history -> Panel { Timeline((0 until history.length()).map(history::getJSONObject)) } }
+        DebugLogs(JSONObject().put("state",state).put("step",j.getInt("step")).put("commandId",j.getString("commandId")).toString(2))
+    }
+    if(info.isNotEmpty())Text(info,modifier=Modifier.fillMaxWidth())
+    if(selected.isNotBlank()) {
+        var confirming by remember(selected){mutableStateOf(false)}
+        TextButton(onClick={confirming=true}){Text(tr(R.string.unpair))}
+        if(confirming) AlertDialog(onDismissRequest={confirming=false},title={Text(tr(R.string.unpair_question))},
+            confirmButton={TextButton(onClick={confirming=false;scope.action(::issue){api.controller("/v1/devices/"+selected,method="DELETE");refreshDevices()}}){Text(tr(R.string.remove))}},
+            dismissButton={TextButton(onClick={confirming=false}){Text(tr(R.string.keep))}})
+    }
+}

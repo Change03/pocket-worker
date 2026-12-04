@@ -1,0 +1,117 @@
+package dev.pocketworker.agent.core.network
+
+import dev.pocketworker.agent.R
+import dev.pocketworker.agent.tr
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Intent
+import android.os.IBinder
+import android.os.PowerManager
+import dev.pocketworker.agent.core.SecureStore
+import dev.pocketworker.agent.core.agent.AgentEngine
+import dev.pocketworker.agent.ui.MainActivity
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
+import org.json.JSONObject
+
+class WorkerForegroundService : Service() {
+    companion object {
+        val logs = MutableStateFlow<List<String>>(emptyList())
+        val running = MutableStateFlow(false)
+        val timeline = MutableStateFlow<List<JSONObject>>(emptyList())
+        val activeStep = MutableStateFlow<Int?>(null)
+        val connected = MutableStateFlow(false)
+        private const val channel = "worker-session"
+    }
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private var connection: Job? = null
+    @Volatile private var currentEngine: AgentEngine? = null
+    private fun progress(frame: JSONObject) {
+        val now = System.currentTimeMillis()
+        timeline.update { old ->
+            val same = old.takeIf { it.lastOrNull()?.optString("commandId") == frame.getString("commandId") }.orEmpty()
+            val entry = JSONObject().put("commandId",frame.getString("commandId")).put("step",frame.getInt("step")).put("state",frame.getString("state"))
+                .put("display_status",frame.getString("display_status")).put("at",now).put("elapsed_ms",now-(same.lastOrNull()?.optLong("at") ?: now))
+            (same + entry).takeLast(48)
+        }
+        activeStep.value = frame.getInt("step")
+        dev.pocketworker.agent.core.accessibility.AgentAccessibilityService.current?.showStop(activeStep.value)
+    }
+    private fun log(message: String) { logs.update { (it + message).takeLast(60) } }
+    override fun onCreate() {
+        super.onCreate()
+        getSystemService(NotificationManager::class.java).createNotificationChannel(NotificationChannel(channel,tr(R.string.worker_channel),NotificationManager.IMPORTANCE_LOW))
+    }
+    private fun notification(): Notification {
+        val flags = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        val open = PendingIntent.getActivity(this,0,Intent(this,MainActivity::class.java),flags)
+        val stop = PendingIntent.getService(this,1,Intent(this,WorkerForegroundService::class.java).setAction("STOP"),flags)
+        return Notification.Builder(this,channel).setSmallIcon(android.R.drawable.ic_dialog_info).setContentTitle(tr(R.string.app_name))
+            .setContentText(tr(R.string.worker_notification)).setOngoing(true).setContentIntent(open)
+            .addAction(Notification.Action.Builder(null,tr(R.string.stop),stop).build()).build()
+    }
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == "STOP") {
+            currentEngine?.stopFromWorker()
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        startForeground(80,notification())
+        if (connection?.isActive == true) return START_NOT_STICKY
+        running.value = true
+        val store = SecureStore(this)
+        connection = scope.launch {
+            try {
+                RelayClient(RelayApi(store)).run({ line -> connected.value = line == tr(R.string.relay_connected);log(line) }) { ws, frames ->
+                    coroutineScope {
+                        var engine: AgentEngine? = null
+                        var task: Job? = null
+                        try {
+                            for (raw in frames) {
+                                val msg = JSONObject(raw)
+                                val kind = msg.optString("type")
+                                if (task?.isActive == true && (engine?.id == msg.optString("commandId") || kind == "ERROR")) {
+                                    engine?.receive(msg); continue
+                                }
+                                if (kind !in setOf("COMMAND","RESUME","CANCEL","APPROVAL_DECISION","INPUT_ANSWER")) continue
+                                val next = AgentEngine(store,msg,ws::send,::log, progress=::progress)
+                                engine = next
+                                currentEngine = next
+                                task = launch {
+                                    val lock = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"PocketWorker:job")
+                                    lock.acquire(15 * 60_000L)
+                                    try { next.run() }
+                                    catch (e: CancellationException) { throw e }
+                                    catch (e: Exception) { log(e.message?.take(120) ?: tr(R.string.job_end)) }
+                                    finally {
+                                        currentEngine = null
+                                        activeStep.value = null
+                                        dev.pocketworker.agent.core.accessibility.AgentAccessibilityService.current?.showStop(null)
+                                        if (lock.isHeld) lock.release()
+                                    }
+                                }
+                            }
+                        } finally { task?.cancelAndJoin() }
+                    }
+                }
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { log(e.message?.take(160) ?: tr(R.string.session_end)) }
+            finally { stopSelf() }
+        }
+        return START_NOT_STICKY
+    }
+    override fun onDestroy() {
+        running.value = false
+        connected.value = false
+        activeStep.value = null
+        dev.pocketworker.agent.core.accessibility.AgentAccessibilityService.current?.showStop(null)
+        scope.cancel()
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        super.onDestroy()
+    }
+    override fun onBind(intent: Intent?): IBinder? = null
+}

@@ -1,0 +1,84 @@
+package dev.pocketworker.agent
+
+import android.app.UiAutomation
+import android.content.ComponentName
+import android.provider.Settings
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import dev.pocketworker.agent.core.SecureStore
+import dev.pocketworker.agent.core.accessibility.AgentAccessibilityService
+import dev.pocketworker.agent.core.accessibility.Observation
+import dev.pocketworker.agent.core.accessibility.ApprovalBinding
+import dev.pocketworker.agent.core.accessibility.StaleApproval
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Assume.assumeTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+class NativeScreenTest {
+    @Test fun actualTreeInputClickAndScrollOnFixture() = runBlocking {
+        assumeTrue(BuildConfig.FIXTURE_TARGET.isNotEmpty())
+        val instrumentation=InstrumentationRegistry.getInstrumentation()
+        val automation=instrumentation.getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)
+        val disposable=InstrumentationRegistry.getArguments().getString("pocketWorkerDisposable")=="true"
+        val resolver=instrumentation.targetContext.contentResolver
+        val setting=Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+        val component=ComponentName(instrumentation.targetContext,AgentAccessibilityService::class.java)
+        val previousServices=Settings.Secure.getString(resolver,setting)
+        val previousEnabled=Settings.Secure.getInt(resolver,Settings.Secure.ACCESSIBILITY_ENABLED,0)
+        val store=SecureStore(instrumentation.targetContext)
+        val original=store.get("apps")
+        store.put("apps",BuildConfig.FIXTURE_TARGET)
+        try {
+            if(disposable){
+                automation.adoptShellPermissionIdentity(android.Manifest.permission.WRITE_SECURE_SETTINGS)
+                val others=previousServices.orEmpty().split(':').filter { it.isNotBlank() && ComponentName.unflattenFromString(it)!=component }
+                Settings.Secure.putString(resolver,setting,others.joinToString(":"))
+                delay(450)
+                Settings.Secure.putString(resolver,setting,(others+component.flattenToString()).joinToString(":"))
+                Settings.Secure.putInt(resolver,Settings.Secure.ACCESSIBILITY_ENABLED,1)
+            }
+            val service=withTimeout(30_000){while(AgentAccessibilityService.current==null)delay(200);AgentAccessibilityService.current!!}
+            instrumentation.runOnMainSync { service.updateAllowedPackages() }
+            val launch=automation.executeShellCommand("am start -W -n "+BuildConfig.FIXTURE_TARGET+"/"+FixtureActivity::class.java.name)
+            android.os.ParcelFileDescriptor.AutoCloseInputStream(launch).use { it.readBytes() }
+            suspend fun screen():Observation = withTimeout(12_000){
+                var o=service.observe()
+                while(o.pkg!=BuildConfig.FIXTURE_TARGET || !o.body.has("nodes")){delay(200);o=service.observe()}
+                o
+            }
+            fun find(o:Observation,key:String,value:String):String {
+                val arr=o.body.getJSONArray("nodes")
+                return (0 until arr.length()).map(arr::getJSONObject).first {it.optString(key)==value}.getString("id")
+            }
+            var o=screen();service.settle();o=screen()
+            service.perform(JSONObject().put("type","TYPE").put("nodeId",find(o,"description","검증 입력")).put("text","native-test"),o)
+            service.settle();o=screen()
+            assertTrue(o.body.toString().contains("native-test"))
+            val click=JSONObject().put("type","CLICK").put("nodeId",find(o,"text","검증 버튼"))
+            val real=ApprovalBinding("검증 버튼",System.currentTimeMillis()+30000,android.os.SystemClock.elapsedRealtime()+30000)
+            assertTrue(runCatching {service.perform(click,o,real.copy(rawLabel="replaced"))}.exceptionOrNull() is StaleApproval)
+            assertTrue(runCatching {service.perform(click,o,real.copy(expiresAt=0))}.exceptionOrNull() is StaleApproval)
+            assertFalse(screen().body.toString().contains("클릭 성공"))
+            service.perform(click,o,real)
+            service.settle();o=screen()
+            assertTrue(o.body.toString().contains("클릭 성공"))
+            service.perform(JSONObject().put("type","SCROLL").put("dir","DOWN"),o)
+            service.settle()
+            assertNotEquals(o.fingerprint,screen().fingerprint)
+        } finally {
+            store.put("apps",original)
+            instrumentation.runOnMainSync { AgentAccessibilityService.current?.updateAllowedPackages() }
+            if(disposable){
+                Settings.Secure.putString(resolver,setting,previousServices)
+                Settings.Secure.putInt(resolver,Settings.Secure.ACCESSIBILITY_ENABLED,previousEnabled)
+                automation.dropShellPermissionIdentity()
+            }
+        }
+    }
+}

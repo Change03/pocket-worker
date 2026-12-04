@@ -1,0 +1,76 @@
+# Relay 운영과 검증
+
+## 자체 배포
+
+Cloudflare Workers와 SQLite Durable Objects를 사용한다. `wrangler.jsonc`의 `new_sqlite_classes`가 `OwnerRelay`와 `Registry`를 생성한다. 계정의 이메일 인증과 최초 `workers.dev` 하위도메인 등록을 마친 후 `relay-server`에서 다음을 실행한다.
+
+```sh
+npm ci
+npm test
+npx wrangler login
+npx wrangler deploy --keep-vars
+npx wrangler secret put RELAY_SIGNING_KEY
+npx wrangler secret put OWNER_SETUP_KEY
+npx wrangler secret put USAGE_ADMIN_KEY
+npx wrangler secret put GPT_CLIENT_ID
+npx wrangler secret put GPT_CLIENT_SECRET
+```
+
+키는 각각 암호학적으로 무작위인 32바이트 이상을 base64url 등으로 인코딩해 생성한다. `RELAY_SIGNING_KEY`는 Relay 전용 서명 키, `OWNER_SETUP_KEY`는 **한 소유자**의 개인 로그인 키, `USAGE_ADMIN_KEY`는 배포 전체 사용량 조회 키다. 공유 배포에서는 등록한 Identity 클라이언트를 사용해 사용자별 소유권을 발급한다. GPT 편집기에 넣는 자격은 `GPT_CLIENT_ID`와 `GPT_CLIENT_SECRET`이다. 이 값들과 모델 API 키를 소스에 넣지 않는다.
+
+`/setup/gpt` 페이지에서 소유자가 GPT 편집기에 표시된 콜백 URL을 등록한다. 최초 콜백은 `GPT_REDIRECT_URI` 환경값으로도 설정할 수 있다. HTTPS 주소의 호스트와 GPT 경로를 검증하고 등록된 정확한 URL만 허용한다. `/openapi.yaml`은 요청받은 배포 도메인에 맞춰 스펙을 반환한다.
+
+선택적으로 `OPENAI_IDENTITY_CLIENT_ID`와 해당하는 `OPENAI_IDENTITY_CLIENT_SECRET`을 설정한다. 등록할 웹 콜백은 `https://<relay>/oauth/callback`이다. 이 등록이 있어야 Relay의 로그인 페이지에 ChatGPT Identity가 표시된다. 공기계 자체의 플랜 모델 로그인은 별도의 공식 로컬 플로우다. [OpenAI 로그인 방식](https://developers.openai.com/siwc/quickstart)
+
+로컬 수동 개발 시에는 위 설정을 `.dev.vars`에 넣을 수 있다. `npm test`에는 계정·인터넷 배포·모델 키가 필요 없다. 의존성은 최초 `npm ci`에서 내려받는다.
+
+## 인증과 전달
+
+1. 공기계의 `POST /device/pairings` 응답에는 5분짜리 6자리 코드·QR 티켓과 Worker 전용 등록 비밀이 있다. 원래 폰이 `POST /controller/pairings/claim`으로 요청한 뒤 **공기계에서 같은 확인 문구를 대조하고 승인**해야 기기 토큰을 얻는다. 계정·IP 단위 속도 제한을 적용한다.
+2. 원래 폰과 Custom GPT는 `/oauth/authorize`와 `/oauth/token`을 사용한다. 네이티브 클라이언트는 시스템 브라우저와 PKCE를 사용한다. 인증 코드는 90초, 한 번만 유효하고 OAuth 갱신 토큰은 교체한다. 기기 토큰과 Controller 토큰은 용도가 다르다.
+3. 공기계는 `/v1/worker/socket`, 원래 폰의 알림 서비스는 `/v1/controller/socket`으로 아웃바운드 WSS를 연다. 소유자마다 하나의 SQLite Object를 두고 기기별 태그로 소켓을 찾는다. 접속 시 발급 세대를 확인하고, 페어링 해제 시 기존 소켓과 기기 세대를 무효화한다. 재연결 시 세션 정보는 소켓 attachment와 SQLite에서 복원한다.
+4. HTTP `createCommand`는 온라인인 유휴 기기에만 작업을 접수한다. `(소유자, requestId)`가 같고 기기와 본문이 같으면 기존 작업 ID를 돌려준다. 이 보장은 작업의 24시간 보존 기간까지다. 기기별 활성 작업은 하나이며 작업 전체 기한은 15분이다.
+5. Worker는 순번이 있는 `REPORT`로 진행·질문·승인·완료를 보낸다. Relay는 SQL에 반영한 뒤 `ACK`를 보낸다. 재전송으로 동작별 승인이 추가되지 않는다. 승인 대기 중에는 Worker 보고만으로 `DONE`이나 `RUNNING`으로 건너뛸 수 없다. 원래 폰은 상태 WSS 또는 `getCommand`로 결과를 받는다.
+6. 승인은 소유자·기기·작업·단계·화면 ID·동작 해시·유효기한으로 범위를 한정한다. 금액·대상 등 화면 내용이 바뀌면 Worker가 실행 직전 재관찰에서 막는다. 연결이 끊긴 사이 실제 터치가 일어났는지 확정할 수 없으면 `OUTCOME_UNKNOWN`으로 끝내고 사람이 결과를 확인한다.
+
+## 무료 플랜에서 관리하는 값
+
+| 항목 | Cloudflare 무료 플랜 기준 | 이 구현의 처리 |
+| --- | --- | --- |
+| Workers HTTP 요청 | 100,000/일 | 원래 폰은 푸시 소켓을 사용한다. 화면이 보일 때만 대체 조회한다. |
+| Durable Objects 요청 | 100,000/일 | 일반 명령은 소유자 Object 하나에서 처리한다. 수신 WebSocket 데이터 메시지의 과금 환산은 20:1이다. |
+| Durable Objects 실행 시간 | 13,000 GB-s/일 | `acceptWebSocket`와 휴면 이벤트 핸들러를 사용한다. 일반 `server.accept()`, 상시 타이머를 사용하지 않는다. |
+| SQLite 데이터 | 읽기 500만 행/일, 쓰기 10만 행/일, 계정 합계 5GB | 작업당 최근 전이 48건만 보관한다. 프레임은 24 KiB까지, 알람 1회에 최대 64개 작업을 처리한다. |
+
+Workers 한도와 Durable Objects 한도는 별도다. 계정에 배포된 다른 앱의 사용량도 영향을 준다. 실제 과금·할당량은 Cloudflare 대시보드에서 확인한다. [Workers 한도](https://developers.cloudflare.com/workers/platform/limits/) · [DO 무료 한도와 과금 방식](https://developers.cloudflare.com/durable-objects/platform/pricing/)
+
+**연결 유지.** 정적 텍스트 `ping`에는 `setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"))`가 응답한다. 앱 핸들러나 SQLite를 거치지 않는다. Android는 120초 간격 WebSocket 프로토콜 ping을 사용한다. 별도의 텍스트 heartbeat를 동시에 보내지 않는다. 재연결은 2초부터 최대 5분까지 지수 백오프와 지터를 사용하고, 안정적으로 60초 연결된 뒤에만 실패 횟수를 초기화한다. [Cloudflare 휴면 API](https://developers.cloudflare.com/durable-objects/best-practices/websockets/)
+
+**조회.** 알림 WSS가 연결된 원래 폰은 상태를 푸시로 받는다. 화면에 열려 있는 작업의 대체 조회는 15초 → 30초 → 60초로 늦춘다. 종료 또는 사람의 입력 대기에 들어가면 자동 조회를 멈춘다. 429 응답에서는 `Retry-After`를 따른다. 원래 폰 앱을 닫으면 HTTP 조회도 멈춘다.
+
+**보존.** SQLite에는 목표, 제한된 진행 요약·질문·승인 자료·결과와 전이 기록만 저장한다. 원본 이미지, UI 트리, 임의 JSON 필드는 거절한다. `due` 인덱스와 `alarm()`이 기한이 지난 활성 작업을 `EXPIRED`로 바꾼다. 종료·만료 시각에서 24시간이 지난 행을 삭제하면서 이력과 요청 중복 방지 기록도 함께 정리한다. 다음 정리 시각이 있으면 알람 하나를 예약한다. 활성 기기 등록 자체는 사용자가 페어링을 해제할 때까지 유지한다. [DO 알람](https://developers.cloudflare.com/durable-objects/api/alarms/)
+
+## UTC 일일 카운터
+
+원래 폰에서 **오늘 사용량 조회**를 누르거나 Controller Bearer로 `GET /v1/usage`를 호출한다. 전체 Relay 합계는 관리용 Bearer로 `GET /admin/usage`를 호출한다. `nextCursor`가 있으면 `?after=<cursor>`로 다음 페이지를 읽어 같은 `day`의 각 페이지 값을 더한다.
+
+| 필드 | 무엇을 세는가 |
+| --- | --- |
+| `daily_requests` | 계측 대상 HTTP 요청과 WebSocket 업그레이드. 내부 Object 호출, 정적 안내·스펙, 사용량 조회는 제외한다. |
+| `daily_sqlite_writes` | 처리 중 SQL 커서가 보고한 `rowsWritten`, 알람 설정, 카운터 행 저장. 조회 요청도 계측 행 쓰기 1회를 발생시킨다. |
+| `daily_gpt_calls` | 공기계가 ChatGPT 플랜·OpenAI Responses 호출 직전에 요청하고 Relay가 수락한 고유 `callId` 수. 같은 ID의 재전송은 한 번이다. Gemini, Custom GPT 자체 대화, 모델 토큰 수는 포함하지 않는다. 예약 직후 공기계 종료가 발생하면 실제 제공자 호출과 차이가 날 수 있다. |
+| `websocket_messages`, `alarm_invocations` | 앱의 WebSocket 메시지 핸들러에 도달한 프레임과 알람 실행 횟수. 통신·과금 진단 시 함께 본다. |
+
+날짜 경계는 UTC 00:00, 한국시간 09:00이다. 각 Object는 날짜와 카운터 행 하나를 유지한다. 새 날짜의 첫 조회부터 0으로 보이고 첫 이벤트에서 새 날짜 값이 저장된다. 자정에 모든 Object를 깨우는 cron이 필요 없다. 이 카운터는 앱이 관측한 사용량이다. Cloudflare 대시보드 수치에는 계정의 다른 서비스, 내부 RPC, 플랫폼 과금 환산 등이 반영된다.
+
+## 재현
+
+`npm test`가 실제 `wrangler dev --local` 프로세스를 띄운다. 테스트용 Object에 한해 종료 시각을 24시간 전으로 이동시킨 뒤 실제 알람의 삭제를 기다린다. 상태 확인에는 업무용 GET 대신 SQL 행을 직접 읽는 테스트 경로를 써서 조회 시 정리가 알람 시험을 대신하지 않도록 했다. 20회 ping 전후 동일한 카운터, 두 소유자의 격리, 중복 GPT 예약, 승인 전 완료 거절, UTC 날짜 경계도 검증한다. 로컬 런타임만으로 Cloudflare 운영 환경의 실제 청구 Duration을 측정할 수는 없다.
+
+## 웹 세션과 공용 상태
+
+승인 기한은 발행 후 최대 180초다. 만료 후 처음 도착한 승인에는 HTTP 410을 반환한다. 알람은 만료된 승인 카드를 제거하고 연결된 공기계로 취소 프레임을 보낸다. 웹은 RUNNING·PENDING_APPROVAL에서 업데이트가 2.5초간 없을 때 한 작업을 보완 조회한다. 그 외에는 푸시와 수동 갱신을 사용하고, 보이는 동안 대시보드를 최대 5분 간격으로 갱신한다. 브라우저가 숨겨지면 HTTP 조회와 소켓을 멈추며 복귀 때 한 번 갱신한다.
+
+정적 웹 인터페이스, manifest, Apple touch icon과 서비스 워커를 Cloudflare Worker의 assets에서 서빙한다. `/web/login`은 고정 콜백과 PKCE로 동작하고 서버는 Secure·HttpOnly 세션 쿠키를 발급한다. 상태 변경과 쿠키로 인증하는 WebSocket은 브라우저의 Origin을 확인한다. 앱 셸만 오프라인 캐시에 저장한다.
+
+`GET /status`는 Controller 소유자 범위이고 Android Worker는 기기 Bearer와 `X-Pocket-Role: worker`로 자신의 기기만 조회한다. `hibernating`은 마지막 업무 이벤트 이후 60초 이상 유휴인 열린 연결이다. 카운터와 다음 UTC 자정은 SQLite 날짜 슬롯에서 계산한다. 현재 요청 자체의 쓰기는 처리 종료 시 반영된다. 인증 요청·다른 프로젝트·정적 assets 등 계정 전체 사용량은 이 소유자 수치와 다를 수 있다. [응답 예시와 화면 계약](../docs/controller-design.ko.md)

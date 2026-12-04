@@ -1,0 +1,211 @@
+package dev.pocketworker.agent.core.agent
+
+import dev.pocketworker.agent.R
+import dev.pocketworker.agent.tr
+import dev.pocketworker.agent.AppLanguage
+import dev.pocketworker.agent.core.SecureStore
+import dev.pocketworker.agent.core.accessibility.*
+import dev.pocketworker.agent.core.llm.*
+import dev.pocketworker.agent.core.network.HttpFailure
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeout
+import org.json.JSONArray
+import org.json.JSONObject
+import java.time.Instant
+import java.util.UUID
+
+private class Stopped : Exception()
+class AgentEngine(private val store: SecureStore, private val command: JSONObject, private val send: (String) -> Boolean,
+                  private val log: (String) -> Unit,
+                  private val device: () -> AgentDevice? = { AgentAccessibilityService.current },
+                  private val provider: LLMProvider? = null,
+                  private val progress: (JSONObject) -> Unit = {}) {
+    val id = command.getString("commandId")
+    private val sequence = java.util.concurrent.atomic.AtomicInteger(command.optInt("seq"))
+    private var step = command.optInt("step")
+    private val language = command.optString("language", AppLanguage.active()).let { if(it=="ko") "ko" else "en" }
+    private fun t(id: Int) = AppLanguage.inLanguage(language,id)
+    private val end = Instant.parse(command.getString("deadline")).toEpochMilli()
+    private val inbox = Channel<JSONObject>(32)
+    private val held = mutableListOf<JSONObject>()
+    @Volatile private var cancelled = false
+    @Volatile private var takingAction = false
+    private val answers = ArrayDeque<String>()
+
+    fun receive(message: JSONObject) {
+        if (message.optString("type") == "CANCEL" || message.optString("decision") == "DENY") cancelled = true
+        inbox.trySend(message)
+    }
+    fun stopFromWorker() {
+        cancelled = true
+        val state = if (takingAction) "OUTCOME_UNKNOWN" else "CANCELLED"
+        val frame = packet("REPORT").put("seq",sequence.incrementAndGet()).put("step",step).put("state",state)
+            .put("summary",t(R.string.stopped)).put("display_status",t(R.string.stopped))
+        send(frame.toString())
+        inbox.trySend(JSONObject().put("type","CANCEL"))
+    }
+
+    private fun guard() {
+        if (cancelled) throw Stopped()
+        check(System.currentTimeMillis() < end) { t(R.string.job_timeout) }
+    }
+
+    private suspend fun waitFor(type: String, max: Long, match: (JSONObject) -> Boolean): JSONObject {
+        return withTimeout(minOf(max,(end-System.currentTimeMillis()).coerceAtLeast(1))) {
+            val index = held.indexOfFirst { it.optString("type") == type && match(it) }
+            if (index >= 0) return@withTimeout held.removeAt(index)
+            var result: JSONObject? = null
+            while (result == null) {
+                guard()
+                val v = inbox.receive()
+                guard()
+                require(v.optString("type") != "ERROR") { v.optString("code",t(R.string.relay_error)) }
+                if (v.optString("type") == type && match(v)) result = v
+                else if (v.optString("type") in listOf("APPROVAL_DECISION","INPUT_ANSWER") && held.size < 4) held.add(v)
+            }
+            result
+        }
+    }
+
+    private fun packet(type: String) = JSONObject().put("type",type).put("commandId",id)
+    private suspend fun report(state: String, summary: String, pending: JSONObject? = null, result: String? = null, ack: Boolean = true) {
+        val seq = sequence.incrementAndGet()
+        val frame = packet("REPORT").put("seq",seq).put("state",state).put("step",step).put("summary",summary.take(1000)).put("display_status",summary.take(180))
+        pending?.let { frame.put("pending",it) }; result?.let { frame.put("result",it) }
+        progress(frame)
+        check(send(frame.toString())) { t(R.string.relay_lost) }
+        log("[" + step + "/20] " + state + " · " + summary.take(120))
+        if (ack) waitFor("ACK",12_000) { it.optInt("seq") == seq }
+    }
+
+    private suspend fun countCall() {
+        guard()
+        val call = UUID.randomUUID().toString()
+        check(send(packet("MODEL_CALL").put("callId",call).toString()))
+        waitFor("MODEL_CALL_ACK",12_000) { it.optString("callId") == call }
+    }
+
+    private suspend fun ask(text: String) {
+        val q = UUID.randomUUID().toString()
+        report("PENDING_INPUT",text,JSONObject().put("questionId",q).put("prompt",text.take(500)))
+        val reply = waitFor("INPUT_ANSWER",300_000) { it.optString("questionId") == q }
+        answers.addLast(reply.getString("answer").take(500))
+        if (answers.size > 5) answers.removeFirst()
+    }
+
+    private fun validate(a: JSONObject): String {
+        val type = a.getString("type")
+        val keys = a.keys().asSequence().toSet() - "display_status"
+        fun text(key: String, max: Int) = a.opt(key) is String && a.getString(key).isNotBlank() && a.getString(key).length <= max
+        fun integer(k: String, range: IntRange) = (a.opt(k) is Int || a.opt(k) is Long) && a.getLong(k) in range.first.toLong()..range.last.toLong()
+        val valid = when (type) {
+            "LAUNCH_APP" -> keys == setOf("type","package") && a.optString("package") in APPS
+            "CLICK" -> (keys == setOf("type","nodeId") && text("nodeId",160)) || (keys == setOf("type","x","y") && integer("x",0..32000) && integer("y",0..32000))
+            "TYPE" -> keys == setOf("type","text","nodeId") && text("text",600) && text("nodeId",160)
+            "SCROLL" -> keys == setOf("type","dir") && a.optString("dir") in listOf("UP","DOWN","LEFT","RIGHT")
+            "BACK" -> keys == setOf("type")
+            "WAIT" -> keys == setOf("type","ms") && integer("ms",100..5000)
+            "ASK_USER" -> keys == setOf("type","question") && text("question",500)
+            "DONE" -> keys == setOf("type","result") && text("result",4000)
+            else -> false
+        }
+        require(valid && text("display_status",180)) { t(R.string.invalid_action) }
+        return type
+    }
+
+    private fun ledger(phase: String) = store.put("relay.ledger",JSONObject().put("id",id).put("phase",phase).toString())
+
+    suspend fun run() {
+        val last = JSONObject(store.get("relay.ledger","{}"))
+        if (command.optString("type") != "COMMAND" || last.optString("id") == id) {
+            val state = if (command.optString("type") == "CANCEL") "CANCELLED" else if (last.optString("phase") in listOf("acting","acted")) "OUTCOME_UNKNOWN" else "FAILED"
+            report(state,t(R.string.recover_unknown),ack=false)
+            return
+        }
+        ledger("observing")
+        val mode = store.get("provider","plan")
+        val model: LLMProvider = provider ?: if (mode == "plan") ChatGptPlanProvider(store,::countCall) else OfficialApiProvider(store,mode,::countCall)
+        var previous = ""; var repeats = 0
+        try {
+            report("RUNNING",t(R.string.agent_received))
+            while (step < 20) {
+                guard()
+                val service = device() ?: error(t(R.string.enable_service))
+                try {
+                    step++
+                    service.settle()
+                    val o = service.observe()
+                    val input = JSONObject().put("goal",command.getString("goal")).put("screen",o.body).put("ui_language",language)
+                        .put("step",step).put("userAnswers",JSONArray(answers.toList()))
+                    val image = if (store.get("vision") == "on") service.vision(o) else null
+                    val action = model.next(input,image)
+                    val type = validate(action)
+                    guard()
+                    if (o.pkg.isEmpty() && type !in setOf("LAUNCH_APP","ASK_USER","DONE")) throw ManualAction(R.string.choose_first)
+                    val description = action.getString("display_status")
+                    val debug = JSONObject().put("step",step).put("type",type)
+                    for(key in listOf("nodeId","x","y","dir")) if(action.has(key)) debug.put(key,action.get(key))
+                    log(debug.toString())
+                    val signature = o.fingerprint + JSONObject(action.toString()).apply { remove("display_status") }.toString()
+                    repeats = if (signature == previous) repeats + 1 else 0
+                    previous = signature
+                    check(repeats < 3) { t(R.string.repeating) }
+                    when (type) {
+                        "DONE" -> { report("DONE",description,result=action.getString("result")); ledger("done"); return }
+                        "ASK_USER" -> ask(action.getString("question"))
+                        "WAIT" -> { report("RUNNING",description); delay(action.getLong("ms")) }
+                        else -> {
+                            var fresh = service.observe()
+                            if (fresh.fingerprint != o.fingerprint) { report("RUNNING",t(R.string.screen_changed)); continue }
+                            val summary = service.approvalSummary(action,fresh)
+                            var approval: ApprovalBinding? = null
+                            if (summary != null) {
+                                val rawLabel = service.buttonLabel(action,fresh)
+                                if(type=="CLICK" && (rawLabel.isNullOrBlank() || rawLabel.length>120)) throw ManualAction(R.string.unlabelled)
+                                val gate = UUID.randomUUID().toString()
+                                val elapsedDeadline = android.os.SystemClock.elapsedRealtime()+180_000
+                                val digest = hash(id + "|" + step + "|" + o.fingerprint + "|" + action + "|" + rawLabel + "|" + summary)
+                                val pending = JSONObject().put("approvalId",gate).put("observationId",o.id).put("actionDigest",digest).put("summary",summary)
+                                rawLabel?.let { pending.put("button_label",it) }
+                                report("PENDING_APPROVAL",description,pending)
+                                val decision = try {waitFor("APPROVAL_DECISION",180_000) { it.optString("approvalId") == gate }}
+                                    catch(e:kotlinx.coroutines.TimeoutCancellationException){throw StaleApproval()}
+                                if(decision.optString("decision") != "APPROVE" || decision.optString("observationId") != o.id ||
+                                    decision.optString("actionDigest") != digest) throw StaleApproval()
+                                approval = ApprovalBinding(rawLabel,minOf(end,Instant.parse(decision.getString("expiresAt")).toEpochMilli()),elapsedDeadline)
+                                fresh = try {service.observe()} catch(e:ManualAction){throw StaleApproval()} catch(e:Locked){throw StaleApproval()}
+                                approval.verify(fresh.fingerprint==o.fingerprint,runCatching {service.buttonLabel(action,fresh)}.getOrNull())
+                                if(runCatching{service.approvalSummary(action,fresh)}.getOrNull()!=summary) throw StaleApproval()
+                            }
+                            guard()
+                            ledger("acting"); takingAction = true
+                            service.perform(action,fresh,approval)
+                            ledger("acted")
+                            report("RUNNING",description)
+                            takingAction = false; ledger("observing")
+                        }
+                    }
+                } catch (e: Locked) {
+                    report("DEVICE_LOCKED",t(R.string.locked))
+                    while (true) { guard(); delay(2000); if (runCatching { service.unlocked() }.isSuccess) break }
+                    report("RUNNING",t(R.string.unlocked))
+                } catch (e: Reauth) {
+                    val old = store.get("plan.profile")
+                    report("REAUTH_REQUIRED",t(R.string.need_reauth))
+                    while (store.get("plan.profile") == old) { guard(); delay(2000) }
+                    report("RUNNING",t(R.string.reauth_ok))
+                } catch (e: ManualAction) { ask(t(e.resource)) }
+            }
+            report("FAILED",t(R.string.step_limit))
+        } catch (e: StaleApproval) { report("CANCELLED",t(R.string.approval_changed),ack=false) }
+        catch (e: Stopped) { report("CANCELLED",t(R.string.stopped),ack=false) }
+        catch (e: kotlinx.coroutines.TimeoutCancellationException) { report(if (takingAction) "OUTCOME_UNKNOWN" else "FAILED",t(R.string.wait_expired),ack=false) }
+        catch (e: CancellationException) { throw e }
+        catch (e: Exception) {
+            val reason = if (e is HttpFailure && e.status == 429) t(R.string.model_limit) else (e.message ?: t(R.string.run_error))
+            report(if (takingAction) "OUTCOME_UNKNOWN" else "FAILED",reason.take(180),ack=false)
+        }
+    }
+}

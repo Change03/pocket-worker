@@ -1,0 +1,102 @@
+[English](README.md) | [한국어](README.ko.md)
+
+# Pocket Worker
+
+**Control from iPhone, Android, or PC — Run on any spare Android phone.**
+
+Send a task from your phone or computer. A paired Android worker observes the selected native app, asks a model for one action, and reports the result. For example, the controller can ask the spare phone to look up tomorrow’s weather in a locally installed app. The Android owner chooses which apps the worker can operate.
+
+| Role | Supported platforms | Entry point |
+| --- | --- | --- |
+| Controller | iPhone / iPad | Safari or the home-screen PWA |
+| Controller | Android | Mobile web, PWA or controller mode in the APK |
+| Controller | Desktop | Current desktop browser |
+| Controller | ChatGPT app or web | A Custom GPT with Actions configured for this relay |
+| Worker | **Spare Android 10+ phone required** | Worker mode in the APK with the user-enabled accessibility service |
+| Optional worker vision | Android 11+ | Owner-enabled screen capture in supported windows |
+
+[Open the controller](https://pocket-worker-relay.pocket-43cc40f1fb.workers.dev/) · [Download the signed APK](https://github.com/Change03/pocket-worker/releases) · [Import the Actions schema](https://pocket-worker-relay.pocket-43cc40f1fb.workers.dev/openapi.yaml)
+
+## Pair your devices
+
+1. Install the APK on the spare Android. The release includes this project's relay address. For a separate deployment, use the same HTTPS origin on both devices.
+2. On the worker, follow the four setup steps. Enable **Pocket Worker device control** in Accessibility, review your phone's battery optimization settings, and connect a model. A battery exemption is optional. Choose **Create pairing code**.
+3. On iPhone, Android or PC, open the web controller and **Sign in to relay**. Use the operator's personal relay key, or **Continue with ChatGPT** on a deployment with a registered OpenAI Identity client. Scan the QR with the phone's camera or enter the six-digit code. Compare the confirmation phrase and accept on the worker within five minutes.
+4. On the worker choose permitted apps, review the disclosure and start the session. Select optional vision separately. On the controller refresh the device list, select the worker and send a request. A pending approval card shows the original button label and observed details. Approve or cancel that action before it expires.
+5. To install on iPhone, open the relay in Safari and choose **Share → Add to Home Screen**. Opening the standalone controller can require another sign-in. Return to the controller to receive current approvals after iOS suspends it. On Android the optional notification service can report changes in the background.
+
+The controller picks up the browser or Android language automatically. Use its language button to switch between English and Korean. New jobs retain the language selected when created. Dates and countdowns use the controller's local time zone.
+
+## How it runs
+
+```mermaid
+flowchart LR
+  P["iOS / Android / desktop PWA"] <-->|"HTTPS and WSS"| R["Cloudflare Worker"]
+  C["Android controller / ChatGPT Actions"] -->|"OAuth and HTTPS"| R
+  R --> O["Owner-scoped SQLite Durable Object"]
+  R --> A["Pairing and OAuth registry"]
+  W["Spare Android phone"] <-->|"Hibernating WSS"| O
+  W <-->|"Screen tree / optional vision → one action"| L["ChatGPT plan / OpenAI API / Gemini"]
+  W <-->|"AccessibilityService"| N["Owner-selected native apps"]
+```
+
+The web app and relay share one origin. Browser credentials stay in Secure, HttpOnly cookies. The service worker caches the public app shell. Commands, profiles and approval data come from authenticated requests. The Android worker connects outbound and can run behind a home router.
+
+The model returns one action and a short `display_status` per step. The worker independently validates the app, screen and target. A sensitive action requires a single-use decision bound to that job, observation and action digest. Approval expires after 180 seconds or at the job deadline. The worker re-reads the original node and button label immediately before clicking. A changed label, amount or screen cancels the run. Runs stop at 20 steps or 15 minutes. The stop pill uses an accessibility overlay and shares the existing accessibility permission. The worker pauses at protected fields and asks the owner to handle verification directly on the device.
+
+## Model access and device operation
+
+- **ChatGPT plan.** The worker uses the official local OSS Sign in with ChatGPT flow with a system browser, dynamic registration, PKCE, an on-device loopback callback and validated ID token. Eligible accounts can authorize plan usage without a separate API key. The worker requests its authorized model list and sends a non-stored, streamed Responses request. Eligibility and usage caps depend on the account and integration. [Official sign-in](https://developers.openai.com/siwc/token-sharing-open-source/sign-in) · [Model inference](https://developers.openai.com/siwc/token-sharing-open-source/models-and-inference)
+- **API key.** OpenAI and Gemini accept a key and a model available to its owner. Android Keystore protects keys and refresh tokens. Model input goes directly from the worker to the provider. Provider billing and quotas apply. For independent controller identity, register the relay's HTTPS callback and configure its Identity credentials. [Identity options](https://developers.openai.com/siwc/quickstart)
+- **Spare phone.** Enable Accessibility from the checklist. For prolonged use, review battery optimization and the developer option to keep the display on while charging. Secure keyguard requires local unlock. The foreground worker takes a bounded partial wake lock during a job. The dim, shifting standby screen shows charge and battery temperature. The owner can use the manufacturer's 80% charge protection if available. Third-party Android battery policies affect background availability. [Android accessibility](https://developer.android.com/guide/topics/ui/accessibility/service)
+
+## Connect a Custom GPT in about five minutes
+
+1. Pair the worker, then open the GPT editor on the web. Select **Actions → Import from URL** and enter the schema link above.
+2. Select **OAuth**, use the operator's GPT client ID and secret, enter the relay origin plus `/oauth/authorize` and `/oauth/token`, and set the scopes to `devices.read commands.read commands.write approvals.write`.
+3. Copy the exact callback URL shown in the editor and register it using the relay operator key. [Callback setup](https://pocket-worker-relay.pocket-43cc40f1fb.workers.dev/setup/gpt)
+4. Instruct the GPT to select the requested paired worker, pass the user's preferred `language`, keep the returned command ID, and show the proposed effect and original button before requesting an explicit approval or denial.
+5. Ask it to list your workers, submit a harmless search, then check the result. Actions return HTTP 202 for long-running work. The PWA shows live updates while open. [Actions authentication](https://developers.openai.com/api/docs/actions/authentication) · [Production limits](https://developers.openai.com/api/docs/actions/production)
+
+## Relay usage and retention
+
+`GET /status` reports owner-scoped counters, estimates against the free request and SQLite-write allowances, ChatGPT/OpenAI call attempts, recent jobs and the next UTC midnight. Android device tokens see their own device. A connected socket with at least 60 seconds without business activity is shown as **Hibernating · idle estimate**. The browser prioritizes WebSocket updates. Visible running or approval jobs can request a fallback update after 2.5 quiet seconds. Idle dashboards refresh every five minutes or on demand. Hidden pages suspend reads and close the socket. Returning to the foreground fetches one snapshot.
+
+The relay uses `acceptWebSocket`, hibernation event handlers and `setWebSocketAutoResponse`. Application ping/pong needs no SQLite write. Midnight rollover uses UTC day keys without a timer that wakes every idle owner. Due alarms expire jobs and delete terminal records after 24 hours. The database stores bounded summaries and at most 48 recent transitions per job. Raw screenshots and full UI trees stay out of the relay. Account-level metering is available in Cloudflare. [Protocol and self-hosting](relay-server/protocol.md) · [Cloudflare free quotas](https://developers.cloudflare.com/durable-objects/platform/pricing/)
+
+## Build and verify
+
+| Directory | Contents |
+| --- | --- |
+| [android-agent](android-agent/) | Kotlin, Compose Material 3, AccessibilityService, providers, approval engine, WebSocket clients, EN/KO resources |
+| [relay-server](relay-server/) | Durable Objects, pairing, OAuth, [OpenAPI](relay-server/openapi.yaml), local integration tests |
+| [relay-server/web](relay-server/web/) | Mobile-first PWA, icons, manifest, constrained offline cache, EN/KO dictionaries |
+| [Design](docs/controller-design.ko.md) · [Implementation prompt](docs/implementation-prompt.ko.md) | Controller screens, status contract and development requirements in Korean |
+
+Use JDK 17 or 21, Android SDK 36.1 and Build Tools 36.0.0. On Windows use `gradlew.bat`.
+
+```sh
+cd android-agent
+./gradlew :app:assembleDebug :app:testDebugUnitTest
+```
+
+Run `:app:connectedDebugAndroidTest` on a dedicated emulator for the approval and step-limit tests. To exercise real native touch, text and scroll, build the debug and test APKs with `-PpocketWorkerInstrumentFixture=true`, install them on a disposable emulator, enable Pocket Worker Accessibility, and run the instrumentation suite. The release target excludes the fixture package. Override the prefilled relay with `-PpocketWorkerRelayUrl=https://YOUR-WORKER.workers.dev`.
+
+```sh
+cd relay-server
+npm ci
+npm test
+npm run dev
+```
+
+Node 22.12+ is required. Tests start a local Wrangler runtime with temporary SQLite storage and generated test credentials. Production wiring excludes the test harness. To self-host, set the required secrets, deploy the SQLite classes and static web assets with Wrangler, then configure your GPT callback. [Relay operations](relay-server/protocol.md)
+
+### Beta verification
+
+The local Wrangler suite covers native and web login, pairing, tenant isolation, hibernation auto-response, accounting, UTC rollover, expiration and cleanup. Android tests cover reconnect policy, rejected, duplicate and expired approvals, target changes and the step limit. A dedicated emulator exercises an Android EditText, Button and ScrollView through the accessibility service. Mobile WebKit and Chromium tests cover pairing via a QR link and approving an actual relay job. Physical iPhone installation, end-user model inference, third-party app accounts and 24-hour endurance require device-specific testing.
+
+## License, funding and disclaimer
+
+Pocket Worker is licensed under the **GNU Affero General Public License v3.0 only**. The Gradle Wrapper retains its upstream Apache-2.0 license. Funding entries can be enabled by adding the maintainer's actual GitHub Sponsors, Buy Me a Coffee or custom links to the template. [License](LICENSE) · [Third-party notice](NOTICE) · [Funding template](.github/FUNDING.yml)
+
+This project is for personal research and automation on devices and accounts you control. Follow the terms of the apps and model providers you use, review actions before authorizing them, and take responsibility for their results. This distribution is a sideloaded Android APK. Google Play restricts autonomous accessibility use in general-purpose apps. The project uses official sign-in through the system browser. [OpenAI terms](https://openai.com/policies/terms-of-use/) · [Google Play accessibility policy](https://support.google.com/googleplay/android-developer/answer/10964491)

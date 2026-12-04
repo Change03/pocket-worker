@@ -1,0 +1,58 @@
+plugins {
+    id("com.android.application")
+    id("org.jetbrains.kotlin.plugin.compose")
+}
+
+android {
+    namespace = "dev.pocketworker.agent"
+    compileSdk {
+        version = release(36) {
+            minorApiLevel = 1
+        }
+    }
+
+    defaultConfig {
+        applicationId = "dev.pocketworker.agent"
+        minSdk = 29
+        targetSdk = 36
+        versionCode = 1
+        versionName = "0.1.0-beta.1"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        val relayOrigin = providers.gradleProperty("pocketWorkerRelayUrl").orElse("").get()
+        require(relayOrigin.isEmpty() || relayOrigin.matches(Regex("https://[A-Za-z0-9.-]+(:[0-9]+)?")))
+        buildConfigField("String", "DEFAULT_RELAY_ORIGIN", "\"" + relayOrigin + "\"")
+        buildConfigField("String", "FIXTURE_TARGET", "\"\"")
+        resValue("string", "observed_packages", "com.nhn.android.search,com.coupang.mobile,com.kakao.talk")
+    }
+
+    buildTypes.getByName("debug") {
+        if (providers.gradleProperty("pocketWorkerInstrumentFixture").orNull == "true") {
+            buildConfigField("String", "FIXTURE_TARGET", "\"dev.pocketworker.agent.test\"")
+            resValue("string", "observed_packages", "com.nhn.android.search,com.coupang.mobile,com.kakao.talk,dev.pocketworker.agent.test")
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+    buildFeatures {
+        compose = true
+        resValues = true
+        buildConfig = true
+    }
+}
+
+dependencies {
+    implementation(platform("androidx.compose:compose-bom:2025.08.00"))
+    implementation("androidx.activity:activity-compose:1.10.1")
+    implementation("androidx.compose.foundation:foundation")
+    implementation("androidx.compose.material3:material3")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    implementation("androidx.browser:browser:1.8.0")
+    implementation("com.journeyapps:zxing-android-embedded:4.3.0")
+    testImplementation("junit:junit:4.13.2")
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
+    androidTestImplementation("androidx.test:runner:1.6.2")
+}
