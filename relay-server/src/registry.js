@@ -1,5 +1,7 @@
+import { legacySetup, setup, setupRecord, validPassword } from "./setup.js";
+import { workerInvite } from "./worker-invite.js";
 import { DurableObject } from "cloudflare:workers";
-import { claimForLogin, deviceOwner, isDeviceOwner, loginPage, waitingPage } from "./pair-login.js";
+import { claimForLogin, deviceOwner, isDeviceOwner, loginPage, nativePair, waitingPage } from "./pair-login.js";
 import { Usage, addUsage } from "./usage.js";
 import { browserSession, WEB_CLIENT } from "./browser-session.js";
 import { DAY, SCOPES, Fault, bearer, bodyText, check, digest, failure, fields, id, json, open, parse, random, seal, string, unb64 } from "./common.js";
@@ -37,6 +39,7 @@ export class Registry extends DurableObject {
     super(ctx, env);
     this.meter = new Usage(ctx.storage);
     this.sql = this.meter.sql;
+    this.auth = { ...env, getKeyBox: () => setupRecord(this)?.box };
     this.sql.exec("CREATE TABLE IF NOT EXISTS owners(id TEXT PRIMARY KEY)");
     this.sql.exec("CREATE TABLE IF NOT EXISTS settings(k TEXT PRIMARY KEY,v TEXT NOT NULL)");
     this.sql.exec("CREATE TABLE IF NOT EXISTS temp(k TEXT PRIMARY KEY,v TEXT NOT NULL,due INTEGER NOT NULL)");
@@ -74,6 +77,11 @@ export class Registry extends DurableObject {
   async fetch(request) {
     try {
       const url = new URL(request.url);
+      if (url.pathname==="/internal/key-box") {
+        const box=setupRecord(this)?.box;
+        return json(box||{},box?200:503);
+      }
+      if (url.pathname==="/internal/setup-state") return json({ready:!!(legacySetup(this.env)||setupRecord(this)),canSetup:this.env.SETUP_CODE?.length>=20});
       if (url.pathname === "/internal/count-rejected") return this.ctx.blockConcurrencyWhile(() => this.meter.event("daily_requests", () => json({})));
       if (url.pathname === "/admin/usage") {
         const after = url.searchParams.get("after") || "";
@@ -92,13 +100,15 @@ export class Registry extends DurableObject {
         try {
           const url = new URL(request.url), path = url.pathname;
           const ip = request.headers.get("X-Peer") || "local";
+          if (path==="/setup") return await setup(this,request,url,raw,ip);
+          if (path==="/web/worker-invites" || path==="/device/register") return await workerInvite(this,request,url,raw,ip);
           if (path.startsWith("/web/")) return await browserSession(this, request, url, ip);
           if (path === "/setup/gpt") {
             if (request.method === "GET") return new Response(html("<p>GPT 편집기에서 표시한 콜백 주소를 이 Relay에 등록합니다.</p><form method=post><label>개인 Relay 연결 키<input name=key type=password required></label><label>GPT 콜백 URL<input name=callback type=url required></label><button>콜백 등록</button></form>"),{headers:PAGE_HEADERS});
             check(request.method === "POST" && request.headers.get("Origin") === url.origin,403,"ORIGIN");
             await this.limit("gpt-setup:" + ip,5);
             const form = new URLSearchParams(raw);
-            check(this.env.OWNER_SETUP_KEY?.length >= 24 && await digest(form.get("key") || "") === await digest(this.env.OWNER_SETUP_KEY),401,"LOGIN_FAILED");
+            check(await validPassword(this,form.get("key")),401,"LOGIN_FAILED");
             const target = form.get("callback") || "";
             check(/^https:\/\/(?:chatgpt\.com|chat\.openai\.com)\/aip\/g-[a-zA-Z0-9_-]{1,100}\/oauth\/callback$/.test(target),400,"INVALID_GPT_CALLBACK");
             this.sql.exec("INSERT OR REPLACE INTO settings VALUES('gpt_callback',?)",target);
@@ -106,6 +116,9 @@ export class Registry extends DurableObject {
           }
           if (path.startsWith("/oauth/")) return await this.oauth(request, url, new URLSearchParams(raw), ip);
           const data = raw ? parse(raw) : {};
+          if (request.method === "POST" && ["/controller/pairings/native/start", "/controller/pairings/native/finish"].includes(path)) {
+            return await nativePair(this, path.endsWith("/start") ? "start" : "finish", data, ip);
+          }
           if (path === "/device/pairings" && request.method === "POST") {
             fields(data, ["name"]);
             await this.limit("start:" + ip, 5);
@@ -114,8 +127,8 @@ export class Registry extends DurableObject {
             const pairingId = code + "." + random(), secret = random(), ticket = code + "." + random();
             let bound;
             if (request.headers.has("Authorization")) {
-              const peer = await open(this.env, "worker", bearer(request));
-              if (peer.owner === deviceOwner(peer.deviceId)) {
+              const peer = await open(this.auth, "worker", bearer(request));
+              {
                 const valid = await this.env.OWNERS.getByName(peer.owner).fetch("https://relay.internal/internal/check-device",
                   { method:"POST", body:JSON.stringify(peer) });
                 check(valid.ok, 401, "DEVICE_REVOKED");
@@ -123,12 +136,12 @@ export class Registry extends DurableObject {
               }
             }
             const p = { pairingId, name: string(data.name, 80), proof: await digest(secret), ticket: await digest(ticket),
-              deviceId: bound?.deviceId || crypto.randomUUID(), generation: bound?.generation || crypto.randomUUID(), bound: !!bound, expires: Date.now() + 300_000 };
+              deviceId: bound?.deviceId || crypto.randomUUID(), generation: bound?.generation || crypto.randomUUID(), bound: !!bound, boundOwner: bound?.owner, expires: Date.now() + 300_000 };
             await this.put("p:" + code, p, p.expires);
             return json({ pairingId, secret, code, ticket, expiresAt: new Date(p.expires).toISOString() }, 201);
           }
           if (path === "/controller/pairings/claim" && request.method === "POST") {
-            const owner = await open(this.env, "controller", bearer(request));
+            const owner = await open(this.auth, "controller", bearer(request));
             check(owner.scopes.includes("commands.write"), 403, "SCOPE");
             await this.limit("claim:" + ip, 6);
             await this.limit("owner:" + owner.owner, 6);
@@ -137,7 +150,7 @@ export class Registry extends DurableObject {
             check(data.ticket ? !data.code : /^\d{6}$/.test(value), 404, "PAIRING_UNAVAILABLE");
             const p = this.get("p:" + code);
             check(/^\d{6}$/.test(code) && p && (!data.ticket || await digest(value) === p.ticket) &&
-              (!p.bound && !isDeviceOwner(owner.owner) || owner.owner === deviceOwner(p.deviceId)) &&
+              (!owner.onlyDevice || owner.onlyDevice===p.deviceId) && (!p.bound && !isDeviceOwner(owner.owner) || owner.owner === (p.boundOwner || deviceOwner(p.deviceId))) &&
               (!p.owner || p.owner === owner.owner && !p.loginFlow), 404, "PAIRING_UNAVAILABLE");
             if (!p.owner) {
               Object.assign(p, { owner: owner.owner, label: owner.label, phrase: random().slice(0, 8) });
@@ -164,17 +177,17 @@ export class Registry extends DurableObject {
               p.confirmed = true;
               await this.put("p:" + code, p, p.expires);
             }
-            return json({ ...peer, access_token: await seal(this.env, "worker", peer, 3600_000),
-              refresh_token: await seal(this.env, "device-refresh", peer, 30 * DAY), expires_in: 3600 });
+            return json({ ...peer, access_token: await seal(this.auth, "worker", peer, 3600_000),
+              refresh_token: await seal(this.auth, "device-refresh", peer, 30 * DAY), expires_in: 3600 });
           }
           if (path === "/device/token" && request.method === "POST") {
-            const t = await open(this.env, "device-refresh", bearer(request));
+            const t = await open(this.auth, "device-refresh", bearer(request));
             const peer = { owner: t.owner, deviceId: t.deviceId, generation: t.generation };
             const valid = await this.env.OWNERS.getByName(t.owner).fetch("https://relay.internal/internal/check-device",
               { method: "POST", body: JSON.stringify(peer) });
             check(valid.ok, 401, "DEVICE_REVOKED");
-            return json({ access_token: await seal(this.env, "worker", peer, 3600_000),
-              refresh_token: await seal(this.env, "device-refresh", peer, 30 * DAY), expires_in: 3600 });
+            return json({ access_token: await seal(this.auth, "worker", peer, 3600_000),
+              refresh_token: await seal(this.auth, "device-refresh", peer, 30 * DAY), expires_in: 3600 });
           }
           throw new Fault(404, "NOT_FOUND");
         } catch (e) { return failure(e); }
@@ -183,11 +196,11 @@ export class Registry extends DurableObject {
   }
 
   page(content, flow, status = 200, headers = {}) {
-    return new Response(html(content).replace("<html lang=ko>",flow.ko ? "<html lang=ko>" : "<html lang=en>"), { status, headers: { ...PAGE_HEADERS, "Content-Security-Policy": PAGE_HEADERS["Content-Security-Policy"].replace("form-action 'self'", "form-action 'self' " + new URL(flow.target).origin), ...headers } });
+    return new Response(html(content).replace("<html lang=ko>",flow.ko ? "<html lang=ko>" : "<html lang=en>"), { status, headers: { ...PAGE_HEADERS, "Content-Security-Policy": PAGE_HEADERS["Content-Security-Policy"].replace("form-action 'self'", flow.target ? "form-action 'self' " + new URL(flow.target).origin : "form-action 'self'"), ...headers } });
   }
 
   async oauth(request, url, form, ip) {
-    const path = url.pathname, cfg = this.env;
+    const path = url.pathname, cfg = this.auth;
     if (path === "/oauth/authorize" && request.method === "GET") {
       await this.limit("authorize:" + ip, 12);
       const q = url.searchParams, client = q.get("client_id"), target = q.get("redirect_uri");
@@ -225,7 +238,7 @@ export class Registry extends DurableObject {
           await digest(string(form.get("code_verifier"), 128, 43)) === grant.challenge), 401, "INVALID_GRANT");
       }
       const next = random();
-      const claims = { owner: grant.owner, label: grant.label, scopes: grant.scopes };
+      const claims = { owner: grant.owner, label: grant.label, scopes: grant.scopes, ...(grant.onlyDevice ? {onlyDevice:grant.onlyDevice} : {}) };
       const access = await seal(cfg, "controller", claims, 3600_000);
       await this.put("r:" + await digest(next), { ...claims, client }, Date.now() + 30 * DAY);
       this.drop(k);
@@ -258,11 +271,11 @@ export class Registry extends DurableObject {
       const p = this.get("p:" + flow.pair);
       if (!p || p.loginFlow !== key) return this.page(loginPage(cfg, flow, "code"), flow, 410);
       if (!p.confirmed) return this.page(waitingPage(p, flow.ko), flow);
-      owner = { owner: deviceOwner(p.deviceId), label: p.label };
+      owner = { owner: p.owner, label: p.label, ...(!isDeviceOwner(p.owner) ? {onlyDevice:p.deviceId} : {}) };
     } else if (path === "/oauth/owner" && request.method === "POST") {
       check(request.headers.get("Origin") === url.origin, 403, "ORIGIN");
       await this.limit("owner-login:" + ip, 5);
-      if (!cfg.OWNER_SETUP_KEY || cfg.OWNER_SETUP_KEY.length < 24 || await digest(form.get("key") || "") !== await digest(cfg.OWNER_SETUP_KEY)) {
+      if (!await validPassword(this,form.get("key"))) {
         return this.page(loginPage(cfg, flow, "key"), flow, 401);
       }
       owner = { owner: "self-host-owner", label: "Relay 소유자" };

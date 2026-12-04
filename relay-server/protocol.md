@@ -2,25 +2,19 @@
 
 ## 코드로 원래 폰 로그인
 
-원래 폰은 `/web/login`, APK·Custom GPT는 `/oauth/authorize`에서 OAuth를 시작한다. `POST /oauth/pair`로 유효한 코드 또는 QR 티켓을 제출하면 해당 흐름에만 확인 문구를 묶는다. `GET /oauth/pair/status`는 공기계가 자신의 페어링 비밀로 승인한 뒤에만 일회용 코드를 반환한다. 브라우저는 확인 화면이 보일 때만 10초마다 상태를 읽는다. 잘못된 코드, 중복 요청과 다른 기기의 접근은 제한된다. 기기마다 별도 소유자 범위를 사용한다. 같은 공기계의 추가 코드는 기존 기기 자격과 현재 등록을 확인해 같은 범위를 재사용한다. 운영자 키와 등록된 Identity 로그인도 지원한다.
+Android 컨트롤러는 브라우저 없이 `POST /controller/pairings/native/start`로 6자리 코드 또는 QR 티켓과 S256 챌린지를 보낸다. 공기계의 명시적 확인 전 `POST /controller/pairings/native/finish`는 202를 돌려준다. 같은 핸들과 비밀 검증값을 제시해야 해당 공기계 권한을 받는다. 화면이 보이는 동안만 10초 간격으로 확인하며, 핸들당 분당 12회가 상한이다.
 
-## 자체 배포
+웹은 `/web/login`, Custom GPT와 선택적인 기존 Relay 계정 로그인은 `/oauth/authorize`를 사용한다. `POST /oauth/pair`로 유효한 코드 또는 QR 티켓을 제출하면 해당 흐름에만 확인 문구를 묶는다. `GET /oauth/pair/status`는 공기계가 자신의 페어링 비밀로 승인한 뒤에만 일회용 코드를 반환한다. 브라우저는 확인 화면이 보일 때만 10초마다 상태를 읽는다. 잘못된 코드, 중복 요청과 다른 기기의 접근은 제한된다. 기기마다 별도 소유자 범위를 사용한다. 같은 공기계의 추가 코드는 기존 기기 자격과 현재 등록을 확인해 같은 범위를 재사용한다. 운영자 키와 등록된 Identity 로그인도 지원한다.
 
-Cloudflare Workers와 SQLite Durable Objects를 사용한다. `wrangler.jsonc`의 `new_sqlite_classes`가 `OwnerRelay`와 `Registry`를 생성한다. 계정의 이메일 인증과 최초 `workers.dev` 하위도메인 등록을 마친 후 `relay-server`에서 다음을 실행한다.
+## 브라우저에서 자체 배포
 
-```sh
-npm ci
-npm test
-npx wrangler login
-npx wrangler deploy --keep-vars
-npx wrangler secret put RELAY_SIGNING_KEY
-npx wrangler secret put OWNER_SETUP_KEY
-npx wrangler secret put USAGE_ADMIN_KEY
-npx wrangler secret put GPT_CLIENT_ID
-npx wrangler secret put GPT_CLIENT_SECRET
-```
+README의 배포 버튼은 `relay-server`를 독립 저장소로 복사한다. 이 폴더 안에 잠금 파일, Worker 자산, SQLite 클래스와 첫 마이그레이션이 들어 있다. 배포 창의 `SETUP_CODE`는 대시보드에서 보관하는 Secret이다. 첫 설정 때만 소유권 증명으로 입력한다. 이후에도 서명 키의 암호화와 관리자 비밀번호 검증에 사용하므로 이 값을 유지한다. 처음 방문하는 사람이 사이트 주소만으로 관리자를 선점할 수 없도록 한다.
 
-키는 각각 암호학적으로 무작위인 32바이트 이상을 base64url 등으로 인코딩해 생성한다. `RELAY_SIGNING_KEY`는 Relay 전용 서명 키, `OWNER_SETUP_KEY`는 **한 소유자**의 개인 로그인 키, `USAGE_ADMIN_KEY`는 배포 전체 사용량 조회 키다. 공유 배포에서는 등록한 Identity 클라이언트를 사용해 사용자별 소유권을 발급한다. GPT 편집기에 넣는 자격은 `GPT_CLIENT_ID`와 `GPT_CLIENT_SECRET`이다. 이 값들과 모델 API 키를 소스에 넣지 않는다.
+`GET /health`는 Relay와 초기 설정 상태만 반환한다. 최초 `GET /`은 `/setup`으로 이동한다. 최초 설정을 하나의 Registry에서 직렬화하고 비밀번호에 소금과 PBKDF2를 적용한다. 임의 생성한 서명 키는 AES-GCM으로 암호화해 SQLite에 저장한다. 이후 `GET /setup`과 `POST /setup`은 재시작해도 403이다. 기존 운영자 키로 구성한 배포에서도 재설정을 막는다. 관리자 인증은 Secure/HttpOnly 세션 쿠키를 사용한다.
+
+관리자 웹의 `POST /web/worker-invites`는 내 주소와 5분짜리 등록권이 든 QR을 생성한다. 비밀 부분은 URL 해시에 들어가며 QR은 이 Relay에서 직접 그린다. 공기계가 `POST /device/register`로 등록하면 다른 공기계의 재사용은 410이다. 응답이 소실되었을 때에는 동일한 공기계 검증값으로 재시도할 수 있다. 웹에서 여러 기기를 운영할 때 추가로 연결한 코드 기반 컨트롤러에는 지정한 한 대만 보인다.
+
+로컬 개발자는 `relay-server`에서 `npm ci`, `npm test`를 실행할 수 있다. 기존 `RELAY_SIGNING_KEY`·`OWNER_SETUP_KEY` 구성도 지원한다. 배포 전체 사용량 지표에는 선택적으로 `USAGE_ADMIN_KEY`를 설정한다. ChatGPT Custom Action을 추가할 때에는 Cloudflare 대시보드의 **Settings → Variables and Secrets**에 `GPT_CLIENT_ID`, `GPT_CLIENT_SECRET`를 설정하고 같은 자격을 GPT 편집기에 넣는다.
 
 `/setup/gpt` 페이지에서 소유자가 GPT 편집기에 표시된 콜백 URL을 등록한다. 최초 콜백은 `GPT_REDIRECT_URI` 환경값으로도 설정할 수 있다. HTTPS 주소의 호스트와 GPT 경로를 검증하고 등록된 정확한 URL만 허용한다. `/openapi.yaml`은 요청받은 배포 도메인에 맞춰 스펙을 반환한다.
 
@@ -31,7 +25,7 @@ npx wrangler secret put GPT_CLIENT_SECRET
 ## 인증과 전달
 
 1. 공기계의 `POST /device/pairings` 응답에는 5분짜리 6자리 코드·QR 티켓과 Worker 전용 등록 비밀이 있다. 원래 폰이 `POST /controller/pairings/claim`으로 요청한 뒤 **공기계에서 같은 확인 문구를 대조하고 승인**해야 기기 토큰을 얻는다. 계정·IP 단위 속도 제한을 적용한다.
-2. 원래 폰과 Custom GPT는 `/oauth/authorize`와 `/oauth/token`을 사용한다. 네이티브 클라이언트는 시스템 브라우저와 PKCE를 사용한다. 인증 코드는 90초, 한 번만 유효하고 OAuth 갱신 토큰은 교체한다. 기기 토큰과 Controller 토큰은 용도가 다르다.
+2. 원래 폰과 Custom GPT는 `/oauth/authorize`와 `/oauth/token`을 사용한다. 기존 계정으로 로그인할 때에는 네이티브 클라이언트도 시스템 브라우저와 PKCE를 사용한다. 인증 코드는 90초, 한 번만 유효하고 OAuth 갱신 토큰은 교체한다. 기기 토큰과 Controller 토큰은 용도가 다르다.
 3. 공기계는 `/v1/worker/socket`, 원래 폰의 알림 서비스는 `/v1/controller/socket`으로 아웃바운드 WSS를 연다. 소유자마다 하나의 SQLite Object를 두고 기기별 태그로 소켓을 찾는다. 접속 시 발급 세대를 확인하고, 페어링 해제 시 기존 소켓과 기기 세대를 무효화한다. 재연결 시 세션 정보는 소켓 attachment와 SQLite에서 복원한다.
 4. HTTP `createCommand`는 온라인인 유휴 기기에만 작업을 접수한다. `(소유자, requestId)`가 같고 기기와 본문이 같으면 기존 작업 ID를 돌려준다. 이 보장은 작업의 24시간 보존 기간까지다. 기기별 활성 작업은 하나이며 작업 전체 기한은 15분이다.
 5. Worker는 순번이 있는 `REPORT`로 진행·질문·승인·완료를 보낸다. Relay는 SQL에 반영한 뒤 `ACK`를 보낸다. 재전송으로 동작별 승인이 추가되지 않는다. 승인 대기 중에는 Worker 보고만으로 `DONE`이나 `RUNNING`으로 건너뛸 수 없다. 원래 폰은 상태 WSS 또는 `getCommand`로 결과를 받는다.

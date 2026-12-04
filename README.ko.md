@@ -13,21 +13,25 @@
 | Worker | **Android 10 이상 공기계 필요** | 접근성 서비스를 사용자가 켠 APK |
 | 선택적 비전 | Android 11 이상 | 소유자가 허용한 화면 캡처 |
 
-[웹 컨트롤러 열기](https://pocket-worker-relay.pocket-43cc40f1fb.workers.dev/) · [서명된 APK 받기](https://github.com/Change03/pocket-worker/releases) · [GPT Actions용 OpenAPI](https://pocket-worker-relay.pocket-43cc40f1fb.workers.dev/openapi.yaml)
+## 빠른 시작 · 세 단계
 
-## iPhone 또는 PC에서 시작하기
+[![Deploy to Cloudflare Workers](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/Change03/pocket-worker/tree/main/relay-server)
 
-1. APK를 공기계에 설치하고 첫 화면의 **원래 폰 연결**을 누른다.
-2. 원래 폰 카메라로 QR을 읽거나 위 웹 컨트롤러에서 **공기계 코드로 연결**을 누른다. QR은 6자리를 자동 입력한다. **기기 연결**을 누르고 양쪽 문구가 같으면 공기계에서 **이 원래 폰과 연결**을 누른다. 코드는 5분간 유효하다.
-3. 공기계에서 접근성을 켜고 모델 연결을 확인한 뒤 **공기계 세션 시작 → 허용하고 세션 시작**을 누른다. 원래 폰에서 “네이버 열어줘”, “네이버로 한강 산책길을 검색하고 블로그 초안을 작성해 줘”처럼 요청한다.
-4. iOS에서는 Safari의 **공유 → 홈 화면에 추가**로 설치한다. 설치형 PWA에서 로그인 세션을 새로 만들 수 있다. iOS가 페이지를 정지한 동안 도착한 승인·결과는 다시 열었을 때 확인한다.
+<!-- Change03/pocket-worker를 공개하면 Cloudflare가 독립적인 relay-server 폴더를 복사해 배포합니다. -->
+외부 사용자는 이 저장소가 공개되면 버튼을 사용할 수 있습니다. 비공개인 동안 소유자는 Cloudflare 대시보드에서 GitHub 저장소를 가져와 루트 폴더를 `relay-server`로 지정하고 `SETUP_CODE`를 Secret으로 등록할 수 있습니다. 직접 조작하는 시간은 약 3분을 목표로 하며 이메일 도착, 첫 배포, APK 다운로드 시간은 별도입니다. [Cloudflare 배포 버튼 안내](https://developers.cloudflare.com/workers/platform/deploy-buttons/)
+
+1. **무료 서버 띄우기 · 약 2분.** 카드 등록 없이 Cloudflare Workers 무료 계정에 가입하고 이메일을 인증하세요. 위 버튼을 눌러 GitHub를 연결한 뒤, 배포 화면의 `SETUP_CODE` 칸에 비밀번호 관리자로 만든 20자 이상의 비밀 코드를 넣으세요. 배포 후 나온 `workers.dev` 주소를 열어 같은 코드를 한 번 입력하고, 별도의 관리자 비밀번호를 12자 이상으로 정하세요. 웹에 공기계 등록 QR이 표시됩니다. Cloudflare에 저장한 설정 코드는 그대로 보관하세요.
+2. **공기계 준비 · 약 1분.** Android 10 이상 공기계에 APK를 설치하세요. **공기계 → 컨트롤러 QR 스캔**을 눌러 내가 배포한 웹의 QR을 읽으면 주소 입력과 기기 등록이 끝납니다. 앱에서 접근성, 배터리 최적화 제외(선택), ChatGPT 또는 API 설정, 원래 폰 연결 네 항목을 확인하고 공기계 세션을 시작하세요. [최신 APK 받기](https://github.com/Change03/pocket-worker/releases)
+3. **원래 폰에서 명령하기.** iPhone은 Safari에서 내 Relay 주소를 열고 **공유 → 홈 화면에 추가**를 누르세요. Android와 PC도 웹에서 명령할 수 있습니다. **두 폰 모두 Android라면 APK만으로 연결**할 수 있습니다. 공기계의 **원래 폰 연결**에서 코드를 띄우고, 다른 폰의 **원래 폰** 탭에서 6자리를 입력하거나 QR을 스캔하세요. 문구가 같으면 공기계에서 **이 원래 폰과 연결**을 누르고 “네이버 열어줘”처럼 요청하세요. ChatGPT Custom Action은 선택입니다.
+
+웹에 뜬 등록 QR은 **공기계가**, 공기계에 뜬 QR은 **원래 폰이** 읽습니다. 둘 다 5분간 유효합니다. 카메라를 쓸 수 없으면 두 폰의 **설정**에 같은 Relay 주소를 넣고 **연결 테스트**를 누르세요. 앞뒤 공백, 생략한 `https://`, 끝 슬래시는 앱이 보정합니다. 원래 폰에서 공기계의 6자리를 입력해 수동으로 연결할 수 있습니다.
 
 웹은 브라우저 언어를 따르며 상단 버튼으로 전환한다. Android는 시스템·English·한국어를 지원한다. 명령을 만들 때 선택한 언어가 모델의 타임라인과 승인 설명에 적용된다.
 
 ## Using with External Cloud Agents (Pickle, Muse, Operator/dot)
 
 1. 개인 웹 컨트롤러에서 **외부 AI 브리지 (Pickle / Muse / dot)**를 연다. 이미 연결한 공기계와 만료 기간(1시간·24시간·직접 폐기)을 선택하고 **Delegate 토큰 발급**을 누른다.
-2. **외부 AI용 연결 키트 복사**를 눌러 키트와 원하는 작업을 외부 AI에 전달한다. 관리자 로그인과 분리한 브라우저 프로필을 사용한다. [Delegate 페이지](https://pocket-worker-relay.pocket-43cc40f1fb.workers.dev/delegate)는 URL 해시에서 토큰을 읽어 주소창에서 지우고 권한 헤더로만 전송한다. 토큰과 키트는 비공개로 보관한다.
+2. **외부 AI용 연결 키트 복사**를 눌러 키트와 원하는 작업을 외부 AI에 전달한다. 관리자 로그인과 분리한 브라우저 프로필을 사용한다. 내 Relay의 `/delegate` 페이지는 URL 해시에서 토큰을 읽어 주소창에서 지우고 권한 헤더로만 전송한다. 토큰과 키트는 비공개로 보관한다.
 3. 외부 AI가 **Connect → Run on Spare Phone**을 누른 뒤 10~15초 간격으로 **Refresh Job Status**를 누르면 진행 상황을 읽을 수 있다. `HUMAN_APPROVAL_REQUIRED`가 보이면 외부 AI는 멈춘다. 사용자가 원래 폰에서 실제 버튼명과 작업을 확인한 뒤 유효 시간 안에 승인하거나 취소한다. 추가 질문이 생기면 원래 폰에서 답한다.
 4. **폐기**를 누르는 즉시 해당 토큰 요청은 401로 차단되고 진행 중인 작업에는 취소를 보낸다. 기기에서 이미 완료한 동작은 유지된다. 키트를 잃어버렸다면 폐기 후 새로 발급한다.
 
@@ -62,8 +66,8 @@
 Relay가 배포되어 있고 공기계 페어링을 마친 후의 절차다. GPT 만들기는 웹 편집기에서 진행하며, 생성·사용 자격은 계정과 워크스페이스 설정에 따른다. [GPT 만들기](https://help.openai.com/en/articles/8554397-creating-and-editing-gpts)
 
 1. 웹 GPT 편집기의 **Actions → Import from URL**에 위 **GPT Actions 가져오기용 OpenAPI** 링크를 넣는다. 내용 붙여넣기에는 [openapi.yaml](relay-server/openapi.yaml)을 사용한다.
-2. 인증을 **OAuth**로 선택한다. 운영자가 제공한 GPT client ID와 secret을 넣는다. 운영 Relay의 인증 URL은 `https://pocket-worker-relay.pocket-43cc40f1fb.workers.dev/oauth/authorize`, 토큰 URL은 같은 도메인의 `/oauth/token`이다. scope는 `devices.read commands.read commands.write approvals.write`이다.
-3. 편집기에 표시된 **정확한 콜백 URL**을 복사한다. Relay의 GPT 설정 화면에 개인 Relay 연결 키와 콜백을 입력해 등록한다. [운영 Relay의 GPT 설정](https://pocket-worker-relay.pocket-43cc40f1fb.workers.dev/setup/gpt)
+2. 인증을 **OAuth**로 선택한다. 자체 배포라면 Cloudflare의 **Settings → Variables and Secrets**에서 `GPT_CLIENT_ID`와 `GPT_CLIENT_SECRET`를 등록한 뒤 편집기에 같은 값을 넣는다. 운영 Relay의 인증 URL은 `https://내-Relay-주소/oauth/authorize`, 토큰 URL은 같은 도메인의 `/oauth/token`이다. scope는 `devices.read commands.read commands.write approvals.write`이다.
+3. 편집기에 표시된 **정확한 콜백 URL**을 복사한다. Relay의 GPT 설정 화면에 개인 Relay 연결 키와 콜백을 입력해 등록한다. 내 Relay 주소 뒤에 `/setup/gpt`를 붙여 여세요.
 4. GPT 지침에는 “사용자가 요청한 기기에서만 명령을 실행한다. 작업 ID를 보관하고 상태를 조회한다. 승인 요청에는 앱·대상·금액 또는 수신인을 보여 주고 해당 동작에 대한 사용자의 명시적 결정을 받는다”를 넣는다.
 5. 원래 폰의 ChatGPT에서 “내 공기계 목록 보여줘”라고 요청한다. 최초 인증에서 공기계의 새 코드와 확인 문구를 사용하거나 기존 Relay 계정으로 로그인한다. 검색을 맡기고 “방금 작업 결과 보여줘”로 조회한다.
 
@@ -141,3 +145,12 @@ npm run dev
 프로젝트는 GNU Affero General Public License v3.0 only로 제공한다. Gradle Wrapper에는 기존 Apache-2.0이 적용된다. 후원 템플릿에 실제 GitHub Sponsors 계정, Buy Me a Coffee 계정 또는 직접 후원 링크를 넣으면 활성화할 수 있다. [프로젝트 라이선스](LICENSE) · [제3자 고지](NOTICE) · [후원 템플릿](.github/FUNDING.yml)
 
 자신이 관리하는 기기·계정을 대상으로 하는 개인 연구 및 자동화 프로젝트다. 대상 앱과 모델 제공자의 이용약관을 지키고, 외부 효과가 있는 동작을 승인하기 전에 대상과 금액을 확인해야 한다. 실행 결과에 대한 책임은 사용자에게 있다.
+
+## 자주 막히는 곳
+
+- **Cloudflare에서 10034가 떠요.** 배포에 사용한 계정의 인증 메일을 열어 인증하세요. 메일이 없으면 프로필에서 재발송하고 배포를 다시 누르세요. 인증한 같은 계정에서 계속 발생하면 Cloudflare 계정 지원으로 문의하세요. [이메일 인증 안내](https://developers.cloudflare.com/fundamentals/setup/account/verify-email-address/)
+- **workers.dev 주소가 열리지 않아요.** Cloudflare의 **Workers & Pages → Your subdomain**에서 하위 도메인을 설정하세요. 해당 Worker의 **Settings → Domains & Routes**에서 workers.dev 경로를 활성화한 뒤 전체 주소로 앱의 연결 테스트를 실행하세요. [workers.dev 설정](https://developers.cloudflare.com/workers/configuration/routing/workers-dev/)
+- **Android 13 이상에서 접근성 스위치가 회색이에요.** **접근성 권한 → 스위치가 안 눌리나요? → Pocket Worker 앱 정보 열기**를 누르세요. 신뢰하는 APK라면 우측 상단 **⋮ → 제한된 설정 허용**을 선택하고 접근성 화면에서 서비스를 켜세요. 제조사·업무 프로필 정책에 따라 메뉴 표시가 달라집니다. [Android 제한된 설정 안내](https://support.google.com/android/answer/12623953)
+- **공기계를 하루 종일 충전해도 되나요?** 기기가 지원하면 배터리 보호 설정에서 **최대 80% 충전**을 선택하세요. 앱의 대기 화면에서 배터리 온도와 잔량을 확인할 수 있습니다. [Pixel 충전 옵션](https://support.google.com/pixelphone/answer/6090612)
+
+ChatGPT 동의 뒤 열린 `127.0.0.1`은 공기계에서 로그인 결과를 보여 주는 주소입니다. **ChatGPT 플랜 연결됨**은 앱이 계정과 권한을 검증하고 저장했다는 뜻입니다. 실패하면 브라우저와 앱에 실패 단계가 표시됩니다. `TOKEN_EXCHANGE / HTTP 400 / invalid_grant`라면 앱에서 로그인을 다시 시작하세요. 발급된 등록 정보는 재사용합니다. 모델 카드의 **연결 확인**으로 사용 가능한 모델을 조회할 수 있습니다. [OpenAI 로그인 절차](https://developers.openai.com/siwc/token-sharing-open-source/sign-in)

@@ -1,3 +1,4 @@
+import { signingKey } from "./bootstrap-key.js";
 export const DAY = 86_400_000;
 export const JOB_LIFETIME = 15 * 60_000;
 export const TERMINAL = new Set(["DONE", "FAILED", "CANCELLED", "EXPIRED", "OUTCOME_UNKNOWN"]);
@@ -75,24 +76,18 @@ export function unb64(value) {
 export const random = () => b64(crypto.getRandomValues(new Uint8Array(32)));
 export const digest = async text => b64(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)));
 
-async function key(env) {
-  check(typeof env.RELAY_SIGNING_KEY === "string" && env.RELAY_SIGNING_KEY.length >= 32, 503, "AUTH_NOT_CONFIGURED");
-  return crypto.subtle.importKey("raw", new TextEncoder().encode(env.RELAY_SIGNING_KEY),
-    { name: "HMAC", hash: "SHA-256" }, false, ["sign", "verify"]);
-}
-
 export async function seal(env, purpose, claims, lifetimeMs) {
   const exp = purpose === "delegate" && lifetimeMs === null ? null : Date.now() + lifetimeMs;
   const data = b64(new TextEncoder().encode(JSON.stringify({ ...claims, purpose, exp })));
-  return data + "." + b64(await crypto.subtle.sign("HMAC", await key(env), new TextEncoder().encode(data)));
+  return data + "." + b64(await crypto.subtle.sign("HMAC", await signingKey(env), new TextEncoder().encode(data)));
 }
 
 export async function open(env, purpose, token) {
-  const signingKey = await key(env);
+  const key = await signingKey(env);
   try {
     const [data, signature, extra] = token.split(".");
     if (!data || !signature || extra !== undefined || token.length > 8192) throw Error();
-    if (!await crypto.subtle.verify("HMAC", signingKey, unb64(signature), new TextEncoder().encode(data))) throw Error();
+    if (!await crypto.subtle.verify("HMAC", key, unb64(signature), new TextEncoder().encode(data))) throw Error();
     const claims = JSON.parse(new TextDecoder().decode(unb64(data)));
     if (claims.purpose !== purpose || (!(purpose === "delegate" && claims.exp === null) &&
         (!Number.isSafeInteger(claims.exp) || claims.exp <= Date.now()))) throw Error();

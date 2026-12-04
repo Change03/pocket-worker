@@ -15,15 +15,18 @@ Name the app in a message, for example “Open Naver” or “Search Naver for r
 | Worker | **Spare Android 10+ phone required** | Worker mode in the APK with the user-enabled accessibility service |
 | Optional worker vision | Android 11+ | Owner-enabled screen capture in supported windows |
 
-[Open the controller](https://pocket-worker-relay.pocket-43cc40f1fb.workers.dev/) · [Download the signed APK](https://github.com/Change03/pocket-worker/releases) · [Import the Actions schema](https://pocket-worker-relay.pocket-43cc40f1fb.workers.dev/openapi.yaml)
+## Quick start · three steps
 
-## Pair your devices
+[![Deploy to Cloudflare Workers](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/Change03/pocket-worker/tree/main/relay-server)
 
-1. Install the APK on the spare Android. The release includes this project's relay address. For a separate deployment, use the same HTTPS origin on both devices.
-2. Choose **Pair a controller** on the worker. On your other phone, scan the QR with its camera or open the web controller and select **Use worker code**. Enter the six digits and choose **Connect device**. Within five minutes compare the phrase on both screens and confirm on the worker. This login grants access to that single phone. For another browser or Custom GPT, stop the session and issue a fresh code on the same worker. The personal relay key remains available for existing owner accounts.
-3. In **Accessibility**, turn on **Pocket Worker device control**. If Android restricts a sideloaded APK you trust, open **Pocket Worker app info → More → Allow restricted settings** where available, then return to Accessibility. The **Battery optimization** card opens the system consent for Pocket Worker. A battery exemption is optional. [Android restricted settings](https://support.google.com/android/answer/12623953) · [Android battery optimization](https://developer.android.com/training/monitoring-device-state/doze-standby)
-4. Connect your model, review the session disclosure and start. After ChatGPT authorizes access, the local `127.0.0.1` page displays the result and **Return to Pocket Worker**. **Check connection** looks up an available model. Send requests through the controller. Follow up with “search there” for the last app used within ten minutes in the same session. [Official sign-in flow](https://developers.openai.com/siwc/token-sharing-open-source/sign-in)
-5. To install on iPhone, open the relay in Safari and choose **Share → Add to Home Screen**. Opening the standalone controller can require another sign-in. Return to the controller to receive current approvals after iOS suspends it. On Android the optional notification service can report changes in the background.
+<!-- Cloudflare copies the self-contained relay-server directory when Change03/pocket-worker is public. -->
+The button becomes available to other people when this repository is public. With this private repository, its owner can already use the Cloudflare dashboard to import it from GitHub, set the root directory to `relay-server`, and add the `SETUP_CODE` secret. Allow roughly three minutes of hands-on setup. Email delivery, the cloud build and Android updates can take longer. [Cloudflare deploy buttons](https://developers.cloudflare.com/workers/platform/deploy-buttons/)
+
+1. **Start your free relay · about two minutes.** Sign up for Cloudflare Workers Free, which does not require a payment card. Verify your email, click the badge and connect GitHub. In the setup-code field, enter a private 20-character or longer code from your password manager. Open the new `workers.dev` address, enter that code once and choose a different administrator password of at least 12 characters. A registration QR appears. Keep the Cloudflare secret saved in this deployment.
+2. **Prepare the spare phone · about one minute.** Install the signed APK on Android 10 or newer. Open **Worker → Scan controller QR** and scan the code on your own relay. The app saves the address and registers the device together. Follow the four setup cards for Accessibility, optional battery exemption, ChatGPT or an API key, and pairing. Start the worker session. [Download the latest APK](https://github.com/Change03/pocket-worker/releases)
+3. **Send your first command.** On iPhone, open the relay in Safari and choose **Share → Add to Home Screen**. An Android phone or desktop can use the same web page. To connect two Android phones entirely in the APK, open **Pair a controller** on the worker, then **Controller** on your other phone. Scan in the app or type the six digits. Confirm the matching phrase on the worker. Send “Open Naver” or give it a search. Custom GPT Actions are optional.
+
+The two QR codes have different scan directions. The web registration QR goes **into the spare phone**. The worker’s QR goes **into another controller**. Each expires after five minutes. Without a camera, open **Settings**, enter the same relay address on both phones and choose **Test connection**. The app accepts a hostname with surrounding spaces or a trailing slash. The controller can also enter the six digits shown by the worker.
 
 The controller picks up the browser or Android language automatically. Use its language button to switch between English and Korean. New jobs retain the language selected when created. Dates and countdowns use the controller's local time zone.
 
@@ -53,15 +56,15 @@ The model returns one action and a short `display_status` per step. The worker i
 ## Connect a Custom GPT in about five minutes
 
 1. Pair the worker, then open the GPT editor on the web. Select **Actions → Import from URL** and enter the schema link above.
-2. Select **OAuth**, use the operator's GPT client ID and secret, enter the relay origin plus `/oauth/authorize` and `/oauth/token`, and set the scopes to `devices.read commands.read commands.write approvals.write`.
-3. Copy the exact callback URL shown in the editor and register it using the relay operator key. [Callback setup](https://pocket-worker-relay.pocket-43cc40f1fb.workers.dev/setup/gpt)
+2. Select **OAuth**, set `GPT_CLIENT_ID` and `GPT_CLIENT_SECRET` under your Cloudflare Worker’s **Settings → Variables and Secrets**, enter the same values in the editor, enter the relay origin plus `/oauth/authorize` and `/oauth/token`, and set the scopes to `devices.read commands.read commands.write approvals.write`.
+3. Copy the exact callback URL shown in the editor and register it using the relay operator key. Open your own relay address followed by `/setup/gpt`.
 4. Instruct the GPT to select the requested paired worker, pass the user's preferred `language`, keep the returned command ID, and show the proposed effect and original button before requesting an explicit approval or denial.
 5. Ask it to list your workers, submit a harmless search, then check the result. Actions return HTTP 202 for long-running work. The PWA shows live updates while open. [Actions authentication](https://developers.openai.com/api/docs/actions/authentication) · [Production limits](https://developers.openai.com/api/docs/actions/production)
 
 ## Using with External Cloud Agents (Pickle, Muse, Operator/dot)
 
 1. On your personal web controller, pair the Android worker and start its session. Open **External AI Bridge (Pickle / Muse / dot)**. Choose a worker or all currently paired workers, choose **1 hour**, **24 hours** or **Until revoked**, and create a token.
-2. Click **Copy external AI connection kit** and give the kit and your task to the external agent in a separate browser profile. The kit opens the [delegate page](https://pocket-worker-relay.pocket-43cc40f1fb.workers.dev/delegate). A URL fragment pre-fills its password field and is removed from the address bar. The page keeps the credential in memory and sends it in the Authorization header. Keep the kit private.
+2. Click **Copy external AI connection kit** and give the kit and your task to the external agent in a separate browser profile. The kit opens the `/delegate` page on your relay. A URL fragment pre-fills its password field and is removed from the address bar. The page keeps the credential in memory and sends it in the Authorization header. Keep the kit private.
 3. The agent uses **Connect → Run on Spare Phone**, waits 10–15 seconds and uses **Refresh Job Status**. When `HUMAN_APPROVAL_REQUIRED` appears, review the real button label and approve or cancel on your personal controller before expiry. Only your personal controller can answer a pending question. The delegate page shows the result and timeline on refresh.
 4. **Revoke** immediately invalidates the token and requests cancellation of its running job. An action already completed on the phone cannot be undone by revocation. A lost kit can be replaced with a new token.
 
@@ -105,7 +108,7 @@ npm test
 npm run dev
 ```
 
-Node 22.12+ is required. Tests start a local Wrangler runtime with temporary SQLite storage and generated test credentials. Production wiring excludes the test harness. To self-host, set the required secrets, deploy the SQLite classes and static web assets with Wrangler, then configure your GPT callback. [Relay operations](relay-server/protocol.md)
+Node 22.12+ is required. Tests start a local Wrangler runtime with temporary SQLite storage and generated test credentials. Production wiring excludes the test harness. The dashboard deploy button configures a fresh SQLite relay. Operators can also deploy with Wrangler. [Relay operations](relay-server/protocol.md)
 
 ### Beta verification
 
@@ -116,3 +119,12 @@ The local Wrangler suite covers native and web login, pairing, tenant isolation,
 Pocket Worker is licensed under the **GNU Affero General Public License v3.0 only**. The Gradle Wrapper retains its upstream Apache-2.0 license. Funding entries can be enabled by adding the maintainer's actual GitHub Sponsors, Buy Me a Coffee or custom links to the template. [License](LICENSE) · [Third-party notice](NOTICE) · [Funding template](.github/FUNDING.yml)
 
 This project is for personal research and automation on devices and accounts you control. Follow the terms of the apps and model providers you use, review actions before authorizing them, and take responsibility for their results. This distribution is a sideloaded Android APK. Google Play restricts autonomous accessibility use in general-purpose apps. The project uses official sign-in through the system browser. [OpenAI terms](https://openai.com/policies/terms-of-use/) · [Google Play accessibility policy](https://support.google.com/googleplay/android-developer/answer/10964491)
+
+## Troubleshooting
+
+- **Cloudflare reports 10034.** Open the verification email for the account you deployed to. Resend it from your profile if needed, then retry the deployment. If that same verified account continues to return 10034, contact Cloudflare account support. [Verify an email address](https://developers.cloudflare.com/fundamentals/setup/account/verify-email-address/)
+- **The workers.dev address does not open.** In Workers & Pages, set **Your subdomain**. Open your Worker, enable its workers.dev route under **Settings → Domains & Routes** and copy the full address into the app’s connection test. [Configure workers.dev](https://developers.cloudflare.com/workers/configuration/routing/workers-dev/)
+- **The accessibility switch is grey on Android 13+.** On the worker, open **Accessibility → Switch unavailable? → Open Pocket Worker app info**. For a trusted APK, choose **⋮ → Allow restricted settings**, then return to Accessibility and enable the service. Availability depends on the phone and its management policy. [Android restricted settings](https://support.google.com/android/answer/12623953)
+- **The phone stays plugged in.** If your phone offers a charge limit, choose 80% in its battery protection settings. The idle dashboard shows battery temperature and charge level. [Pixel charging options](https://support.google.com/pixelphone/answer/6090612)
+
+If ChatGPT consent returns to `127.0.0.1`, read the result shown there. **ChatGPT plan connected** means the app verified and stored the grant. A failed exchange shows its stage in the browser and the app. For `TOKEN_EXCHANGE / HTTP 400 / invalid_grant`, start a new sign-in on the worker. The app reuses the issued registration. **Check connection** in the model card checks model access. [OpenAI sign-in flow](https://developers.openai.com/siwc/token-sharing-open-source/sign-in)

@@ -21,11 +21,12 @@
 <aside id="ios" hidden><span data-t="ios"></span><button id="dismiss" class="bare" data-t="dismiss"></button></aside>
 <div class="title"><div><p class="eyebrow" data-t="workspace"></p><h1 data-t="home"></h1></div><span id="live" class="chip" hidden></span></div>
 <p id="notice" role="status" aria-live="polite" hidden></p>
-<section id="login"><div class="loginmark" aria-hidden="true"><img src="/icon-192.png" alt="" width="48" height="48"></div><h2 data-t="connect"></h2><p data-t="intro"></p><a class="button" id="loginlink" href="/web/login" data-t="signin"></a></section>
+<section id="login"><div class="loginmark" aria-hidden="true"><img src="/icon-192.png" alt="" width="48" height="48"></div><h2 data-t="connect"></h2><p data-t="intro"></p><a class="button" id="loginlink" href="/web/login" data-t="signin"></a> <button id="connection-test" class="bare" type="button" data-t="testAddress"></button><p id="connection-result" role="status"></p></section>
 <div id="desk" hidden>
 <div id="approvals" aria-live="polite"></div>
 <div class="grid"><div class="stack">
 <section><div class="head"><h2 data-t="workers"></h2><button id="refresh" class="bare" data-t="refresh"></button></div><div id="devices"></div>
+<div id="registration" hidden><h3 data-t="registerWorker"></h3><p data-t="scanWorker"></p><canvas id="worker-qr" hidden role="img" aria-label="Worker registration QR"></canvas><p id="invite-expiry" role="status"></p><button id="new-invite" type="button" data-t="newQr"></button></div>
 <details id="pair"><summary data-t="pair"></summary><form id="pairform"><label for="code" data-t="pairLabel"></label><input id="code" autocapitalize="off" autocomplete="off" maxlength="120" required><button data-t="pairButton"></button></form><p id="phrase" role="status"></p></details></section>
 <section><h2 data-t="usage"></h2><p class="muted" data-t="scope"></p><div id="meters"></div><div class="metric"><span data-t="calls"></span><strong id="calls">—</strong></div><p id="reset" class="muted"></p></section>
 </div><div class="stack">

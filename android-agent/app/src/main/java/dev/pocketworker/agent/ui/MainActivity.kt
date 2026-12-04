@@ -60,6 +60,7 @@ class MainActivity : ComponentActivity() {
             var origin by remember { mutableStateOf(api.base) }
             var base by remember(origin) { mutableStateOf(origin) }
             var message by remember { mutableStateOf("") }
+            val scope=rememberCoroutineScope()
             val worker by WorkerForegroundService.running.collectAsState()
             val watch by ControllerWatchService.active.collectAsState()
             var settings by rememberSaveable { mutableStateOf(origin.isEmpty()) }
@@ -89,8 +90,8 @@ class MainActivity : ComponentActivity() {
                         key(role,origin,navigation) {
                             Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(vertical=14.dp),
                                 verticalArrangement=Arrangement.spacedBy(14.dp)) {
-                                if(role=="worker") WorkerScreen(this@MainActivity,api,enabled,foreground)
-                                else ControllerScreen(this@MainActivity,api,foreground)
+                                if(role=="worker") WorkerScreen(this@MainActivity,api,enabled,foreground) { origin=api.base; navigation++ }
+                                else ControllerScreen(this@MainActivity,api,foreground){ origin=api.base }
                             }
                         }
                     }
@@ -105,7 +106,12 @@ class MainActivity : ComponentActivity() {
                                 },label={Text(tr(label))})
                             }
                         }
-                        Field(tr(R.string.relay_address),base,{base=it})
+                        if(role=="worker") InviteScanner(api,!worker && !watch) {origin=api.base;settings=false;navigation++}
+                        Field(tr(R.string.relay_address),base,{base=it;message=""})
+                        var testing by remember { mutableStateOf(false) }
+                        OutlinedButton(enabled=!testing && base.isNotBlank(),onClick={
+                            testing=true; scope.action({message=it}) {try{message=api.testConnection(base)}finally{testing=false}}
+                        }) {Text(tr(R.string.test_connection))}
                         if(base!=origin) Button(enabled=!worker && !watch && loginState.pending==null,onClick={
                             runCatching { api.configure(base);origin=api.base;message=tr(R.string.address_saved) }
                                 .onFailure {message=tr(R.string.invalid_address)}

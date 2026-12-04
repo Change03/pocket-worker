@@ -75,7 +75,9 @@ export class OwnerRelay extends DurableObject {
 
   notifyControllers(job) {
     for (const ws of this.ctx.getWebSockets("controllers")) {
-      if (ws.deserializeAttachment()?.exp <= Date.now()) { ws.close(1008, "session expired"); continue; }
+      const attached=ws.deserializeAttachment();
+      if (attached?.onlyDevice && attached.onlyDevice!==job.deviceId) continue;
+      if (attached?.exp <= Date.now()) { ws.close(1008, "session expired"); continue; }
       if (ws.readyState === 1) {
         try { ws.send(JSON.stringify({type:"STATUS",job:status(job,Date.now())})); }
         catch { ws.close(1011,"delivery interrupted"); }
@@ -244,6 +246,7 @@ export class OwnerRelay extends DurableObject {
         const path = new URL(request.url).pathname;
         const now = Date.now();
         const manager=request.headers.get("X-Manage-Owner");
+        const scoped=request.headers.get("X-Scope-Device");
         if(manager) {
           check(/^\/delegates(?:\/[a-f0-9-]+)?$/.test(path),404,"NOT_FOUND");
           return await manage(this,request.method,path.split("/")[2],data,now,manager);
@@ -256,8 +259,9 @@ export class OwnerRelay extends DurableObject {
         }
         if (path === "/v1/worker/socket") return this.attach(request.headers.get("X-Device"), request.headers.get("X-Generation"), Number(request.headers.get("X-Expires")));
         if (path === "/status") {
-          const device = request.headers.get("X-Device");
-          if (device) check(this.one("SELECT id FROM devices WHERE id=? AND generation=?", device, request.headers.get("X-Generation")),403,"DEVICE_REVOKED");
+          const worker = request.headers.get("X-Device");
+          const device = worker || scoped;
+          if (worker) check(this.one("SELECT id FROM devices WHERE id=? AND generation=?", device, request.headers.get("X-Generation")),403,"DEVICE_REVOKED");
           const rows = device ? this.sql.exec("SELECT * FROM devices WHERE id=?",device) : this.sql.exec("SELECT * FROM devices ORDER BY name");
           const devices = rows.toArray().map(row => {
             const socket = this.socket(row.id);
@@ -270,25 +274,26 @@ export class OwnerRelay extends DurableObject {
             .map(r=>this.expire(r,now)).filter(Boolean).map(j=>status(j,now));
           const usage = this.meter.snapshot(now), reset = nextReset(usage.day);
           const percent = n => Math.round(n / 100000 * 10000) / 100;
-          return json({...usage, scope:"owner", server_time:iso(now), reset_at_utc:reset, seconds_until_reset:Math.ceil((Date.parse(reset)-now)/1000),
+          return json({...usage, can_register_worker:request.headers.get("X-Can-Register")==="1", scope:"owner", server_time:iso(now), reset_at_utc:reset, seconds_until_reset:Math.ceil((Date.parse(reset)-now)/1000),
             limits:{daily_requests:100000,daily_sqlite_writes:100000}, estimated_percent:{daily_requests:percent(usage.daily_requests),daily_sqlite_writes:percent(usage.daily_sqlite_writes)}, devices,jobs});
         }
         if (path === "/v1/controller/socket") {
-          const older = this.ctx.getWebSockets("controllers");
+          const older = this.ctx.getWebSockets("controllers").filter(s=>(s.deserializeAttachment()?.onlyDevice||null)===scoped);
           if (older.length >= 4) older[0].close(4001,"session replaced");
           const [client, server] = Object.values(new WebSocketPair());
           this.ctx.acceptWebSocket(server,["controllers"]);
-          server.serializeAttachment({controller:true,exp:Number(request.headers.get("X-Expires"))});
-          for (const r of this.sql.exec("SELECT * FROM jobs ORDER BY active DESC,due DESC LIMIT 12").toArray().reverse()) {
+          server.serializeAttachment({controller:true,onlyDevice:scoped,exp:Number(request.headers.get("X-Expires"))});
+          for (const r of (scoped ? this.sql.exec("SELECT * FROM jobs WHERE device=? ORDER BY active DESC,due DESC LIMIT 12",scoped) : this.sql.exec("SELECT * FROM jobs ORDER BY active DESC,due DESC LIMIT 12")).toArray().reverse()) {
             const job = this.expire(r,now);
             if (job) server.send(JSON.stringify({type:"STATUS",job:status(job,now)}));
           }
           return new Response(null,{status:101,webSocket:client});
         }
-        if (path === "/v1/devices") return json({ devices: this.sql.exec("SELECT id,name FROM devices ORDER BY id").toArray()
+        if (path === "/v1/devices") return json({ devices: (scoped ? this.sql.exec("SELECT id,name FROM devices WHERE id=?",scoped) : this.sql.exec("SELECT id,name FROM devices ORDER BY id")).toArray()
           .map(d => ({ deviceId: d.id, displayName: d.name, online: !!this.socket(d.id) })) });
         if (path.startsWith("/v1/devices/")) {
           const device = id(path.split("/")[3]);
+          check(!scoped || scoped===device,403,"DEVICE_SCOPE");
           this.sql.exec("DELETE FROM devices WHERE id=?", device);
           for (const ws of this.ctx.getWebSockets(device)) ws.close(1008, "device revoked");
           const active = this.expire(this.one("SELECT * FROM jobs WHERE active=1 AND device=?", device), now);
@@ -299,9 +304,13 @@ export class OwnerRelay extends DurableObject {
           }
           return json({ ok: true });
         }
-        if (path === "/v1/commands") return await this.create(data, now);
+        if (path === "/v1/commands") {
+          check(!scoped || scoped===data.deviceId,403,"DEVICE_SCOPE");
+          return await this.create(data, now);
+        }
         const [, , , command, kind, interaction] = path.split("/");
-        const job = this.expire(this.one("SELECT * FROM jobs WHERE id=?", id(command)), now);
+        const row = scoped ? this.one("SELECT * FROM jobs WHERE id=? AND device=?",id(command),scoped) : this.one("SELECT * FROM jobs WHERE id=?",id(command));
+        const job=this.expire(row,now);
         check(job, 404, "NOT_FOUND");
         if (!kind) return json(status(job, now));
         if (kind === "cancel") return await this.cancel(job,now);

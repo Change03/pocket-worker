@@ -255,6 +255,33 @@ test("local Wrangler relay", { timeout: 150000 }, async t => {
     assert.equal((await checkStatus(stranger)).status,302);
   });
 
+  await t.test("Android code and QR pairing require device confirmation and the original controller proof", async () => {
+    const nativeReq = (path, data) => fetch(base+path, {method:"POST", headers:{"Content-Type":"application/json","CF-Connecting-IP":"192.0.2.94"}, body: JSON.stringify(data)});
+    const start = data => nativeReq("/controller/pairings/native/start",data);
+    const finish = data => nativeReq("/controller/pairings/native/finish",data);
+    for (const field of ["code","ticket"]) {
+      const p = await result(nativeReq("/device/pairings",{name:"Native "+field}),201);
+      const handle = random(), verifier = random(), proof = {handle,verifier};
+      const payload = {handle,codeChallenge:sha(verifier),[field]:p[field],language:"ko"};
+      const waiting = await result(start(payload),201);
+      assert.match(waiting.phrase,/^[\w-]{8}$/); assert.equal(waiting.access_token,undefined);
+      assert.equal((await result(start(payload),201)).phrase,waiting.phrase);
+      assert.equal((await result(finish(proof),202)).access_token,undefined);
+      assert.equal((await finish({handle,verifier:random()})).status,404);
+      assert.equal((await req("/v1/devices",handle)).status,401);
+      const onWorker = await result(req("/device/pairings/"+p.pairingId,p.secret));
+      assert.equal(onWorker.phrase,waiting.phrase);
+      const worker = await result(req("/device/pairings/"+p.pairingId+"/confirm",p.secret,{}));
+      const paired = await result(finish(proof));
+      assert.equal(paired.deviceId,worker.deviceId);
+      assert.deepEqual((await result(req("/v1/devices",paired.access_token))).devices.map(d=>d.deviceId),[worker.deviceId]);
+      assert.equal((await result(finish(proof))).refresh_token,paired.refresh_token);
+      const refresh = new URLSearchParams({client_id:"pocket-worker-android",grant_type:"refresh_token",refresh_token:paired.refresh_token});
+      await result(fetch(base+"/oauth/token",{method:"POST",body:refresh}));
+      assert.equal((await finish(proof)).status,410);
+    }
+  });
+
   const webAdmin=(path,method="GET",body)=>fetch(base+path,{method,headers:{Cookie:adminJar,Origin:base,"Content-Type":"application/json"},body:body?JSON.stringify(body):undefined});
   const issue=async(duration="1h")=>result(webAdmin("/delegates","POST",{duration,deviceIds:[device]}),201);
   const submit=(access,id=randomUUID())=>req("/jobs",access,{deviceId:device,requestId:id,goal:"Open my notes and write a draft",language:"en"});
@@ -271,7 +298,7 @@ test("local Wrangler relay", { timeout: 150000 }, async t => {
     assert.equal((await req(path+"/cancel",other.token,{})).status,404);
     assert.deepEqual((await result(req("/status",other.token))).jobs,[]);
     for(const [url,method] of [[path+"/approve","POST"],["/v1/commands/"+created.commandId+"/approvals/"+randomUUID(),"POST"],
-      ["/controller/pairings/claim","POST"],["/device/pairings","POST"],["/v1/devices/"+device,"DELETE"],["/setup/gpt","POST"],["/delegates","POST"]]){
+      ["/controller/pairings/claim","POST"],["/controller/pairings/native/start","POST"],["/controller/pairings/native/finish","POST"],["/device/pairings","POST"],["/v1/devices/"+device,"DELETE"],["/setup/gpt","POST"],["/delegates","POST"]]){
       const response=await fetch(base+url,{method,headers:{Authorization:"Bearer "+d.token,Cookie:adminJar,Origin:base}});
       assert.equal(response.status,403,url);
     }

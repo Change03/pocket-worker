@@ -58,11 +58,16 @@ export async function browserSession(registry, request, url, ip) {
     grant = registry.get(grantKey);
     check(grant?.client === WEB_CLIENT, 401, "LOGIN_REQUIRED");
   }
-  const claims = { owner: grant.owner, label: grant.label, scopes: grant.scopes, client:WEB_CLIENT };
-  const next = random();
-  await registry.put("web-refresh:" + await digest(next), { ...claims, client: WEB_CLIENT }, Date.now() + 30 * DAY);
+  await issueWebSession(registry,grant,headers);
   registry.drop(grantKey);
-  setCookie(headers, accessCookie, await seal(registry.env, "controller", claims, 3600000), 3600);
-  setCookie(headers, refreshCookie, next, 30 * 86400);
   return url.pathname === "/web/callback" ? go(grant.owner.startsWith("paired-device:") ? "/#paired" : "/") : new Response(null, { status: 204, headers });
+}
+
+export async function issueWebSession(registry,grant,headers) {
+  const claims = {owner:grant.owner,label:grant.label,scopes:grant.scopes,client:WEB_CLIENT,
+    ...(grant.onlyDevice ? {onlyDevice:grant.onlyDevice} : {})};
+  const next = random();
+  await registry.put("web-refresh:" + await digest(next),claims,Date.now()+30*DAY);
+  setCookie(headers,accessCookie,await seal(registry.auth,"controller",claims,3600000),3600);
+  setCookie(headers,refreshCookie,next,30*86400);
 }

@@ -9,7 +9,6 @@ import dev.pocketworker.agent.core.SecureStore
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import okhttp3.FormBody
-import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.json.JSONObject
 import java.util.UUID
 
@@ -17,13 +16,44 @@ class RelayApi(val store: SecureStore) {
     companion object { private val refreshLock = Mutex() }
     val base: String get() = store.get("relay.base")
     fun configure(input: String) {
-        val u = input.trim().toHttpUrl()
-        require(u.isHttps && u.username.isEmpty() && u.password.isEmpty() && u.query == null && u.fragment == null && u.encodedPath == "/") { tr(R.string.bad_relay) }
-        val origin = u.toString().trimEnd('/')
-        if (origin != base) {
-            listOf("relay.controller","relay.worker","relay.pair","relay.job","relay.ledger").forEach { store.put(it,"") }
-            store.put("relay.base",origin)
-        }
+        val origin = runCatching { RelayAddress.origin(input) }.getOrElse { throw IllegalArgumentException(tr(R.string.bad_relay)) }
+        if (origin != base) store.putAll(resetForOrigin(origin))
+    }
+
+    private fun resetForOrigin(origin: String) = mutableMapOf("relay.base" to origin,"relay.controller" to "","relay.worker" to "",
+        "relay.pair" to "","relay.nativePair" to "","relay.job" to "","relay.ledger" to "","relay.draft" to "","relay.enroll" to "")
+
+    suspend fun testConnection(input: String): String {
+        val origin=runCatching { RelayAddress.origin(input) }.getOrElse { return tr(R.string.connection_address) }
+        return try {
+            val health=Transport.json(origin+"/health")
+            when {
+                health.optString("app")!="pocket-worker" -> tr(R.string.connection_deploy)
+                health.optString("setup")=="required" -> tr(R.string.connection_setup)
+                health.optString("setup")=="deployment_incomplete" -> tr(R.string.connection_proof)
+                health.optString("setup")=="ready" -> tr(R.string.connection_ok)
+                else -> tr(R.string.connection_deploy)
+            }
+        } catch(e:kotlinx.coroutines.CancellationException){ throw e }
+        catch(e:HttpFailure){ tr(if(e.status==403) R.string.connection_denied else R.string.connection_deploy) }
+        catch(e:javax.net.ssl.SSLException){ tr(R.string.connection_tls) }
+        catch(e:java.io.IOException){ tr(R.string.connection_network) }
+        catch(e:org.json.JSONException){ tr(R.string.connection_deploy) }
+    }
+
+    internal suspend fun enroll(invite: WorkerInvite) {
+        val previous=base
+        val old=JSONObject(store.get("relay.enroll","{}"))
+        val proof=if(old.optString("origin")==invite.origin && old.optString("ticket")==invite.ticket) old.getString("verifier") else BrowserLogin.random()
+        store.put("relay.enroll",JSONObject().put("origin",invite.origin).put("ticket",invite.ticket).put("verifier",proof).toString())
+        val worker=Transport.json(invite.origin+"/device/register",body=Transport.jsonBody(JSONObject().put("name",android.os.Build.MODEL.take(80))
+            .put("ticket",invite.ticket).put("verifier",proof)))
+        require(base==previous && worker.getString("access_token").isNotBlank() && worker.getString("refresh_token").isNotBlank() &&
+            worker.getString("deviceId").isNotBlank() && worker.getLong("expires_in")>0)
+        worker.put("origin",invite.origin).put("expires_at",System.currentTimeMillis()+worker.getLong("expires_in")*1000)
+        val records=if(previous!=invite.origin) resetForOrigin(invite.origin) else mutableMapOf()
+        records.putAll(mapOf("relay.worker" to worker.toString(),"relay.enroll" to "","relay.pair" to "","relay.ledger" to ""))
+        store.putAll(records)
     }
     private fun save(role: String, origin: String, value: JSONObject) {
         check(origin == base)
@@ -54,6 +84,64 @@ class RelayApi(val store: SecureStore) {
         val origin = base
         return Transport.json(origin + path,access("controller",origin),data?.let(Transport::jsonBody),method)
     }
+    fun pendingNativePair(): JSONObject? {
+        val saved = store.get("relay.nativePair")
+        if (saved.isEmpty()) return null
+        val pending = JSONObject(saved)
+        if (pending.optString("initialOrigin",pending.getString("origin")) == base && pending.getLong("deadline") > System.currentTimeMillis()) return pending
+        store.put("relay.nativePair","")
+        return null
+    }
+
+    fun forgetNativePair() = store.put("relay.nativePair","")
+
+    suspend fun startNativePair(input: String): JSONObject {
+        val original = base
+        val link = input.trim().takeIf { it.startsWith("https://",ignoreCase=true) }?.let {
+            val uri=java.net.URI(it)
+            require(uri.rawPath in listOf("","/") && uri.rawQuery==null && uri.rawFragment?.startsWith("pair=")==true)
+            RelayAddress.origin("https://"+uri.rawAuthority) to uri.rawFragment.removePrefix("pair=")
+        }
+        val origin = link?.first ?: original
+        require(origin.isNotEmpty() && (origin==original || store.get("relay.worker").isEmpty())) { tr(R.string.bad_relay) }
+        val value = link?.second ?: input.trim()
+        val code = value.replace(" ", "")
+        val (field, invitation) = when {
+            code.matches(Regex("[0-9]{6}")) -> "code" to code
+            value.matches(Regex("[0-9]{6}\\.[A-Za-z0-9_-]{43}")) -> "ticket" to value
+            else -> throw IllegalArgumentException(tr(R.string.native_code_invalid))
+        }
+        val pending = pendingNativePair()?.takeIf { it.optString("invitation") == invitation && it.optString("origin")==origin }
+            ?: JSONObject().put("origin", origin).put("initialOrigin",original).put("deadline", System.currentTimeMillis() + 300_000)
+                .put("invitation", invitation).put("handle", BrowserLogin.random()).put("verifier", BrowserLogin.random())
+        store.put("relay.nativePair",pending.toString())
+        val body = JSONObject().put("handle",pending.getString("handle"))
+            .put("codeChallenge", BrowserLogin.challenge(pending.getString("verifier")))
+            .put(field,invitation).put("language",AppLanguage.active())
+        val response = Transport.json(origin + "/controller/pairings/native/start",body=Transport.jsonBody(body))
+        check(base == original && pendingNativePair()?.optString("handle") == pending.getString("handle"))
+        pending.put("phrase",response.getString("phrase")).put("name",response.getString("name"))
+            .put("deadline",java.time.Instant.parse(response.getString("expiresAt")).toEpochMilli())
+        store.put("relay.nativePair",pending.toString())
+        return pending
+    }
+
+    suspend fun finishNativePair(pending: JSONObject): Boolean {
+        val origin = pending.getString("origin")
+        val handle = pending.getString("handle")
+        check(pendingNativePair()?.optString("handle") == handle) { tr(R.string.expired_code) }
+        val body = JSONObject().put("handle",handle).put("verifier",pending.getString("verifier"))
+        val result = Transport.json(origin + "/controller/pairings/native/finish",body=Transport.jsonBody(body))
+        if (result.getString("state") == "WAITING") return false
+        check(result.getString("state") == "CONNECTED" && pendingNativePair()?.optString("handle") == handle)
+        require(result.getString("access_token").isNotBlank() && result.getString("refresh_token").isNotBlank())
+        result.put("origin",origin).put("expires_at",System.currentTimeMillis()+result.getLong("expires_in")*1000)
+        val updates=if (origin!=base) resetForOrigin(origin) else mutableMapOf()
+        updates.putAll(mapOf("relay.controller" to result.toString(),"relay.nativePair" to "","relay.job" to "","relay.draft" to ""))
+        store.putAll(updates)
+        return true
+    }
+
     suspend fun startPair(): JSONObject {
         val origin = base
         val proof = if (store.get("relay.worker").isEmpty()) null else try {

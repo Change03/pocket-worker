@@ -1,3 +1,4 @@
+import { registrationPanel } from "./registration.js";
 import { strings } from "./i18n.js";
 import { mountBridge } from "./delegate-admin.js";
 import { nextActivePoll } from "./poll-policy.js";
@@ -25,6 +26,16 @@ if (location.hash === "#paired") { save(sessionStorage,"pw-pair",null); history.
 const fromQR = new URLSearchParams(location.hash.slice(1)).get("pair");
 if (fromQR && aTicket(fromQR)) { save(sessionStorage,"pw-pair",fromQR); history.replaceState(null,"",location.pathname); }
 $("code").value = read(sessionStorage,"pw-pair") || "";
+$("connection-test").onclick=async()=>{
+  const button=$("connection-test");button.disabled=true;
+  try {
+    const result=await fetch("/health",{cache:"no-store",credentials:"omit"});
+    const health=await result.json().catch(()=>({}));
+    $("connection-result").textContent=t(health.app==="pocket-worker" && health.setup==="ready"?"healthOk":
+      health.setup==="required"?"healthSetup":result.status===403?"healthDenied":"healthDeploy");
+  } catch {$("connection-result").textContent=t("offlineMsg");}
+  finally {button.disabled=false;}
+};
 $("pair").open = !!$("code").value;
 $("dismiss").onclick = () => { save(localStorage,"pw-ios","1"); $("ios").hidden=true; };
 function translate() {
@@ -39,7 +50,7 @@ function translate() {
 }
 $("lang").onclick=()=>{lang=lang==="en"?"ko":"en";save(localStorage,"pw-lang",lang);say("");translate();};
 function stop() { clearTimeout(timer);clearTimeout(activeTimer);readGate.abort();readGate=new AbortController();pendingStatus=null; if(socket){const old=socket;socket=null;old.onclose=null;old.close();} }
-function signedOut() { bridge.clear();stop();enabled=false;data=null;jobs.clear();$("desk").hidden=true;$("live").hidden=true;$("logout").hidden=true;$("login").hidden=false; }
+function signedOut() { register.clear();bridge.clear();stop();enabled=false;data=null;jobs.clear();$("desk").hidden=true;$("live").hidden=true;$("logout").hidden=true;$("login").hidden=false; }
 async function api(path, body, retry=true, method=body===undefined?"GET":"POST") {
   const r=await fetch(path,{method,signal:method==="GET"?readGate.signal:undefined,credentials:"same-origin",cache:"no-store",headers:body===undefined?{}:{"Content-Type":"application/json"},body:body===undefined?undefined:JSON.stringify(body)});
   if(r.status===401 && retry) {
@@ -47,7 +58,7 @@ async function api(path, body, retry=true, method=body===undefined?"GET":"POST")
     if((await refreshing).ok)return api(path,body,false,method);
   }
   if(r.status===401){signedOut();throw Error(t("privacy"));}
-  if(!r.ok){const d=await r.json().catch(()=>({}));const error=Error(t("error")+" · "+(d.code||r.status));error.retryAfterMs=1000*(Number(r.headers.get("Retry-After"))||0);throw error;}
+  if(!r.ok){const d=await r.json().catch(()=>({}));const error=Error(t(({PAIRING_UNAVAILABLE:"pairUnavailable",INVITE_EXPIRED:"qrExpired",INVITE_CONSUMED:"qrExpired",TRY_LATER:"slowDown",DEVICE_OFFLINE:"workerOffline"})[d.code] || (r.status===429?"slowDown":"error")));error.retryAfterMs=1000*(Number(r.headers.get("Retry-After"))||0);throw error;}
   return r.status===204 ? null : r.json();
 }
 const run = async action => { try {await action();} catch(e){if(e.name!=="AbortError")say(navigator.onLine?e.message:t("offlineMsg"));} };
@@ -114,7 +125,9 @@ function updateSelectedButton() {
   $("send").disabled=!device || device.connection==="offline" || busy.has("command") ||
     [...jobs.values()].some(j=>j.deviceId===selected && !terminal.has(j.state));
 }
+const register=registrationPanel(api,t,update,say);
 function render() {
+  register.render(data);
   bridge.devices(data.devices,selected);
   renderLink();$("devices").replaceChildren();
   if(!data.devices.some(d=>d.deviceId===selected))selected=data.devices[0]?.deviceId || "";

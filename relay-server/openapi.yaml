@@ -4,7 +4,7 @@ info:
   version: 0.1.0
   description: 페어링한 사용자의 공기계에 작업을 맡기고 상태·승인·결과를 조회하는 Controller API.
 servers:
-  - url: https://pocket-worker-relay.pocket-43cc40f1fb.workers.dev
+  - url: https://your-relay.example
     description: 배포할 Relay의 HTTPS 주소로 교체
 paths:
   /status:
@@ -284,8 +284,8 @@ components:
       description: 사용자별 Relay 액세스 토큰. 각 요청에서 scope와 기기·작업 소유권을 검증한다.
       flows:
         authorizationCode:
-          authorizationUrl: https://pocket-worker-relay.pocket-43cc40f1fb.workers.dev/oauth/authorize
-          tokenUrl: https://pocket-worker-relay.pocket-43cc40f1fb.workers.dev/oauth/token
+          authorizationUrl: https://your-relay.example/oauth/authorize
+          tokenUrl: https://your-relay.example/oauth/token
           scopes:
             devices.read: 내 기기 조회
             commands.write: 명령 접수·답변·취소

@@ -1,5 +1,11 @@
 export const strings = {
   en: {
+    testAddress:"Test connection",healthOk:"Your Pocket Worker relay is ready.",healthSetup:"Open the relay home page to finish setup.",
+    healthDenied:"Cloudflare denied access. Check account email verification and this Worker’s access settings.",
+    healthDeploy:"Check whether your Worker finished deploying and this is its workers.dev address.",
+    pairUnavailable:"This code expired or is in use. Show a new code on the spare phone.",slowDown:"Too many attempts. Try again in one minute.",workerOffline:"Start the session on the spare phone first.",
+    registerWorker:"Register a spare phone",scanWorker:"On the spare phone, open Pocket Worker and tap Scan controller QR. Only scan a code from your own relay.",
+    newQr:"Show a new registration QR",qrUntil:"Scan by ",qrExpired:"This QR expired. Show a new one.",redeemed:"Spare phone registered.",
     bridge: "External AI Bridge (Pickle / Muse / dot)",
     bridgeHint: "A delegate can run and cancel its own tasks. Sensitive actions wait for you on this controller. Use the kit in a separate browser session.",
     bridgeDevice: "Allow access to",
@@ -72,6 +78,12 @@ export const strings = {
     states: "Queued|Running|Approval pending|Needs input|Sign in again|Device locked|Stopping|Completed|Failed|Cancelled|Expired|Outcome unknown",
   },
   ko: {
+    testAddress:"연결 테스트",healthOk:"Pocket Worker Relay가 응답했습니다.",healthSetup:"Relay 첫 화면에서 초기 설정을 마쳐 주세요.",
+    healthDenied:"Cloudflare가 접근을 거부했습니다. 이메일 인증 여부와 Worker의 접근 설정을 확인하세요.",
+    healthDeploy:"Cloudflare 배포가 끝났는지, 내 workers.dev 주소를 열었는지 확인하세요.",
+    pairUnavailable:"만료되었거나 사용 중인 코드입니다. 공기계에서 새 코드를 발급하세요.",slowDown:"요청이 많습니다. 1분 뒤 다시 시도하세요.",workerOffline:"공기계에서 세션을 먼저 시작하세요.",
+    registerWorker:"공기계 등록",scanWorker:"공기계에서 Pocket Worker를 열고 ‘컨트롤러 QR 스캔’을 누르세요. 직접 배포한 Relay의 QR을 스캔하세요.",
+    newQr:"새 등록 QR 표시",qrUntil:"QR 사용 기한 ",qrExpired:"QR이 만료되었습니다. 새로 표시하세요.",redeemed:"공기계가 등록되었습니다.",
     bridge: "외부 AI 브리지 (Pickle / Muse / dot)",
     bridgeHint: "외부 AI는 자신의 작업을 실행하고 취소할 수 있습니다. 민감한 작업은 이 컨트롤러에서 직접 승인하세요. 키트는 관리자 로그인과 분리된 브라우저에서 사용하세요.",
     bridgeDevice: "허용할 공기계",

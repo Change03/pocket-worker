@@ -1,3 +1,14 @@
+import { legacySetup } from "./setup.js";
+import { isDeviceOwner } from "./pair-login.js";
+const initialized = new WeakSet();
+
+async function setupState(env) {
+  if (legacySetup(env) || initialized.has(env)) return {ready:true};
+  const result=await env.REGISTRY.getByName("registration").fetch("https://relay.internal/internal/setup-state");
+  const state=await result.json();
+  if (state.ready) initialized.add(env);
+  return state;
+}
 import { bearer, bodyText, check, digest, failure, fields, id, open, parse, UUID } from "./common.js";
 import { prefix as delegatePrefix } from "./delegates.js";
 import actionSpec from "../openapi.yaml";
@@ -20,10 +31,19 @@ export default {
         return new Response(actionSpec.replaceAll(sourceOrigin, new URL(request.url).origin),
           {headers:{"Content-Type":"application/yaml; charset=utf-8","Cache-Control":"public, max-age=300"}});
       }
-      check(env.RELAY_SIGNING_KEY?.length >= 32,503,"AUTH_NOT_CONFIGURED");
+
       const headers = new Headers(request.headers);
-      for (const k of ["X-Device", "X-Generation", "X-Expires", "X-Peer","X-Delegate-Id","X-Manage-Owner"]) headers.delete(k);
+      for (const k of ["X-Device", "X-Generation", "X-Expires", "X-Peer","X-Delegate-Id","X-Manage-Owner","X-Scope-Device","X-Can-Register"]) headers.delete(k);
       const explicit = headers.get("Authorization") || "";
+      if(path==="/setup") {
+        check(!explicit,403,"SETUP_LOCKED");
+        headers.set("X-Peer",request.headers.get("CF-Connecting-IP") || "local");
+        return env.REGISTRY.getByName("registration").fetch(new Request(request,{headers}));
+      }
+      const ready=await setupState(env);
+      if(path==="/health" && request.method==="GET") return Response.json({app:"pocket-worker",version:1,setup:ready.ready?"ready":ready.canSetup?"required":"deployment_incomplete"},{headers:{"Cache-Control":"no-store"}});
+      if(path==="/" && request.method==="GET") return ready.ready ? env.ASSETS.fetch(request) : new Response(null,{status:303,headers:{Location:"/setup","Cache-Control":"no-store"}});
+      check(ready.ready,503,"SETUP_REQUIRED");
       if (explicit.startsWith("Bearer " + delegatePrefix)) {
         const claims = await open(env,"delegate",explicit.slice(7 + delegatePrefix.length));
         headers.delete("Authorization");headers.delete("Cookie");
@@ -34,6 +54,7 @@ export default {
         check(!explicit,403,"ADMIN_WEB_ONLY");
         const claims=await open(env,"controller",readCookie(request,accessCookie));
         check(claims.client === "pocket-worker-web",401,"WEB_LOGIN_REQUIRED");
+        check(!claims.onlyDevice,403,"ACCOUNT_ADMIN_REQUIRED");
         if(request.method!=="GET")sameOrigin(request);
         headers.delete("Cookie"); headers.set("X-Manage-Owner",claims.owner);
         return await ownerRequest(env,claims.owner,request,headers,request.method==="POST" && path==="/delegates");
@@ -50,12 +71,13 @@ export default {
         check(env.USAGE_ADMIN_KEY?.length >= 32 && await digest(bearer(request)) === await digest(env.USAGE_ADMIN_KEY), 403, "ADMIN_ONLY");
         return env.REGISTRY.getByName("registration").fetch(request);
       }
-      if (path.startsWith("/oauth/") || path.startsWith("/web/") || path.startsWith("/device/") || path === "/setup/gpt" || path === "/controller/pairings/claim") {
+      if (path.startsWith("/oauth/") || path.startsWith("/web/") || path.startsWith("/device/") || path === "/setup/gpt" || path === "/controller/pairings/claim" || path.startsWith("/controller/pairings/native/")) {
         headers.set("X-Peer", request.headers.get("CF-Connecting-IP") || "local");
         return env.REGISTRY.getByName("registration").fetch(new Request(request, { headers }));
       }
       if (path === "/jobs" || path.startsWith("/jobs/")) {
         const claims=await open(env,"controller",bearer(new Request(request,{headers})));
+        if(claims.onlyDevice) headers.set("X-Scope-Device",claims.onlyDevice);
         const pieces=path.split("/");
         let dest, needed, body;
         if(path==="/jobs" && request.method==="POST"){dest="/v1/commands";needed="commands.write";}
@@ -86,6 +108,8 @@ export default {
         headers.set("X-Expires", String(claims.exp));
       } else {
         claims = await open(env, "controller", bearer(request));
+        if(claims.onlyDevice) headers.set("X-Scope-Device",claims.onlyDevice);
+        if(claims.client==="pocket-worker-web" && !claims.onlyDevice && !isDeviceOwner(claims.owner)) headers.set("X-Can-Register","1");
         let scope;
         if (path === "/status" && request.method === "GET") {
           check(claims.scopes.includes("devices.read"),403,"SCOPE");

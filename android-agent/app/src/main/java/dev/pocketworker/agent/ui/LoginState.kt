@@ -8,6 +8,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.pocketworker.agent.R
 import dev.pocketworker.agent.tr
+import dev.pocketworker.agent.core.network.LoginFailure
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -39,7 +40,7 @@ internal class LoginState(private val saved: SavedStateHandle) : ViewModel() {
                 message = tr(R.string.login_cancelled)
                 throw e
             } catch (e: Exception) {
-                message = when (e.message) {
+                message = if (e is LoginFailure) e.message else when (e.message) {
                     tr(R.string.login_cancelled), tr(R.string.login_timeout), tr(R.string.model_consent) -> e.message.orEmpty()
                     else -> tr(R.string.login_unverified)
                 }

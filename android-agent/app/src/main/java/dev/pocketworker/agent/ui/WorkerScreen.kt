@@ -37,7 +37,7 @@ import java.time.Instant
 
 private enum class WorkerPanel { ACCESS, POWER, MODEL, PAIR, SESSION, USAGE }
 
-@Composable internal fun WorkerScreen(activity: MainActivity, api: RelayApi, enabled: Boolean, visible: Boolean) {
+@Composable internal fun WorkerScreen(activity: MainActivity, api: RelayApi, enabled: Boolean, visible: Boolean, onRegistration: ()->Unit) {
     val store = api.store
     val login = activity.loginState
     val scope = rememberCoroutineScope()
@@ -141,18 +141,19 @@ private enum class WorkerPanel { ACCESS, POWER, MODEL, PAIR, SESSION, USAGE }
                 colors=ButtonDefaults.buttonColors(containerColor=Mint,contentColor=Pine)) { Text(tr(action),fontWeight=FontWeight.Bold) }
         }
     }
+    if(!paired) InviteScanner(api,!running && !busy,onRegistration)
     if(info.isNotBlank() && panel==null) Text(info,color=MaterialTheme.colorScheme.primary)
     if(login.lastRole=="plan" && login.message.isNotEmpty() && !plan && panel!=WorkerPanel.MODEL) Text(login.message)
-    Text(tr(R.string.connections),style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.Bold)
+    Text(tr(R.string.setup_progress,listOf(enabled,activity.batteryExempt,modelReady,paired).count {it}),style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.Bold)
     CardGroup {
-        SetupRow("✦",if(mode=="plan") tr(R.string.provider_plan) else tr(if(mode=="openai")R.string.provider_openai else R.string.provider_gemini),
+        SetupRow("1",tr(R.string.setup_access),tr(if(enabled)R.string.access_on else R.string.access_off),enabled){open(WorkerPanel.ACCESS)}
+        HorizontalDivider(Modifier.padding(horizontal=16.dp),color=MaterialTheme.colorScheme.outlineVariant)
+        SetupRow("2",tr(R.string.battery_settings),tr(if(activity.batteryExempt)R.string.battery_done else R.string.battery_optional),activity.batteryExempt){open(WorkerPanel.POWER)}
+        HorizontalDivider(Modifier.padding(horizontal=16.dp),color=MaterialTheme.colorScheme.outlineVariant)
+        SetupRow("3",if(mode=="plan") tr(R.string.provider_plan) else tr(if(mode=="openai")R.string.provider_openai else R.string.provider_gemini),
             if(modelReady) tr(if(mode=="plan")R.string.plan_connected else R.string.ready) else tr(R.string.model_heading),modelReady){open(WorkerPanel.MODEL)}
         HorizontalDivider(Modifier.padding(horizontal=16.dp),color=MaterialTheme.colorScheme.outlineVariant)
-        SetupRow("⇄",tr(R.string.role_controller),tr(if(paired)R.string.phone_paired else if(pair!=null)R.string.code_waiting else R.string.pair_phone),paired){pairPanel()}
-        HorizontalDivider(Modifier.padding(horizontal=16.dp),color=MaterialTheme.colorScheme.outlineVariant)
-        SetupRow("◎",tr(R.string.setup_access),tr(if(enabled)R.string.access_on else R.string.access_off),enabled){open(WorkerPanel.ACCESS)}
-        HorizontalDivider(Modifier.padding(horizontal=16.dp),color=MaterialTheme.colorScheme.outlineVariant)
-        SetupRow("ϟ",tr(R.string.battery_settings),tr(if(activity.batteryExempt)R.string.battery_done else R.string.battery_optional),activity.batteryExempt){open(WorkerPanel.POWER)}
+        SetupRow("4",tr(R.string.role_controller),tr(if(paired)R.string.phone_paired else if(pair!=null)R.string.code_waiting else R.string.pair_phone),paired){pairPanel()}
     }
     if(timeline.isNotEmpty()) Panel { Section(tr(R.string.activity_history)); Timeline(timeline) }
     if(paired) TextButton(onClick={open(WorkerPanel.USAGE)}) { Text(tr(R.string.dashboard)) }
@@ -175,9 +176,12 @@ private enum class WorkerPanel { ACCESS, POWER, MODEL, PAIR, SESSION, USAGE }
                 Button(onClick={if(!activity.deviceSettings.accessibility()) info=tr(R.string.settings_unavailable)}) { Text(tr(R.string.open_accessibility)) }
                 if(Build.VERSION.SDK_INT>=33 && !enabled) {
                     HorizontalDivider()
-                    Text(tr(R.string.access_denied_title),style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.Bold)
-                    Text(tr(R.string.access_denied_help))
-                    OutlinedButton(onClick={if(!activity.deviceSettings.appInfo())info=tr(R.string.settings_unavailable)}) { Text(tr(R.string.own_app_info)) }
+                    var help by rememberSaveable {mutableStateOf(false)}
+                    TextButton(onClick={help=!help}) {Text(tr(R.string.restricted_toggle))}
+                    if(help) {
+                        Text(tr(R.string.access_denied_help))
+                        OutlinedButton(onClick={if(!activity.deviceSettings.appInfo())info=tr(R.string.settings_unavailable)}) { Text(tr(R.string.own_app_info)) }
+                    }
                 }
                 if(enabled) Text(tr(R.string.access_on),color=MaterialTheme.colorScheme.primary)
             }
@@ -216,6 +220,9 @@ private enum class WorkerPanel { ACCESS, POWER, MODEL, PAIR, SESSION, USAGE }
                 } else Field(tr(R.string.api_key),apiKey,{apiKey=it},true)
                 var advanced by remember(mode){mutableStateOf(false)}
                 if(mode=="plan") TextButton(onClick={advanced=!advanced}) {Text(tr(R.string.model_options))}
+                if(mode=="plan" && advanced && login.pending==null) TextButton(enabled=!running,onClick={
+                    login.start("plan"){ChatGptPlanProvider(store).login(activity.applicationContext,fresh=true)}
+                }) {Text(tr(R.string.auth_new_registration))}
                 if(mode!="plan" || advanced) {
                     Field(tr(if(mode=="plan")R.string.plan_model_id else R.string.model_id),model,{model=it})
                     OutlinedButton(enabled=!running,onClick={
@@ -226,6 +233,7 @@ private enum class WorkerPanel { ACCESS, POWER, MODEL, PAIR, SESSION, USAGE }
                 }
             }
             WorkerPanel.PAIR -> {
+                InviteScanner(api,!running && !busy,onRegistration)
                 if(paired) Text(tr(R.string.phone_paired),color=MaterialTheme.colorScheme.primary)
                 val match=claimed
                 if(currentPair!=null && match!=null) {

@@ -9,6 +9,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.journeyapps.barcodescanner.ScanContract
@@ -19,14 +20,18 @@ import kotlinx.coroutines.delay
 import org.json.JSONObject
 import java.util.UUID
 
-@Composable internal fun ControllerScreen(activity: MainActivity,api: RelayApi, visible:Boolean) {
+@Composable internal fun ControllerScreen(activity: MainActivity,api: RelayApi, visible:Boolean, relayChanged: ()->Unit) {
     val store=api.store; val scope=rememberCoroutineScope()
     var info by remember { mutableStateOf("") }
     fun issue(s:String){info=s}
     val login = activity.loginState
-    val auth = remember(login.revision, visible) { store.get("relay.controller").isNotEmpty() }
+    var nativeRevision by remember { mutableIntStateOf(0) }
+    val auth = remember(login.revision, nativeRevision, visible) { store.get("relay.controller").isNotEmpty() }
     var code by remember {mutableStateOf("")}
-    var phrase by remember {mutableStateOf("")}
+    var phrase by rememberSaveable {mutableStateOf("")}
+    var claimedDevice by rememberSaveable {mutableStateOf("")}
+    var claimUntil by rememberSaveable {mutableLongStateOf(0L)}
+    var loaded by remember {mutableStateOf(false)}
     var devices by remember {mutableStateOf(listOf<JSONObject>())}
     var selected by remember {mutableStateOf("")}
     var goal by remember {mutableStateOf("")}
@@ -42,40 +47,56 @@ import java.util.UUID
     val permission=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { if(!it) issue(tr(R.string.notification_permission)) }
     val scanner=rememberLauncherForActivityResult(ScanContract()) { if(it.contents!=null) code=it.contents }
     suspend fun refreshDevices() {
-        val arr=api.controller("/v1/devices").getJSONArray("devices")
+        val arr=try { api.controller("/v1/devices").getJSONArray("devices") } catch(e:HttpFailure) {
+            if(e.status==401) { store.put("relay.controller","");nativeRevision++;issue(tr(R.string.controller_expired));return }
+            throw e
+        }
+        loaded=true
         devices=(0 until arr.length()).map(arr::getJSONObject)
         if(devices.none {it.getString("deviceId")==selected}) selected=devices.firstOrNull()?.getString("deviceId") ?: ""
     }
     val app = activity.applicationContext
     fun signIn() = login.start("controller") { api.controllerLogin(app) }
     if (!auth) {
-        Surface(Modifier.fillMaxWidth(),shape=androidx.compose.foundation.shape.RoundedCornerShape(24.dp),color=Pine,contentColor=androidx.compose.ui.graphics.Color.White) {
-            Column(Modifier.padding(20.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
-                DeviceLinkArt(false)
-                Section(tr(R.string.controller_connect))
-                Text(tr(R.string.controller_first))
-                if(login.pending=="controller") TextButton(onClick=login::cancel){Text(tr(R.string.cancel_signin),color=Mint)}
-                else Button(enabled=api.base.isNotEmpty() && login.pending==null,onClick=::signIn,
-                    colors=ButtonDefaults.buttonColors(containerColor=Mint,contentColor=Pine)) { Text(tr(R.string.use_worker_code)) }
-            }
-        }
+        NativePairPanel(api,visible) { nativeRevision++; relayChanged() }
+        if(login.pending=="controller") TextButton(onClick=login::cancel){Text(tr(R.string.cancel_signin))}
+        else TextButton(enabled=api.base.isNotEmpty() && login.pending==null,onClick=::signIn){Text(tr(R.string.relay_account_login))}
         if(login.lastRole=="controller" && login.message.isNotBlank()) Text(login.message)
+        if(info.isNotBlank())Text(info)
         return
     }
-    var manage by remember {mutableStateOf(false)}
+    var manage by rememberSaveable {mutableStateOf(false)}
+    val singleDevice = remember(nativeRevision,auth) { JSONObject(store.get("relay.controller","{}")).has("deviceId") }
     Text(tr(R.string.my_devices),style=MaterialTheme.typography.titleLarge)
     TextButton(onClick={manage=!manage}){Text(tr(R.string.manage_connections))}
+    LaunchedEffect(loaded,devices.isEmpty()) { if(loaded && devices.isEmpty()) manage=true }
     if(manage) {
-    OutlinedButton(enabled=login.pending==null,onClick=::signIn){Text(tr(R.string.use_worker_code))}
+    var switchDevice by rememberSaveable { mutableStateOf(singleDevice && devices.isEmpty()) }
+    TextButton(onClick={switchDevice=!switchDevice}){Text(tr(R.string.switch_paired_device))}
+    if(switchDevice) NativePairPanel(api,visible) { nativeRevision++;relayChanged(); switchDevice=false; jobId="";data=null;focused=null; devices=emptyList();selected="" }
+    OutlinedButton(enabled=login.pending==null,onClick=::signIn){Text(tr(R.string.relay_account_login))}
     if(login.lastRole=="controller" && login.message.isNotBlank()) Text(login.message)
+    if(!singleDevice) {
     Field(tr(R.string.pair_code),code,{code=it})
     Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
         OutlinedButton(onClick={scanner.launch(ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE).setPrompt(tr(R.string.scan_prompt)).setBeepEnabled(false))}){Text(tr(R.string.scan_qr))}
-        Button(enabled=code.isNotBlank(),onClick={scope.action(::issue){val p=api.claim(code);phrase=p.getString("phrase");issue(tr(R.string.verify_phrase))}}){Text(tr(R.string.pair_device))}
+        Button(enabled=code.isNotBlank(),onClick={scope.action(::issue){val p=api.claim(code);phrase=p.getString("phrase");claimedDevice=p.getString("deviceId");claimUntil=System.currentTimeMillis()+300_000;issue(tr(R.string.verify_phrase))}}){Text(tr(R.string.pair_device))}
     }
     if(phrase.isNotEmpty())Text(tr(R.string.phrase,phrase))
     }
-    LaunchedEffect(auth,api.base,login.revision) {try{refreshDevices()}catch(e:Exception){issue(e.message?:tr(R.string.fetch_failed))}}
+    }
+    LaunchedEffect(claimedDevice,visible) {
+        if(!visible || claimedDevice.isEmpty()) return@LaunchedEffect
+        while(System.currentTimeMillis()<claimUntil) {
+            try { refreshDevices() } catch(e:CancellationException){throw e} catch(_:java.io.IOException){}
+            if(devices.any { it.getString("deviceId")==claimedDevice }) {
+                selected=claimedDevice;claimedDevice="";phrase="";manage=false;issue(tr(R.string.pair_done));return@LaunchedEffect
+            }
+            delay(10_000)
+        }
+        claimedDevice="";phrase="";issue(tr(R.string.expired_code))
+    }
+    LaunchedEffect(auth,api.base,login.revision,nativeRevision) {try{refreshDevices()}catch(e:Exception){issue(e.message?:tr(R.string.fetch_failed))}}
     OutlinedButton(onClick={scope.action(::issue){refreshDevices()}}){Text(tr(R.string.refresh_devices))}
     devices.forEach { d -> val id=d.getString("deviceId")
         FilterChip(selected=id==selected,onClick={selected=id},label={Text(d.getString("displayName")+" · "+if(d.getBoolean("online")) tr(R.string.online) else tr(R.string.offline))})

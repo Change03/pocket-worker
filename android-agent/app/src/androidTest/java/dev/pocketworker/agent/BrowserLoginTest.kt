@@ -13,7 +13,7 @@ import java.net.Socket
 class BrowserLoginTest {
     private suspend fun request(uri: Uri, query: String): String = withContext(Dispatchers.IO) {
         Socket("127.0.0.1",uri.port).use { socket ->
-            val bytes=("GET "+uri.path+"?"+query+" HTTP/1.1\r\nHost: 127.0.0.1:"+uri.port+"\r\nConnection: close\r\n\r\n").toByteArray()
+            val bytes=("GET "+uri.path+"?"+query+" HTTP/1.1\r\nhOsT:\t127.0.0.1:"+uri.port+"\r\nConnection: close\r\n\r\n").toByteArray()
             socket.getOutputStream().apply { write(bytes); flush() }
             socket.getInputStream().readBytes().decodeToString()
         }
@@ -40,6 +40,8 @@ class BrowserLoginTest {
         assertFalse(page.contains("example-code"))
         assertEquals(expected,page.contains(tr(R.string.plan_connected)))
         assertEquals(expected,page.startsWith("HTTP/1.1 200"))
+        if(denied) assertTrue(page.contains("CONSENT / access_denied"))
+        if(failExchange) assertTrue(page.contains("TOKEN_EXCHANGE"))
     }
     @Test fun successAfterVerifiedExchange() = exercise(false,false)
     @Test fun deniedConsentShowsNoSuccess() = exercise(true,false)

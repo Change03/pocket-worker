@@ -31,15 +31,18 @@ class SecureStore(context: Context) {
         }
     }
 
-    fun put(name: String, value: String) {
-        if (value.isEmpty()) {
-            check(prefs.edit().remove(name).commit())
-            return
+    fun put(name: String, value: String) = putAll(mapOf(name to value))
+
+    fun putAll(changes: Map<String,String>) {
+        val edit=prefs.edit()
+        for((name,value) in changes) {
+            if(value.isEmpty()) { edit.remove(name); continue }
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.ENCRYPT_MODE,key())
+            cipher.updateAAD(name.toByteArray())
+            val encoded=Base64.encodeToString(cipher.iv+cipher.doFinal(value.toByteArray()),Base64.NO_WRAP)
+            edit.putString(name,encoded)
         }
-        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.ENCRYPT_MODE, key())
-        cipher.updateAAD(name.toByteArray())
-        val encoded = Base64.encodeToString(cipher.iv + cipher.doFinal(value.toByteArray()), Base64.NO_WRAP)
-        check(prefs.edit().putString(name, encoded).commit())
+        check(edit.commit())
     }
 }

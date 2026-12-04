@@ -15,7 +15,7 @@ import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
-class HttpFailure(val status: Int, val retryAfter: Long = 0, message: String = "HTTP " + status) : IOException(message)
+class HttpFailure(val status: Int, val retryAfter: Long = 0, message: String = "HTTP " + status, val oauthError: String? = null) : IOException(message)
 
 object Transport {
     val http = OkHttpClient.Builder().connectTimeout(12, TimeUnit.SECONDS).readTimeout(70, TimeUnit.SECONDS)
@@ -31,8 +31,11 @@ object Transport {
                 response.use {
                     try {
                         if (!it.isSuccessful) {
-                            val error = runCatching { JSONObject(it.peekBody(1024).string()).optString("code") }.getOrNull()
-                            throw HttpFailure(it.code, retryDelay(it.header("Retry-After")), error?.takeIf { s -> s.matches(Regex("[A-Z_]{1,60}")) } ?: "HTTP " + it.code)
+                            val data = runCatching { JSONObject(it.peekBody(4096).string()) }.getOrNull()
+                            val relayCode = data?.optString("code")?.takeIf { s -> s.matches(Regex("[A-Z_]{1,60}")) }
+                            val oauthCode = listOfNotNull(data?.optJSONObject("error")?.optString("code"),
+                                data?.opt("error") as? String, data?.optString("code")).firstOrNull { s -> s in LoginFailure.allowed }
+                            throw HttpFailure(it.code,retryDelay(it.header("Retry-After")),relayCode ?: "HTTP "+it.code,oauthCode)
                         }
                         val result = consume(it)
                         if (cont.isActive) cont.resume(result)
