@@ -3,3 +3,7 @@ Pocket Worker
 This project includes the Gradle Wrapper, distributed under the Apache License,
 Version 2.0. The original notices are retained in the wrapper scripts and JAR.
 https://gradle.org/
+
+The Android APK includes webrtc-sdk/android 150.7871.09. Its SDK license and
+WebRTC third-party notices are included under assets/webrtc-notices in the APK.
+https://github.com/webrtc-sdk/android/tree/v150.7871.09

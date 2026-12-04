@@ -45,6 +45,7 @@ class NativeScreenTest {
             assertTrue(service.selectApps(job,"Open an uninstalled app",false).isEmpty())
             assertEquals("",service.observe().pkg)
             assertTrue(service.selectApps(job,"Open Notebook Lab and write a draft",true).isNotEmpty())
+            service.settle()
             val before=service.observe()
             service.perform(JSONObject().put("type","LAUNCH_APP").put("package",BuildConfig.FIXTURE_TARGET),before)
             suspend fun screen():Observation = withTimeout(12_000){
@@ -56,25 +57,26 @@ class NativeScreenTest {
                 val arr=o.body.getJSONArray("nodes")
                 return (0 until arr.length()).map(arr::getJSONObject).first {it.optString(key)==value}.getString("id")
             }
-            var o=screen();service.settle();o=screen()
-            service.perform(JSONObject().put("type","TYPE").put("nodeId",find(o,"description","검증 입력")).put("text","native-test"),o)
-            service.settle();o=screen()
-            o = withTimeout(5000) {
-                var updated=screen()
-                while(!updated.body.toString().contains("native-test")){delay(100);updated=screen()}
-                updated
+            suspend fun settledFixture(text:String):Observation = withTimeout(8000) {
+                var fresh=screen()
+                var prior:String
+                do {
+                    prior=fresh.fingerprint
+                    delay(250)
+                    fresh=screen()
+                } while(fresh.fingerprint!=prior || !fresh.body.toString().contains(text))
+                fresh
             }
+            var o=settledFixture("검증 입력")
+            service.perform(JSONObject().put("type","TYPE").put("nodeId",find(o,"description","검증 입력")).put("text","native-test"),o)
+            o=settledFixture("native-test")
             val click=JSONObject().put("type","CLICK").put("nodeId",find(o,"text","검증 버튼"))
             val real=ApprovalBinding("검증 버튼",System.currentTimeMillis()+30000,android.os.SystemClock.elapsedRealtime()+30000)
             assertTrue(runCatching {service.perform(click,o,real.copy(rawLabel="replaced"))}.exceptionOrNull() is StaleApproval)
             assertTrue(runCatching {service.perform(click,o,real.copy(expiresAt=0))}.exceptionOrNull() is StaleApproval)
             assertFalse(screen().body.toString().contains("클릭 성공"))
             service.perform(click,o,real)
-            o = withTimeout(5000) {
-                var updated = screen()
-                while (!updated.body.toString().contains("클릭 성공")) { delay(100); updated = screen() }
-                updated
-            }
+            o=settledFixture("클릭 성공")
             service.perform(JSONObject().put("type","SCROLL").put("dir","DOWN"),o)
             service.settle()
             assertNotEquals(o.fingerprint,screen().fingerprint)

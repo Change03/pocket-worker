@@ -15,8 +15,8 @@ android {
         applicationId = "dev.pocketworker.agent"
         minSdk = 29
         targetSdk = 36
-        versionCode = 6
-        versionName = "0.1.0-beta.6"
+        versionCode = 7
+        versionName = "0.1.0-beta.7"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         val relayOrigin = providers.gradleProperty("pocketWorkerRelayUrl").orElse("").get()
         require(relayOrigin.isEmpty() || relayOrigin.matches(Regex("https://[A-Za-z0-9.-]+(:[0-9]+)?")))
@@ -48,6 +48,7 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    implementation("io.github.webrtc-sdk:android:150.7871.09")
     implementation("androidx.browser:browser:1.8.0")
     implementation("com.journeyapps:zxing-android-embedded:4.3.0")
     testImplementation("junit:junit:4.13.2")

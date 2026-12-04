@@ -51,7 +51,7 @@ test("local Wrangler relay", { timeout: 150000 }, async t => {
     headers: { ...(token ? {Authorization:"Bearer " + token} : {}), "Content-Type":"application/json" },
     body: data === undefined ? undefined : JSON.stringify(data) }).catch(e => { throw Error("HTTP " + path + " " + e.name + ": " + e.message); });
   const result = async (response, expected = 200) => { const r = await response; const body = await r.json(); assert.equal(r.status,expected,JSON.stringify(body)); return body; };
-  let token, device, peer, socket, next, command, goal, adminJar;
+  let token, device, peer, socket, next, command, goal, adminJar, gptToken;
 
   await t.test("native OAuth PKCE, one-use grant, two-sided pairing and authenticated upgrade", async () => {
     const verifier = random(), redirect = "http://127.0.0.1:14551/relay-callback";
@@ -131,8 +131,55 @@ test("local Wrangler relay", { timeout: 150000 }, async t => {
       body:new URLSearchParams({grant_type:"authorization_code",code:location.searchParams.get("code"),redirect_uri:callback})}));
     assert.equal((await result(req("/v1/devices",grant.access_token))).devices.length,1);
     assert.equal((await req("/v1/commands",grant.access_token,{})).status,403);
+    gptToken=grant.access_token;
     q.set("redirect_uri","https://example.org/callback");
     assert.equal((await fetch(base+"/oauth/authorize?"+q)).status,400);
+  });
+  await t.test("live screen pairs one personal viewer, forwards video negotiation once and closes with the peer",async()=>{
+    const wsOrigin=base.replace("http:","ws:");
+    function endpoint(path,headers) {
+      const ws=new WebSocket(wsOrigin+path,{headers});
+      const frames=[];
+      ws.on("message",data=>frames.push(JSON.parse(data)));
+      ws.on("error",()=>{});
+      t.after(()=>ws.terminate());
+      async function next() {
+        for(let i=0;i<120;i++) { if(frames.length) return frames.shift();await pause(25); }
+        throw Error("Screen signal timeout");
+      }
+      return {ws,next};
+    }
+    async function rejected(path,headers,code) {
+      const socket=new WebSocket(wsOrigin+path,{headers});
+      socket.on("error",()=>{});
+      await new Promise((done,fail)=>{
+        socket.once("unexpected-response",(request,response)=>{response.resume();request.destroy();try{assert.equal(response.statusCode,code);done();}catch(e){fail(e);}});
+        socket.once("open",()=>{socket.terminate();fail(Error("Unexpected mirror access"));});
+      });
+    }
+    const route="/v1/controller/mirror?device="+device;
+    const personal={Cookie:adminJar,Origin:base};
+    await rejected(route,{Cookie:adminJar,Origin:"https://else.example"},403);
+    await rejected(route,{},401);
+    await rejected(route,{Authorization:"Bearer "+gptToken},403);
+    await rejected("/v1/controller/mirror?device="+randomUUID(),personal,403);
+    const viewer=endpoint(route,{Authorization:"Bearer "+token});
+    assert.equal((await viewer.next()).type,"waiting");
+    await rejected(route,personal,409);
+    const sender=endpoint("/v1/worker/mirror",{Authorization:"Bearer "+peer.access_token});
+    assert.equal((await sender.next()).type,"ready");
+    const ready=await viewer.next();
+    assert.equal(ready.type,"ready");
+    assert.ok(ready.iceServers[0].urls[0].startsWith("stun:"));
+    const sdp="v=0\r\nm=video 9 UDP/TLS/RTP/SAVPF 96\r\na=fingerprint:sha-256 fixture\r\na=sendonly\r\n";
+    sender.ws.send(JSON.stringify({type:"offer",sdp}));
+    assert.equal((await viewer.next()).sdp,sdp);
+    const answer=sdp.replace("sendonly","recvonly");
+    viewer.ws.send(JSON.stringify({type:"answer",sdp:answer}));
+    assert.equal((await sender.next()).sdp,answer);
+    const closed=new Promise(done=>sender.ws.once("close",done));
+    viewer.ws.close(1000,"done");
+    assert.equal(await closed,1000);
   });
   await t.test("text ping auto-response bypasses message handler and SQLite writes", async () => {
     const before = await result(req("/v1/usage",token));
@@ -297,7 +344,7 @@ test("local Wrangler relay", { timeout: 150000 }, async t => {
     assert.equal((await req(path,other.token)).status,404);
     assert.equal((await req(path+"/cancel",other.token,{})).status,404);
     assert.deepEqual((await result(req("/status",other.token))).jobs,[]);
-    for(const [url,method] of [[path+"/approve","POST"],["/v1/commands/"+created.commandId+"/approvals/"+randomUUID(),"POST"],
+    for(const [url,method] of [["/v1/controller/mirror?device="+device,"GET"],[path+"/approve","POST"],["/v1/commands/"+created.commandId+"/approvals/"+randomUUID(),"POST"],
       ["/controller/pairings/claim","POST"],["/controller/pairings/native/start","POST"],["/controller/pairings/native/finish","POST"],["/device/pairings","POST"],["/v1/devices/"+device,"DELETE"],["/setup/gpt","POST"],["/delegates","POST"]]){
       const response=await fetch(base+url,{method,headers:{Authorization:"Bearer "+d.token,Cookie:adminJar,Origin:base}});
       assert.equal(response.status,403,url);

@@ -311,4 +311,22 @@
     <string name="named_app_open">%1$s is open on the spare phone.</string>
     <string name="app_open_unconfirmed">Android received the request to open %1$s. Its screen could not be confirmed.</string>
     <string name="command_sending">Sending…</string>
+    <string name="mirror_title">Live screen</string>
+    <string name="mirror_sharing">Your screen is being shared</string>
+    <string name="mirror_notification">Your paired controller can see the screen you selected.</string>
+    <string name="mirror_share_hint">Share your screen with your paired controller. Android will ask which screen to share.</string>
+    <string name="mirror_view_hint">Start sharing on the spare phone, then watch here.</string>
+    <string name="mirror_start_share">Share screen</string>
+    <string name="mirror_stop_share">Stop sharing</string>
+    <string name="mirror_start_view">Watch live</string>
+    <string name="mirror_stop_view">Stop watching</string>
+    <string name="mirror_live">Live</string>
+    <string name="mirror_wait_viewer">Waiting for your controller to start watching…</string>
+    <string name="mirror_wait_worker">Waiting for screen sharing on the spare phone…</string>
+    <string name="mirror_connecting">Connecting video…</string>
+    <string name="mirror_network">Video could not connect. Try the same Wi-Fi or a relay configured for TURN.</string>
+    <string name="mirror_ended">Screen sharing ended.</string>
+    <string name="mirror_busy">This device already has a screen sharing session.</string>
+    <string name="mirror_wait_expired">The other device did not join. Start sharing again when ready.</string>
+    <string name="mirror_denied">Screen sharing needs your permission on this phone.</string>
 </resources>

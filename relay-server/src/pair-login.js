@@ -63,7 +63,7 @@ export async function nativePair(registry, operation, data, ip) {
   const p = registry.get("p:" + flow.digits);
   check(p && p.pairingId === flow.pairingId && p.loginFlow === flow.flowKey, 410, "PAIRING_UNAVAILABLE");
   if (!p.confirmed) return json({ state: "WAITING" }, 202, { "Retry-After": "10" });
-  const claims = { owner:p.owner, label:p.label, scopes:SCOPES, ...(!isDeviceOwner(p.owner) ? {onlyDevice:p.deviceId} : {}) };
+  const claims = { owner:p.owner, label:p.label, client:"pocket-worker-android", scopes:SCOPES, ...(!isDeviceOwner(p.owner) ? {onlyDevice:p.deviceId} : {}) };
   const refresh = await digest("native-initial|" + data.handle + "|" + data.verifier);
   const refreshKey = "r:" + await digest(refresh);
   if (flow.issued) check(registry.get(refreshKey), 410, "PAIRING_CONSUMED");

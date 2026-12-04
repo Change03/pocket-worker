@@ -71,10 +71,15 @@ class RelayApi(val store: SecureStore) {
             loginStep(LoginStage.TOKEN_EXCHANGE) { save("controller",origin,Transport.json(origin + "/oauth/token",body=form)) }
         }
     }
-    suspend fun access(role: String, origin: String = base): String = refreshLock.withLock {
+    suspend fun access(role: String, origin: String = base, personalViewer: Boolean = false): String = refreshLock.withLock {
         val p = JSONObject(store.get("relay." + role,"{}"))
         require(p.optString("origin") == origin && p.has("access_token")) { tr(R.string.need_login) }
-        if (p.getLong("expires_at") > System.currentTimeMillis() + 60_000) return@withLock p.getString("access_token")
+        val currentToken=p.getString("access_token")
+        val canView = !personalViewer || runCatching {
+            val payload=android.util.Base64.decode(currentToken.substringBefore('.'),android.util.Base64.URL_SAFE)
+            JSONObject(payload.decodeToString()).optString("client")=="pocket-worker-android"
+        }.getOrDefault(false)
+        if (canView && p.getLong("expires_at") > System.currentTimeMillis() + 60_000) return@withLock currentToken
         val next = if (role == "worker") Transport.json(origin + "/device/token",p.getString("refresh_token"),Transport.jsonBody(JSONObject()))
         else Transport.json(origin + "/oauth/token",body=FormBody.Builder().add("client_id","pocket-worker-android")
             .add("grant_type","refresh_token").add("refresh_token",p.getString("refresh_token")).build())

@@ -1,3 +1,4 @@
+import { attachMirror, endMirror, revokeMirror, signalMirror } from "./mirror.js";
 import { migrateDelegates, manage, authorization, budget, serveDelegate } from "./delegates.js";
 import { DurableObject } from "cloudflare:workers";
 import { Usage, nextReset } from "./usage.js";
@@ -257,6 +258,7 @@ export class OwnerRelay extends DurableObject {
             id(data.deviceId), string(data.name, 80), id(data.generation));
           return json({ ok: true });
         }
+        if (path === "/v1/controller/mirror" || path === "/v1/worker/mirror") return await attachMirror(this,request,path === "/v1/worker/mirror" ? "worker" : "viewer");
         if (path === "/v1/worker/socket") return this.attach(request.headers.get("X-Device"), request.headers.get("X-Generation"), Number(request.headers.get("X-Expires")));
         if (path === "/status") {
           const worker = request.headers.get("X-Device");
@@ -295,6 +297,7 @@ export class OwnerRelay extends DurableObject {
           const device = id(path.split("/")[3]);
           check(!scoped || scoped===device,403,"DEVICE_SCOPE");
           this.sql.exec("DELETE FROM devices WHERE id=?", device);
+          revokeMirror(this,device);
           for (const ws of this.ctx.getWebSockets(device)) ws.close(1008, "device revoked");
           const active = this.expire(this.one("SELECT * FROM jobs WHERE active=1 AND device=?", device), now);
           if (active && !TERMINAL.has(active.state)) {
@@ -323,6 +326,10 @@ export class OwnerRelay extends DurableObject {
     await this.ctx.blockConcurrencyWhile(() => this.meter.event("websocket_messages", async () => {
       try {
         const peer = ws.deserializeAttachment(), now = Date.now();
+        if (peer?.mirror) {
+          try { signalMirror(this,ws,frame); } catch { endMirror(this,ws); ws.close(1008,"invalid screen signal"); }
+          return;
+        }
         if (!peer || peer.controller || peer.exp <= now || this.socket(peer.device) !== ws) { ws.close(1008, "session unavailable"); return; }
         check(typeof frame === "string" && frame.length <= 24_576 && new TextEncoder().encode(frame).length <= 24_576, 413, "FRAME_SIZE");
         const e = parse(frame);
@@ -385,12 +392,13 @@ export class OwnerRelay extends DurableObject {
 
   async webSocketClose(ws, code, reason, wasClean) {
     const peer = ws.deserializeAttachment();
-    if (peer?.device) await this.ctx.blockConcurrencyWhile(() => this.meter.event(null, () => {
+    if (peer?.mirror) endMirror(this,ws);
+    else if (peer?.device) await this.ctx.blockConcurrencyWhile(() => this.meter.event(null, () => {
       if (!this.socket(peer.device)) this.sql.exec("UPDATE devices SET last_active=? WHERE id=? AND generation=?",peer.lastActive || Date.now(),peer.device,peer.generation);
     }));
     if (wasClean && code !== 1005 && code !== 1006 && code !== 1015) ws.close(code, reason);
     else ws.close();
   }
 
-  webSocketError(ws) { ws.close(1011, "transport error"); }
+  webSocketError(ws) { endMirror(this,ws); ws.close(1011, "transport error"); }
 }

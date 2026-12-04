@@ -155,6 +155,7 @@ private enum class WorkerPanel { ACCESS, POWER, MODEL, PAIR, SESSION, USAGE }
         HorizontalDivider(Modifier.padding(horizontal=16.dp),color=MaterialTheme.colorScheme.outlineVariant)
         SetupRow("4",tr(R.string.role_controller),tr(if(paired)R.string.phone_paired else if(pair!=null)R.string.code_waiting else R.string.pair_phone),paired){pairPanel()}
     }
+    if(paired) ShareScreenPanel(activity,device)
     if(timeline.isNotEmpty()) Panel { Section(tr(R.string.activity_history)); Timeline(timeline) }
     if(paired) TextButton(onClick={open(WorkerPanel.USAGE)}) { Text(tr(R.string.dashboard)) }
     if(running) TextButton(onClick={standby=true}) { Text(tr(R.string.standby)) }

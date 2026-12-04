@@ -1,3 +1,4 @@
+import { liveScreen } from "./live-screen.js";
 import { registrationPanel } from "./registration.js";
 import { strings } from "./i18n.js";
 import { mountBridge } from "./delegate-admin.js";
@@ -16,6 +17,7 @@ const lastSeen = new Map();
 let activeTimer, polling = false, readGate = new AbortController(), retryAt = 0, pollErrors = 0;
 const approvalControls = new Map();
 const t = key => strings[lang][key];
+const mirror=liveScreen(t);
 const stateName = state => t("states").split("|")[states.indexOf(state)] || state;
 const local = value => new Date(value).toLocaleTimeString(lang,{hour:"2-digit",minute:"2-digit"});
 const duration = millis => { const seconds = Math.max(0, Math.ceil(millis/1000)); return [Math.floor(seconds/3600),Math.floor(seconds/60)%60,seconds%60].map(n=>String(n).padStart(2,"0")).join(":"); };
@@ -50,7 +52,7 @@ function translate() {
   if(data)render();
 }
 $("lang").onclick=()=>{lang=lang==="en"?"ko":"en";save(localStorage,"pw-lang",lang);say("");translate();};
-function stop() { clearTimeout(timer);clearTimeout(activeTimer);readGate.abort();readGate=new AbortController();pendingStatus=null; if(socket){const old=socket;socket=null;old.onclose=null;old.close();} }
+function stop() { mirror.stop(); clearTimeout(timer);clearTimeout(activeTimer);readGate.abort();readGate=new AbortController();pendingStatus=null; if(socket){const old=socket;socket=null;old.onclose=null;old.close();} }
 function signedOut() { lastCommand=null;commandError="";sending=false;register.clear();bridge.clear();stop();enabled=false;data=null;jobs.clear();$("desk").hidden=true;$("live").hidden=true;$("logout").hidden=true;$("login").hidden=false; }
 async function api(path, body, retry=true, method=body===undefined?"GET":"POST") {
   const r=await fetch(path,{method,signal:method==="GET"?readGate.signal:undefined,credentials:"same-origin",cache:"no-store",headers:body===undefined?{}:{"Content-Type":"application/json"},body:body===undefined?undefined:JSON.stringify(body)});
@@ -122,6 +124,7 @@ function control(label, op, cls="") {
   b.onclick=()=>run(async()=>{b.disabled=true;try{await op();}finally{b.disabled=false;tick();}});return b;
 }
 function updateSelectedButton() {
+  mirror.select(selected);
   const job = lastCommand?.device === selected ? jobs.get(lastCommand.id) : null;
   const accepted = lastCommand?.device === selected;
   const feedback = commandError || (sending ? t("sending") : accepted ? job?.result || job?.display_status || t("submitted") : "");

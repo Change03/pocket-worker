@@ -28,6 +28,16 @@
 
 웹은 브라우저 언어를 따르며 상단 버튼으로 전환한다. Android는 시스템·English·한국어를 지원한다. 명령을 만들 때 선택한 언어가 모델의 타임라인과 승인 설명에 적용된다.
 
+## 공기계 화면 실시간으로 보기
+
+1. 페어링한 공기계에서 **실시간 화면 → 화면 공유 시작**을 누른다. Android 안내에서 공유할 앱이나 전체 화면을 선택한다. 네이버에서 다른 앱으로 이동하는 모습까지 보려면 **전체 화면**을 선택한다.
+2. 원래 폰의 Android 앱 또는 iPhone·PC 웹 컨트롤러에서 같은 기기를 선택하고 **실시간으로 보기**를 누른다. 영상을 보면서 기존 입력란으로 명령을 보낼 수 있다.
+3. 원래 폰의 **시청 종료**, 공기계의 **화면 공유 중지**, 또는 Android 공유 알림으로 중지한다. 다시 공유할 때는 공기계에서 허용해야 한다. 공기계를 잠그거나 시청 화면을 닫으면 공유가 끝난다. Android가 보호하는 화면은 영상에서도 가려진다. [Android 화면 공유 안내](https://developer.android.com/media/grow/media-projection?hl=ko)
+
+영상은 소리 없이 WebRTC로 전송한다. 운영 Relay는 연결 정보를 교환하고, 두 기기는 영상을 직접 주고받는다. 영상 프레임은 Workers 요청과 SQLite 저장 공간을 쓰지 않는다. 일부 통신사·회사망에서는 직접 연결이 막힐 수 있다. 이때는 두 기기를 같은 Wi-Fi에 연결한다. 서버 운영자가 Cloudflare Realtime TURN을 사용하려면 Worker의 시크릿에 `TURN_KEY_ID`와 `TURN_KEY_API_TOKEN`을 설정한다. 두 기기가 접속하면 만료되는 임시 인증 정보가 발급된다. TURN 사용량에는 Realtime의 별도 요금제가 적용된다. [TURN 설정](https://developers.cloudflare.com/realtime/turn/generate-credentials/) · [TURN 요금](https://developers.cloudflare.com/realtime/turn/faq/)
+
+실시간 영상에는 페어링된 개인 컨트롤러 한 대만 접속할 수 있다. 외부 AI용 Delegate 토큰과 ChatGPT Custom Action에는 시청 권한이 없다.
+
 ## Using with External Cloud Agents (Pickle, Muse, Operator/dot)
 
 1. 개인 웹 컨트롤러에서 **외부 AI 브리지 (Pickle / Muse / dot)**를 연다. 이미 연결한 공기계와 만료 기간(1시간·24시간·직접 폐기)을 선택하고 **Delegate 토큰 발급**을 누른다.

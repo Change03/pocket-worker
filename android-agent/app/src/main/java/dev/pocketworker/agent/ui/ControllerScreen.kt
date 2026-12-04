@@ -160,6 +160,7 @@ private val finishedJobs = setOf("DONE","FAILED","CANCELLED","EXPIRED","OUTCOME_
     }){Text(if(watch)tr(R.string.stop_watch) else tr(R.string.start_watch))}
     if(watch && connection.isNotEmpty())Text(connection)
     LaunchedEffect(push,watch){if(watch && push.isNotEmpty()){val item=JSONObject(push);if(focused==null || focused==item.getString("commandId")){jobId=item.getString("commandId");showStatus(item)}}}
+    if(selected.isNotEmpty()) key(selected) { ViewScreenPanel(activity,api,selected,visible) }
     val finished = data?.optString("commandId") == jobId && data?.optString("state") in finishedJobs
     LaunchedEffect(visible,watch,api.base,login.revision,nativeRevision) {
         if (!visible || watch) return@LaunchedEffect

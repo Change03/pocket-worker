@@ -311,4 +311,22 @@
     <string name="named_app_open">공기계에서 %1$s 화면을 확인했어요.</string>
     <string name="app_open_unconfirmed">%1$s 열기를 요청했지만 화면 전환을 확인하지 못했어요. 공기계 화면을 확인해 주세요.</string>
     <string name="command_sending">전송 중…</string>
+    <string name="mirror_title">실시간 화면</string>
+    <string name="mirror_sharing">공기계 화면 공유 중</string>
+    <string name="mirror_notification">페어링한 원래 폰에서 선택한 화면을 볼 수 있습니다.</string>
+    <string name="mirror_share_hint">원래 폰에 보여 줄 화면을 Android에서 선택하세요.</string>
+    <string name="mirror_view_hint">공기계에서 화면 공유를 시작한 뒤 여기에서 보세요.</string>
+    <string name="mirror_start_share">화면 공유 시작</string>
+    <string name="mirror_stop_share">화면 공유 중지</string>
+    <string name="mirror_start_view">실시간으로 보기</string>
+    <string name="mirror_stop_view">시청 종료</string>
+    <string name="mirror_live">실시간 연결됨</string>
+    <string name="mirror_wait_viewer">원래 폰에서 ‘실시간으로 보기’를 누르세요.</string>
+    <string name="mirror_wait_worker">공기계에서 ‘화면 공유 시작’을 누르고 Android에서 허용하세요.</string>
+    <string name="mirror_connecting">영상 연결 중…</string>
+    <string name="mirror_network">영상을 연결하지 못했어요. 두 기기를 같은 Wi-Fi에 연결해 다시 시도하세요. 다른 네트워크에서는 TURN 중계 설정이 필요할 수 있어요.</string>
+    <string name="mirror_ended">화면 공유가 끝났어요.</string>
+    <string name="mirror_busy">이 기기에 이미 화면 공유가 연결되어 있어요.</string>
+    <string name="mirror_wait_expired">다른 기기가 참여하지 않아 종료됐어요. 준비되면 공유를 다시 시작하세요.</string>
+    <string name="mirror_denied">공기계에서 Android 화면 공유를 허용해야 시작할 수 있어요.</string>
 </resources>

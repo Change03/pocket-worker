@@ -238,7 +238,7 @@ export class Registry extends DurableObject {
           await digest(string(form.get("code_verifier"), 128, 43)) === grant.challenge), 401, "INVALID_GRANT");
       }
       const next = random();
-      const claims = { owner: grant.owner, label: grant.label, scopes: grant.scopes, ...(grant.onlyDevice ? {onlyDevice:grant.onlyDevice} : {}) };
+      const claims = { owner: grant.owner, label: grant.label, client, scopes: grant.scopes, ...(grant.onlyDevice ? {onlyDevice:grant.onlyDevice} : {}) };
       const access = await seal(cfg, "controller", claims, 3600_000);
       await this.put("r:" + await digest(next), { ...claims, client }, Date.now() + 30 * DAY);
       this.drop(k);

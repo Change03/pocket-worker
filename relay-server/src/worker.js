@@ -100,7 +100,7 @@ export default {
       const [, version, group, item, action, interaction, ...rest] = path.split("/");
       check((version === "v1" && !rest.length) || path === "/status", 404, "NOT_FOUND");
       let claims;
-      if (path === "/v1/worker/socket" || (path === "/status" && headers.get("X-Pocket-Role") === "worker")) {
+      if (path === "/v1/worker/socket" || path === "/v1/worker/mirror" || (path === "/status" && headers.get("X-Pocket-Role") === "worker")) {
         check(request.method === "GET" && (path === "/status" || request.headers.get("Upgrade")?.toLowerCase() === "websocket"), 426, "UPGRADE_REQUIRED");
         claims = await open(env, "worker", bearer(request));
         headers.set("X-Device", claims.deviceId);
@@ -119,6 +119,12 @@ export default {
           check(request.headers.get("Upgrade")?.toLowerCase() === "websocket", 426, "UPGRADE_REQUIRED");
           scope = "commands.read";
           headers.set("X-Expires", String(claims.exp));
+        }
+        if (path === "/v1/controller/mirror" && request.method === "GET") {
+          check(request.headers.get("Upgrade")?.toLowerCase() === "websocket",426,"UPGRADE_REQUIRED");
+          check(["pocket-worker-android","pocket-worker-web"].includes(claims.client),403,"PERSONAL_CONTROLLER_REQUIRED");
+          headers.set("X-Expires",String(claims.exp));
+          scope = "devices.read";
         }
         if (path === "/v1/usage" && request.method === "GET") scope = "commands.read";
         if (group === "devices" && !action && !interaction) {

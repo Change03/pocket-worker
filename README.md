@@ -32,6 +32,16 @@ The two QR codes have different scan directions. The web registration QR goes **
 
 The controller picks up the browser or Android language automatically. Use its language button to switch between English and Korean. New jobs retain the language selected when created. Dates and countdowns use the controller's local time zone.
 
+## Watch the spare phone live
+
+1. On the paired Android worker, tap **Live screen → Share screen**. In Android’s prompt, select the app or display to share. Choose the whole display to follow the agent between apps.
+2. On the Android controller or personal web controller on iPhone or PC, select that device and tap **Watch live**. You can keep sending commands while watching.
+3. Tap **Stop watching** on the controller or **Stop sharing** on the worker. The Android notification also has a stop button. Each new session asks for consent on the worker. Locking the worker or closing the viewer ends the stream. Android protects secure windows from capture. [Android screen sharing](https://developer.android.com/media/grow/media-projection)
+
+The stream is view-only, video-only WebRTC. The relay matches one personal controller to its paired worker and exchanges the connection details. Video goes directly between devices, outside the Workers request and storage paths. Direct connections work on compatible Wi-Fi and mobile networks. If the video cannot connect, try both devices on the same Wi-Fi. Relay administrators can optionally configure Cloudflare Realtime TURN using the Worker secrets `TURN_KEY_ID` and `TURN_KEY_API_TOKEN`. The relay issues temporary ICE credentials when both participants join. TURN usage follows the Realtime service’s separate pricing. [Cloudflare TURN credentials](https://developers.cloudflare.com/realtime/turn/generate-credentials/) · [Cloudflare TURN pricing](https://developers.cloudflare.com/realtime/turn/faq/)
+
+Only a signed-in personal controller can watch. Delegate tokens and Custom GPT Actions cannot open the video channel.
+
 ## How it runs
 
 ```mermaid
