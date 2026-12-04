@@ -264,7 +264,7 @@
     <string name="auth_callback_help">앱에서 로그인을 새로 시작하세요. 이 응답이 현재 로그인 요청과 일치하지 않습니다.</string>
     <string name="auth_consent_help">동의가 완료되지 않았습니다. 이 계정을 연결하려면 앱으로 돌아가 다시 로그인하세요.</string>
     <string name="auth_registration_help">계정 등록 정보가 이번 로그인과 일치하지 않습니다. 다시 시도하거나 앱의 모델 세부 설정에서 새 계정을 연결하세요.</string>
-    <string name="auth_exchange_help">인증 코드를 플랜 연결 정보로 교환하지 못했습니다. 인터넷 연결을 확인하고 앱에서 다시 로그인하세요.</string>
+    <string name="auth_exchange_help">로그인 서비스가 인증 코드 교환을 완료하지 못했습니다. 아래 진단 코드를 확인하세요.</string>
     <string name="auth_grant_help">인증 코드가 만료되었거나 이미 사용되었습니다. 앱에서 로그인을 다시 누르세요. 발급된 등록 정보는 재사용됩니다.</string>
     <string name="auth_keys_help">본인 확인용 공개 키를 불러오지 못했습니다. 인터넷 연결을 확인한 뒤 다시 시도하세요.</string>
     <string name="auth_identity_help">계정 응답을 검증하지 못했습니다. 앱에서 로그인을 새로 시작하세요.</string>
@@ -290,4 +290,21 @@
     <string name="invite_invalid">원래 폰의 컨트롤러에서 공기계 등록 QR을 표시한 뒤 스캔하세요.</string>
     <string name="replace_pair_title">현재 연결을 이 Relay로 변경할까요?</string>
     <string name="controller_expired">원래 폰 연결 시간이 만료되었습니다. 공기계의 새 코드로 다시 연결하세요.</string>
+    <string name="auth_received">로그인 응답을 받았습니다</string>
+    <string name="auth_return_help">아래 버튼으로 Pocket Worker에 돌아가면 연결을 마칩니다. 버튼이 열리지 않으면 최근 앱에서 Pocket Worker를 여세요.</string>
+    <string name="auth_finishing">플랜 연결을 확인하고 있습니다…</string>
+    <string name="auth_return_expired">앱으로 돌아오는 동안 로그인 시간이 지났습니다. 공기계 앱에서 로그인을 새로 시작하세요.</string>
+    <string name="auth_diagnose">OpenAI 로그인 연결 진단</string>
+    <string name="auth_diagnosing">OpenAI 연결 확인 중…</string>
+    <string name="auth_diagnostic_ok">공기계가 OpenAI에 접속해 본인 확인용 공개 키를 읽었습니다. 이제 로그인을 시도하세요.</string>
+    <string name="auth_discovery_help">공기계에서 OpenAI 로그인 서비스 정보를 확인하지 못했습니다. 로그인 연결 진단을 다시 실행하세요.</string>
+    <string name="auth_dns_help">공기계에서 OpenAI 주소를 찾을 수 없습니다. Wi-Fi 또는 비공개 DNS 설정을 확인한 뒤 로그인 연결 진단을 누르세요.</string>
+    <string name="auth_tls_help">공기계가 보안 연결을 검증하지 못했습니다. 날짜와 시간을 자동으로 설정하고 신뢰하는 네트워크에서 다시 시도하세요.</string>
+    <string name="auth_timeout_help">공기계에서 OpenAI 응답을 기다리다 시간이 지났습니다. 연결 상태를 확인하고 로그인을 새로 시작하세요.</string>
+    <string name="auth_network_help">공기계와 OpenAI 사이의 연결이 끊겼습니다. 공기계의 네트워크를 확인한 뒤 로그인 연결 진단을 누르세요.</string>
+    <string name="auth_non_json_help">공기계가 로그인 정보를 읽을 수 없는 형식으로 받았습니다. Wi-Fi에 접속 인증 화면이 있으면 완료하고 다시 시도하세요.</string>
+    <string name="auth_response_help">로그인 서비스가 보낸 연결 정보가 불완전합니다. 로그인을 새로 시작하세요. 반복되면 아래 진단 코드 한 줄을 알려주세요.</string>
+    <string name="auth_unexpected_help">Pocket Worker가 이 단계를 완료하지 못했습니다. 최신 버전에서 반복되면 아래 진단 코드 한 줄을 알려주세요.</string>
+    <string name="auth_refused_help">OpenAI가 이 연결을 허용하지 않았습니다. 해당 계정과 워크스페이스에서 ChatGPT 플랜 사용 공유를 허용하는지 확인하세요.</string>
+    <string name="auth_provider_busy">서비스가 일시적으로 응답할 수 없거나 요청 한도에 도달했습니다. 잠시 후 앱에서 로그인을 새로 시작하세요.</string>
 </resources>

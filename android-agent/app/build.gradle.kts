@@ -15,8 +15,8 @@ android {
         applicationId = "dev.pocketworker.agent"
         minSdk = 29
         targetSdk = 36
-        versionCode = 4
-        versionName = "0.1.0-beta.4"
+        versionCode = 5
+        versionName = "0.1.0-beta.5"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         val relayOrigin = providers.gradleProperty("pocketWorkerRelayUrl").orElse("").get()
         require(relayOrigin.isEmpty() || relayOrigin.matches(Regex("https://[A-Za-z0-9.-]+(:[0-9]+)?")))
@@ -53,4 +53,6 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
     androidTestImplementation("androidx.test:runner:1.6.2")
+    androidTestImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
+    androidTestImplementation("com.squareup.okhttp3:okhttp-tls:4.12.0")
 }

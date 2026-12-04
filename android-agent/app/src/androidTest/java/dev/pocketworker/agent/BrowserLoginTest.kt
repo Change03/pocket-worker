@@ -18,32 +18,35 @@ class BrowserLoginTest {
             socket.getInputStream().readBytes().decodeToString()
         }
     }
-    private fun exercise(denied: Boolean, failExchange: Boolean) = runBlocking {
-        val opened=CompletableDeferred<Uri>()
-        var exchanged=false
-        val result=async {
-            runCatching { BrowserLogin.authorize("https://example.invalid/authorize","/auth/callback",emptyMap(),
-                R.string.plan_connected,{opened.complete(it)}) { grant ->
-                assertEquals("example-code",grant.query.getQueryParameter("code"))
-                if(failExchange) error("fixture rejected")
-                exchanged=true
-            } }
+    private fun exercise(query: String, expectedDiagnostic: String?) = runBlocking {
+        val opened = CompletableDeferred<Uri>()
+        val received = async {
+            runCatching {
+                BrowserLogin.receiveGrant("https://example.invalid/authorize", "/auth/callback", emptyMap()) { opened.complete(it) }
+            }
         }
-        val auth=withTimeout(4000){opened.await()}
-        val uri=Uri.parse(auth.getQueryParameter("redirect_uri"))
-        assertTrue(request(uri,"state=wrong&code=do-not-echo").startsWith("HTTP/1.1 400"))
-        val page=request(uri,"state="+auth.getQueryParameter("state")+(if(denied)"&error=access_denied" else "&code=example-code"))
-        val expected=!denied && !failExchange
-        assertEquals(expected,withTimeout(4000){result.await()}.isSuccess)
-        assertEquals(expected,exchanged)
+        val auth = withTimeout(4000) { opened.await() }
+        val uri = Uri.parse(auth.getQueryParameter("redirect_uri"))
+        assertTrue(request(uri, "state=wrong&code=do-not-echo").startsWith("HTTP/1.1 400"))
+        val page = request(uri, "state=" + auth.getQueryParameter("state") + query)
+        val result = withTimeout(4000) { received.await() }
         assertTrue(page.contains("intent://auth/return"))
         assertFalse(page.contains("example-code"))
-        assertEquals(expected,page.contains(tr(R.string.plan_connected)))
-        assertEquals(expected,page.startsWith("HTTP/1.1 200"))
-        if(denied) assertTrue(page.contains("CONSENT / access_denied"))
-        if(failExchange) assertTrue(page.contains("TOKEN_EXCHANGE"))
+        assertFalse(page.contains(tr(R.string.plan_connected)))
+        if (expectedDiagnostic == null) {
+            assertTrue(page.startsWith("HTTP/1.1 200"))
+            assertTrue(page.contains(tr(R.string.auth_received)))
+            val grant = result.getOrThrow()
+            assertEquals("example-code", grant.query.getQueryParameter("code"))
+            assertEquals(auth.getQueryParameter("code_challenge"), BrowserLogin.challenge(grant.verifier))
+            assertEquals(auth.getQueryParameter("redirect_uri"), grant.redirect)
+        } else {
+            assertTrue(page.startsWith("HTTP/1.1 400"))
+            assertTrue(page.contains(expectedDiagnostic))
+            assertTrue(result.isFailure)
+        }
     }
-    @Test fun successAfterVerifiedExchange() = exercise(false,false)
-    @Test fun deniedConsentShowsNoSuccess() = exercise(true,false)
-    @Test fun failedExchangeShowsNoSuccess() = exercise(false,true)
+    @Test fun verifiedCallbackReturnsToAppWithoutClaimingConnection() = exercise("&code=example-code", null)
+    @Test fun deniedConsentShowsNoSuccess() = exercise("&error=access_denied", "CONSENT / access_denied")
+    @Test fun duplicateCodesNeverReachExchange() = exercise("&code=example-code&code=other", "CALLBACK")
 }

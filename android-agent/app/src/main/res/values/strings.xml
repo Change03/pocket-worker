@@ -264,7 +264,7 @@
     <string name="auth_callback_help">Open the app and start a new sign-in. This return did not match the active attempt.</string>
     <string name="auth_consent_help">Authorization did not finish. Return to Pocket Worker to sign in again if you want to use this account.</string>
     <string name="auth_registration_help">The registration did not match this sign-in. Try again. To register another account, open Model options in the app.</string>
-    <string name="auth_exchange_help">The provider could not exchange the sign-in code. Check the internet connection and start sign-in again in the app.</string>
+    <string name="auth_exchange_help">The sign-in service could not finish the code exchange. See the diagnostic below.</string>
     <string name="auth_grant_help">The sign-in code expired or was already used. Start a new sign-in in the app. Pocket Worker will reuse the issued registration.</string>
     <string name="auth_keys_help">Could not load the provider’s identity verification key. Check the connection and retry.</string>
     <string name="auth_identity_help">The identity response did not pass verification. Start a new sign-in from the app.</string>
@@ -290,4 +290,21 @@
     <string name="invite_invalid">Open your controller and show the spare-phone registration QR.</string>
     <string name="replace_pair_title">Replace the current connection with this relay?</string>
     <string name="controller_expired">Your controller session expired. Connect with a new code from the spare phone.</string>
+    <string name="auth_received">Sign-in response received</string>
+    <string name="auth_return_help">Return to Pocket Worker to finish connecting. If the button does not open it, switch back to the app yourself.</string>
+    <string name="auth_finishing">Verifying your connection…</string>
+    <string name="auth_return_expired">This sign-in expired while waiting for you to return. Start a new sign-in on the phone.</string>
+    <string name="auth_diagnose">Test OpenAI sign-in connection</string>
+    <string name="auth_diagnosing">Checking OpenAI connection…</string>
+    <string name="auth_diagnostic_ok">The phone reached OpenAI and read its public verification keys. You can now try signing in.</string>
+    <string name="auth_discovery_help">The phone could not confirm the OpenAI sign-in service. Run the sign-in connection test again.</string>
+    <string name="auth_dns_help">The phone could not look up the OpenAI address. Check the Wi-Fi or Private DNS settings, then run the sign-in connection test.</string>
+    <string name="auth_tls_help">The phone could not verify the secure connection. Check automatic date and time, then try a trusted network.</string>
+    <string name="auth_timeout_help">OpenAI did not reply in time. Check the phone’s connection, then start a fresh sign-in.</string>
+    <string name="auth_network_help">The connection to OpenAI was interrupted. Check the phone’s network and run the sign-in connection test.</string>
+    <string name="auth_non_json_help">The phone received an unreadable sign-in response. If Wi-Fi requires a sign-in page, complete it before trying again.</string>
+    <string name="auth_response_help">The sign-in service returned incomplete or invalid credentials. Start a fresh sign-in. If the same detail repeats, share the diagnostic line below.</string>
+    <string name="auth_unexpected_help">Pocket Worker could not finish this step. If it repeats on the current version, share the diagnostic line below.</string>
+    <string name="auth_refused_help">OpenAI declined the exchange. Check whether this account and workspace can share ChatGPT plan usage.</string>
+    <string name="auth_provider_busy">The service is temporarily unavailable or a limit was reached. Wait a moment before starting a new sign-in.</string>
 </resources>

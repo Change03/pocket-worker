@@ -56,7 +56,7 @@
 - 같은 공기계에 두 번째 컨트롤러나 Custom GPT를 연결하려면 공기계 세션을 중지한 뒤 새 코드를 발급하고 확인한다. 코드로 연결한 기기는 그 공기계 한 대의 권한을 공유한다. 기존 운영자 키로 여러 기기를 관리하던 사용자는 같은 로그인 방식을 계속 쓸 수 있다.
 - **접근성 권한 → 접근성 설정 열기**에서 **Pocket Worker 기기 제어**를 켠다. 직접 설치한 APK에서 접근이 거부될 경우, 신뢰할 수 있는 APK라면 **Pocket Worker 앱 정보 열기 → ⋮ → 제한된 설정 허용**이 표시되는지 확인한 뒤 접근성 설정으로 돌아간다. 제조사와 관리 정책에 따라 메뉴가 다르다. [Android 안내](https://support.google.com/android/answer/12623953?hl=ko)
 - **배터리 최적화 설정 → Pocket Worker 배터리 제한 해제**는 해당 앱의 시스템 동의 창을 연다. 선택 사항이며 이미 허용했으면 완료 상태가 표시된다. [Android 배터리 최적화](https://developer.android.com/training/monitoring-device-state/doze-standby)
-- **ChatGPT → ChatGPT로 로그인**을 누르면 브라우저가 열린다. 마지막 `127.0.0.1`은 공기계의 로그인 결과 페이지다. **ChatGPT 플랜 연결됨 → Pocket Worker로 돌아가기**로 완료를 확인한다. 이미 연결했다면 모델 카드의 **연결 확인**으로 사용 가능한 모델을 조회할 수 있다. **OpenAI API / Gemini**는 해당 계정의 키와 모델 ID를 저장한다. [공식 로그인 절차](https://developers.openai.com/siwc/token-sharing-open-source/sign-in)
+- **ChatGPT → ChatGPT로 로그인**을 누르면 브라우저가 열린다. 동의 후 열린 `127.0.0.1`에서 **Pocket Worker로 돌아가기**를 누른다. 공기계 앱에 **ChatGPT 플랜 연결됨**이 뜨면 설치를 계속한다. 이미 연결했다면 모델 카드의 **연결 확인**으로 사용 가능한 모델을 조회할 수 있다. **OpenAI API / Gemini**는 해당 계정의 키와 모델 ID를 저장한다. [공식 로그인 절차](https://developers.openai.com/siwc/token-sharing-open-source/sign-in)
 - 앱 이름은 각 요청에서 찾는다. 이름이 모호하거나 설치된 앱을 찾지 못하면 대화에서 다시 묻는다. 같은 세션에서 최근 앱을 가리켜 “거기서 검색해 줘”라고 이어갈 수 있다. 시스템 설정과 인증 화면은 사용자가 직접 조작한다. 초안 작성과 발행은 별개이고 발행 버튼을 누르기 전에 승인을 요청한다.
 
 계정 로그인이 필요한 대상 앱은 공기계에서 직접 로그인한다. 비밀번호·인증번호·CAPTCHA 화면은 소유자가 처리한다. 최초 확인은 검색처럼 외부 효과가 없는 작업으로 시작한다.
@@ -94,7 +94,7 @@ flowchart LR
 
 ### GPT 로그인과 API 키
 
-공기계의 `ChatGptPlanProvider`는 공식 OSS 로그인 흐름, PKCE, 127.0.0.1 콜백, 검증된 ID 토큰과 플랜 사용 동의를 사용한다. 발급받은 모델 실행 토큰으로 공기계가 직접 Responses API를 호출한다. 사용 가능한 모델은 해당 계정의 카탈로그에서 가져온다. 적용 대상은 지원되는 계정과 로컬 실행 프로젝트 등 공식 연동 자격에 따른다. 원래 폰에 기기 제어권을 주는 **Relay OAuth**는 별도 권한이다. [플랜 연동 자격](https://developers.openai.com/siwc/quickstart) · [OSS 로그인](https://developers.openai.com/siwc/token-sharing-open-source/sign-in) · [모델 호출](https://developers.openai.com/siwc/token-sharing-open-source/models-and-inference)
+공기계의 `ChatGptPlanProvider`는 공식 OSS 로그인 흐름, PKCE, 127.0.0.1 콜백, 검증된 ID 토큰과 플랜 사용 동의를 사용한다. 발급받은 모델 실행 토큰으로 공기계가 직접 Responses API를 호출한다. 사용 가능한 모델은 해당 계정의 카탈로그에서 가져온다. 플랜 사용 대상에는 자격을 갖춘 Plus·Pro 계정과 지원되는 앱이 포함된다. OpenAI는 오픈소스 파트너와 선정된 비공개 클라이언트에 플랜 연동을 제공한다. 이 비공개 배포본의 개별 승인 여부는 확인되지 않았다. 원래 폰에 기기 제어권을 주는 **Relay OAuth**는 별도 권한이다. [플랜 연동 자격](https://developers.openai.com/siwc/quickstart) · [OSS 로그인](https://developers.openai.com/siwc/token-sharing-open-source/sign-in) · [모델 호출](https://developers.openai.com/siwc/token-sharing-open-source/models-and-inference)
 
 이 구현은 ChatGPT WebView 쿠키나 DOM을 수집하지 않는다. OpenAI 이용약관에는 출력의 자동 추출 제한이 있으며, 모바일 인증 가이드는 시스템 브라우저를 지정한다. 독립 Controller에 **ChatGPT로 계속**을 제공하려면 운영자가 해당 Identity 클라이언트의 등록과 리디렉션 설정을 마쳐야 한다. 개인 키 모드와 공식 플랜 모드의 비용·한도는 각 제공자 계정에 적용된다. [모바일 로그인](https://developers.openai.com/siwc/native-mobile) · [OpenAI 이용약관](https://openai.com/policies/terms-of-use/) · [플랜 연동 약관](https://openai.com/policies/sign-in-with-chatgpt-terms/)
 
@@ -153,4 +153,4 @@ npm run dev
 - **Android 13 이상에서 접근성 스위치가 회색이에요.** **접근성 권한 → 스위치가 안 눌리나요? → Pocket Worker 앱 정보 열기**를 누르세요. 신뢰하는 APK라면 우측 상단 **⋮ → 제한된 설정 허용**을 선택하고 접근성 화면에서 서비스를 켜세요. 제조사·업무 프로필 정책에 따라 메뉴 표시가 달라집니다. [Android 제한된 설정 안내](https://support.google.com/android/answer/12623953)
 - **공기계를 하루 종일 충전해도 되나요?** 기기가 지원하면 배터리 보호 설정에서 **최대 80% 충전**을 선택하세요. 앱의 대기 화면에서 배터리 온도와 잔량을 확인할 수 있습니다. [Pixel 충전 옵션](https://support.google.com/pixelphone/answer/6090612)
 
-ChatGPT 동의 뒤 열린 `127.0.0.1`은 공기계에서 로그인 결과를 보여 주는 주소입니다. **ChatGPT 플랜 연결됨**은 앱이 계정과 권한을 검증하고 저장했다는 뜻입니다. 실패하면 브라우저와 앱에 실패 단계가 표시됩니다. `TOKEN_EXCHANGE / HTTP 400 / invalid_grant`라면 앱에서 로그인을 다시 시작하세요. 발급된 등록 정보는 재사용합니다. 모델 카드의 **연결 확인**으로 사용 가능한 모델을 조회할 수 있습니다. [OpenAI 로그인 절차](https://developers.openai.com/siwc/token-sharing-open-source/sign-in)
+브라우저에서 **로그인 응답을 받았습니다 → Pocket Worker로 돌아가기**를 누르세요. 버튼이 열리지 않으면 최근 앱에서 Pocket Worker를 선택하세요. 앱이 앞에 열리면 일회용 인증 코드를 교환하고, 계정과 권한을 검증한 뒤 **ChatGPT 플랜 연결됨**을 표시합니다. 로그인 전에는 **OpenAI 로그인 연결 진단**으로 공기계가 OpenAI와 보안 연결을 맺고 공개 키를 읽을 수 있는지 확인할 수 있습니다. `HTTP 400 / invalid_grant`가 뜨면 앱에서 새 로그인을 시작하세요. `DNS`, `TLS`, `TIMEOUT`이 뜨면 코드 위에 표시되는 안내를 따르세요. 문제가 반복되면 진단 코드 한 줄만 공유하세요. [OpenAI 로그인 절차](https://developers.openai.com/siwc/token-sharing-open-source/sign-in)

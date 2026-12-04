@@ -56,7 +56,7 @@ import java.util.UUID
         if(devices.none {it.getString("deviceId")==selected}) selected=devices.firstOrNull()?.getString("deviceId") ?: ""
     }
     val app = activity.applicationContext
-    fun signIn() = login.start("controller") { api.controllerLogin(app) }
+    fun signIn() = login.start("controller") { api.controllerLogin(app,login::awaitReturn) }
     if (!auth) {
         NativePairPanel(api,visible) { nativeRevision++; relayChanged() }
         if(login.pending=="controller") TextButton(onClick=login::cancel){Text(tr(R.string.cancel_signin))}

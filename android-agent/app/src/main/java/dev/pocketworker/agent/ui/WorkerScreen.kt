@@ -201,6 +201,14 @@ private enum class WorkerPanel { ACCESS, POWER, MODEL, PAIR, SESSION, USAGE }
                 if(mode=="plan") {
                     Text(tr(if(plan)R.string.plan_connected else R.string.plan_intro),style=MaterialTheme.typography.titleMedium,color=MaterialTheme.colorScheme.primary)
                     val app = activity.applicationContext
+                    var diagnosing by remember { mutableStateOf(false) }
+                    if (!plan && login.pending == null) OutlinedButton(enabled = !diagnosing, onClick = {
+                        diagnosing = true
+                        scope.action({ info = it }) {
+                            try { ChatGptPlanProvider(store).checkSignInNetwork(); info = tr(R.string.auth_diagnostic_ok) }
+                            finally { diagnosing = false }
+                        }
+                    }) { Text(tr(if (diagnosing) R.string.auth_diagnosing else R.string.auth_diagnose)) }
                     if(plan) {
                         var checking by remember {mutableStateOf(false)}
                         OutlinedButton(enabled=!checking && !running && login.pending==null,onClick={
@@ -213,7 +221,7 @@ private enum class WorkerPanel { ACCESS, POWER, MODEL, PAIR, SESSION, USAGE }
                         }) { Text(tr(R.string.check_connection)) }
                     }
                     if(login.pending=="plan") TextButton(onClick=login::cancel) { Text(tr(R.string.cancel_signin)) }
-                    else Button(enabled=login.pending==null,onClick={login.start("plan"){ChatGptPlanProvider(store).login(app)}}) {
+                    else Button(enabled=login.pending==null,onClick={login.start("plan"){ChatGptPlanProvider(store).login(app,login::awaitReturn)}}) {
                         Text(tr(if(plan)R.string.plan_reconnect else R.string.plan_login))
                     }
                     if(login.lastRole=="plan" && login.message.isNotBlank() && login.message!=tr(R.string.plan_connected)) Text(login.message)
@@ -221,7 +229,7 @@ private enum class WorkerPanel { ACCESS, POWER, MODEL, PAIR, SESSION, USAGE }
                 var advanced by remember(mode){mutableStateOf(false)}
                 if(mode=="plan") TextButton(onClick={advanced=!advanced}) {Text(tr(R.string.model_options))}
                 if(mode=="plan" && advanced && login.pending==null) TextButton(enabled=!running,onClick={
-                    login.start("plan"){ChatGptPlanProvider(store).login(activity.applicationContext,fresh=true)}
+                    login.start("plan"){ChatGptPlanProvider(store).login(activity.applicationContext,login::awaitReturn,fresh=true)}
                 }) {Text(tr(R.string.auth_new_registration))}
                 if(mode!="plan" || advanced) {
                     Field(tr(if(mode=="plan")R.string.plan_model_id else R.string.model_id),model,{model=it})

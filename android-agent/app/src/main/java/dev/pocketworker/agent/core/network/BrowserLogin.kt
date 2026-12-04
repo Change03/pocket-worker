@@ -10,7 +10,6 @@ import androidx.browser.customtabs.CustomTabsIntent
 import dev.pocketworker.agent.AppLanguage
 import dev.pocketworker.agent.R
 import dev.pocketworker.agent.tr
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -77,19 +76,17 @@ object BrowserLogin {
         return uri.takeIf { it.getQueryParameters("state") == listOf(state) }
     }
 
-    suspend fun start(context: Context, endpoint: String, path: String, parameters: Map<String, String>,
-                      successTitle: Int, exchange: suspend (Grant) -> Unit) {
-        authorize(endpoint, path, parameters, successTitle, { uri ->
+    suspend fun start(context: Context, endpoint: String, path: String, parameters: Map<String, String>): Grant =
+        receiveGrant(endpoint, path, parameters) { uri ->
             withContext(Dispatchers.Main) {
                 val tab = CustomTabsIntent.Builder().build()
                 if (context !is android.app.Activity) tab.intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 tab.launchUrl(context, uri)
             }
-        }, exchange)
-    }
+        }
 
-    internal suspend fun authorize(endpoint: String, path: String, parameters: Map<String, String>, successTitle: Int,
-                                  launch: suspend (Uri) -> Unit, exchange: suspend (Grant) -> Unit) = withContext(Dispatchers.IO) {
+    internal suspend fun receiveGrant(endpoint: String, path: String, parameters: Map<String, String>,
+                                     launch: suspend (Uri) -> Unit): Grant = withContext(Dispatchers.IO) {
         val verifier = random()
         val state = random()
         val nonce = random()
@@ -114,25 +111,19 @@ object BrowserLogin {
                     if (callback == null) {
                         runCatching { writePage(socket,"400 Bad Request",R.string.signin_incomplete,LoginFailure(LoginStage.CALLBACK).message) }
                     } else {
-                        try {
-                            currentCoroutineContext().ensureActive()
-                            if (callback.getQueryParameter("error") != null)
-                                throw LoginFailure(LoginStage.CONSENT,providerCode=callback.getQueryParameter("error"))
-                            if (callback.getQueryParameters("code").singleOrNull()?.isNotBlank() != true)
-                                throw LoginFailure(LoginStage.CALLBACK)
-                            exchange(Grant(callback, redirect, verifier, nonce))
-                        } catch (e: Exception) {
-                            val failure = when(e) {
-                                is CancellationException -> { runCatching {writePage(socket,"400 Bad Request",R.string.login_cancelled)}; throw e }
-                                is LoginFailure -> e
-                                is HttpFailure -> LoginFailure(LoginStage.TOKEN_EXCHANGE,e.status,e.oauthError)
-                                else -> LoginFailure(LoginStage.TOKEN_EXCHANGE)
-                            }
-                            runCatching { writePage(socket,"400 Bad Request",R.string.signin_incomplete,failure.message) }
+                        currentCoroutineContext().ensureActive()
+                        val denied = callback.getQueryParameter("error")
+                        val failure = when {
+                            denied != null -> LoginFailure(LoginStage.CONSENT, providerCode = denied)
+                            callback.getQueryParameters("code").singleOrNull().isNullOrBlank() -> LoginFailure(LoginStage.CALLBACK)
+                            else -> null
+                        }
+                        if (failure != null) {
+                            runCatching { writePage(socket, "400 Bad Request", R.string.signin_incomplete, failure.message) }
                             throw failure
                         }
-                        runCatching { writePage(socket,"200 OK",successTitle) }
-                        return@withContext
+                        runCatching { writePage(socket, "200 OK", R.string.auth_received, tr(R.string.auth_return_help)) }
+                        return@withContext Grant(callback, redirect, verifier, nonce)
                     }
                 }
             }

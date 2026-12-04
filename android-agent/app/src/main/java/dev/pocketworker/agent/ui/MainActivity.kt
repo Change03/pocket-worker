@@ -136,8 +136,13 @@ class MainActivity : ComponentActivity() {
     }
     override fun onStart() { super.onStart(); foreground=true }
     override fun onStop() { foreground=false;super.onStop() }
+    override fun onPause() {
+        loginState.setResumed(false)
+        super.onPause()
+    }
     override fun onResume() {
         super.onResume()
+        loginState.setResumed(true)
         batteryExempt=getSystemService(android.os.PowerManager::class.java).isIgnoringBatteryOptimizations(packageName)
         val name = ComponentName(this,AgentAccessibilityService::class.java)
         enabled=getSystemService(AccessibilityManager::class.java).getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_ALL_MASK)

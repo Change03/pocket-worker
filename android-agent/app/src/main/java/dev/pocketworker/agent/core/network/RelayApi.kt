@@ -60,13 +60,15 @@ class RelayApi(val store: SecureStore) {
         value.put("origin",origin).put("expires_at",System.currentTimeMillis() + value.getLong("expires_in") * 1000)
         store.put("relay." + role,value.toString())
     }
-    suspend fun controllerLogin(context: Context) {
+    suspend fun controllerLogin(context: Context, awaitReturn: suspend () -> Unit) {
         val origin = base
-        BrowserLogin.start(context,origin + "/oauth/authorize","/relay-callback",
-            mapOf("client_id" to "pocket-worker-android","scope" to "devices.read commands.read commands.write approvals.write","ui_locales" to AppLanguage.active()), R.string.relay_signed) { grant ->
+        val grant = BrowserLogin.start(context,origin + "/oauth/authorize","/relay-callback",
+            mapOf("client_id" to "pocket-worker-android","scope" to "devices.read commands.read commands.write approvals.write","ui_locales" to AppLanguage.active()))
+        awaitReturn()
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             val form = FormBody.Builder().add("client_id","pocket-worker-android").add("grant_type","authorization_code")
                 .add("code",grant.query.getQueryParameter("code")!!).add("redirect_uri",grant.redirect).add("code_verifier",grant.verifier).build()
-            save("controller",origin,Transport.json(origin + "/oauth/token",body=form))
+            loginStep(LoginStage.TOKEN_EXCHANGE) { save("controller",origin,Transport.json(origin + "/oauth/token",body=form)) }
         }
     }
     suspend fun access(role: String, origin: String = base): String = refreshLock.withLock {

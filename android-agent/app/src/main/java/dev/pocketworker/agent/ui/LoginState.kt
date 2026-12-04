@@ -10,6 +10,12 @@ import dev.pocketworker.agent.R
 import dev.pocketworker.agent.tr
 import dev.pocketworker.agent.core.network.LoginFailure
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import dev.pocketworker.agent.core.network.LoginStage
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
@@ -23,6 +29,16 @@ internal class LoginState(private val saved: SavedStateHandle) : ViewModel() {
     var revision by mutableStateOf(0)
         private set
     private var attempt: Job? = null
+
+    private val resumed = MutableStateFlow(false)
+
+    fun setResumed(value: Boolean) { resumed.value = value }
+
+    suspend fun awaitReturn() = withContext(Dispatchers.Main.immediate) {
+        message = tr(R.string.auth_return_help)
+        if (withTimeoutOrNull(120_000) { resumed.first { it } } != true) throw LoginFailure(LoginStage.RETURN_TIMEOUT)
+        message = tr(R.string.auth_finishing)
+    }
 
     init { saved.remove<String>("login.role") }
 
