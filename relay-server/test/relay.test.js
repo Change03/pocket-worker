@@ -51,7 +51,7 @@ test("local Wrangler relay", { timeout: 150000 }, async t => {
     headers: { ...(token ? {Authorization:"Bearer " + token} : {}), "Content-Type":"application/json" },
     body: data === undefined ? undefined : JSON.stringify(data) }).catch(e => { throw Error("HTTP " + path + " " + e.name + ": " + e.message); });
   const result = async (response, expected = 200) => { const r = await response; const body = await r.json(); assert.equal(r.status,expected,JSON.stringify(body)); return body; };
-  let token, device, peer, socket, next, command, goal;
+  let token, device, peer, socket, next, command, goal, adminJar;
 
   await t.test("native OAuth PKCE, one-use grant, two-sided pairing and authenticated upgrade", async () => {
     const verifier = random(), redirect = "http://127.0.0.1:14551/relay-callback";
@@ -103,6 +103,7 @@ test("local Wrangler relay", { timeout: 150000 }, async t => {
     assert.equal(cookies.length,2);
     for (const c of cookies) assert.match(c,/Secure; HttpOnly; SameSite=Lax/);
     const jar=cookies.map(c=>c.split(";")[0]).join("; ");
+    adminJar=jar;
     const status=await result(fetch(base+"/status",{headers:{Cookie:jar}}));
     assert.equal(status.devices[0].connection,"online");
     assert.ok(status.reset_at_utc.endsWith("T00:00:00.000Z"));
@@ -252,5 +253,87 @@ test("local Wrangler relay", { timeout: 150000 }, async t => {
     const same=await result(req("/device/pairings/"+second.pairingId+"/confirm",second.secret,{}));
     assert.equal(same.deviceId,peer.deviceId);
     assert.equal((await checkStatus(stranger)).status,302);
+  });
+
+  const webAdmin=(path,method="GET",body)=>fetch(base+path,{method,headers:{Cookie:adminJar,Origin:base,"Content-Type":"application/json"},body:body?JSON.stringify(body):undefined});
+  const issue=async(duration="1h")=>result(webAdmin("/delegates","POST",{duration,deviceIds:[device]}),201);
+  const submit=(access,id=randomUUID())=>req("/jobs",access,{deviceId:device,requestId:id,goal:"Open my notes and write a draft",language:"en"});
+
+  await t.test("delegate creates and reads its own job, cannot approve or use other credential routes",async()=>{
+    const d=await issue(), other=await issue("manual");
+    assert.ok(d.token.startsWith("pwd1."));assert.equal(other.expiresAt,null);
+    const requestId=randomUUID(), created=await result(submit(d.token,requestId),202);
+    assert.equal((await result(submit(d.token,requestId),202)).commandId,created.commandId);
+    assert.equal((await submit(other.token,requestId)).status,403);
+    const path="/jobs/"+created.commandId;
+    assert.equal((await result(req(path,d.token))).commandId,created.commandId);
+    assert.equal((await req(path,other.token)).status,404);
+    assert.equal((await req(path+"/cancel",other.token,{})).status,404);
+    assert.deepEqual((await result(req("/status",other.token))).jobs,[]);
+    for(const [url,method] of [[path+"/approve","POST"],["/v1/commands/"+created.commandId+"/approvals/"+randomUUID(),"POST"],
+      ["/controller/pairings/claim","POST"],["/device/pairings","POST"],["/v1/devices/"+device,"DELETE"],["/setup/gpt","POST"],["/delegates","POST"]]){
+      const response=await fetch(base+url,{method,headers:{Authorization:"Bearer "+d.token,Cookie:adminJar,Origin:base}});
+      assert.equal(response.status,403,url);
+    }
+    const job=await next();assert.equal(job.commandId,created.commandId);
+    const gate={approvalId:randomUUID(),observationId:randomUUID(),actionDigest:"c".repeat(64),summary:"Publish draft",button_label:"발행"};
+    socket.send(JSON.stringify({type:"REPORT",commandId:job.commandId,seq:1,state:"PENDING_APPROVAL",step:1,summary:"Review publishing",pending:gate}));
+    await next();
+    const state=await result(req(path,d.token));
+    assert.equal(state.state,"PENDING_APPROVAL");assert.equal(state.pendingApproval.button_label,"발행");
+    assert.ok(!("actionDigest" in state.pendingApproval));assert.ok(state.history.length);
+    assert.equal((await req(path+"/approve",d.token,{})).status,403);
+    assert.equal((await result(req(path+"/cancel",d.token,{}))).state,"CANCEL_REQUESTED");
+    assert.equal((await next()).type,"CANCEL");
+    socket.send(JSON.stringify({type:"REPORT",commandId:job.commandId,seq:2,step:1,state:"CANCELLED",summary:"Stopped"}));await next();
+    assert.equal((await webAdmin("/delegates/"+d.id,"DELETE")).status,200);
+    assert.equal((await webAdmin("/delegates/"+other.id,"DELETE")).status,200);
+  });
+  await t.test("admin revocation is immediate, no delegate token in list, cross-origin issue denied",async()=>{
+    const d=await issue("24h");
+    const entries=await result(webAdmin("/delegates"));assert.ok(entries.tokens.some(t=>t.id===d.id));
+    assert.ok(!JSON.stringify(entries).includes(d.token));
+    assert.equal((await fetch(base+"/delegates",{method:"POST",headers:{Cookie:adminJar,Origin:"https://other.invalid"},body:"{}"})).status,403);
+    assert.equal((await req("/delegates",token,{duration:"manual",deviceIds:[device]})).status,403);
+    assert.equal((await req("/status",d.token)).status,200);
+    await result(webAdmin("/delegates/"+d.id,"DELETE"));
+    assert.equal((await req("/status",d.token)).status,401);
+    assert.equal((await submit(d.token)).status,401);
+    assert.equal((await req("/delegates",d.token)).status,401);
+  });
+  await t.test("delegate concurrency, scoped devices and sliding minute limit persist in SQLite",async()=>{
+    const d=await issue();
+    assert.equal((await req("/jobs",d.token,{deviceId:randomUUID(),requestId:randomUUID(),goal:"fixture"})).status,403);
+    const submissions=await Promise.all([submit(d.token),submit(d.token)]);
+    assert.deepEqual(submissions.map(x=>x.status).sort(),[202,429]);
+    const job=await next();assert.equal(job.type,"COMMAND");
+    const quota=await issue();
+    for(let i=0;i<12;i++)assert.equal((await req("/status",quota.token)).status,200);
+    const r=await req("/status",quota.token);assert.equal(r.status,429);assert.ok(r.headers.get("Retry-After"));
+    await result(webAdmin("/delegates/"+d.id,"DELETE"));assert.equal((await next()).type,"CANCEL");
+    socket.send(JSON.stringify({type:"REPORT",commandId:job.commandId,seq:1,step:0,state:"CANCELLED",summary:"Revoked"}));await next();
+    await result(webAdmin("/delegates/"+quota.id,"DELETE"));assert.equal((await req("/status",quota.token)).status,401);
+  });
+  await t.test("delegate UTC budgets, model-call replay and expired tokens",async()=>{
+    const d=await issue(), today=Math.floor(Date.now()/86400000);
+    const seed=(day,jobs,calls,requests,expired=false)=>result(req("/_test/delegate-budget",null,{id:d.id,day,jobs,calls,requests,expired}));
+    await seed(today,10,0,0);
+    assert.equal((await result(submit(d.token),429)).code,"DELEGATE_DAILY_JOBS");
+    await seed(today,0,0,599);
+    assert.equal((await req("/status",d.token)).status,200);
+    assert.equal((await result(req("/status",d.token),429)).code,"DELEGATE_DAILY_REQUESTS");
+    await seed(today-1,10,40,600);
+    const task=await result(submit(d.token),202);
+    assert.equal((await next()).commandId,task.commandId);
+    await seed(today,1,39,1);
+    const call=callId=>socket.send(JSON.stringify({type:"MODEL_CALL",commandId:task.commandId,callId}));
+    const first=randomUUID();call(first);assert.equal((await next()).type,"MODEL_CALL_ACK");
+    call(first);assert.equal((await next()).type,"MODEL_CALL_ACK");
+    call(randomUUID());assert.equal((await next()).code,"DELEGATE_DAILY_GPT");
+    await seed(today,1,40,0,true);
+    assert.equal((await req("/status",d.token)).status,401);
+    await result(webAdmin("/delegates/"+d.id,"DELETE"));
+    assert.equal((await next()).type,"CANCEL");
+    socket.send(JSON.stringify({type:"REPORT",commandId:task.commandId,seq:1,step:0,state:"CANCELLED",summary:"Expired"}));await next();
   });
 });

@@ -58,7 +58,7 @@ export async function browserSession(registry, request, url, ip) {
     grant = registry.get(grantKey);
     check(grant?.client === WEB_CLIENT, 401, "LOGIN_REQUIRED");
   }
-  const claims = { owner: grant.owner, label: grant.label, scopes: grant.scopes };
+  const claims = { owner: grant.owner, label: grant.label, scopes: grant.scopes, client:WEB_CLIENT };
   const next = random();
   await registry.put("web-refresh:" + await digest(next), { ...claims, client: WEB_CLIENT }, Date.now() + 30 * DAY);
   registry.drop(grantKey);

@@ -82,7 +82,8 @@ async function key(env) {
 }
 
 export async function seal(env, purpose, claims, lifetimeMs) {
-  const data = b64(new TextEncoder().encode(JSON.stringify({ ...claims, purpose, exp: Date.now() + lifetimeMs })));
+  const exp = purpose === "delegate" && lifetimeMs === null ? null : Date.now() + lifetimeMs;
+  const data = b64(new TextEncoder().encode(JSON.stringify({ ...claims, purpose, exp })));
   return data + "." + b64(await crypto.subtle.sign("HMAC", await key(env), new TextEncoder().encode(data)));
 }
 
@@ -93,7 +94,8 @@ export async function open(env, purpose, token) {
     if (!data || !signature || extra !== undefined || token.length > 8192) throw Error();
     if (!await crypto.subtle.verify("HMAC", signingKey, unb64(signature), new TextEncoder().encode(data))) throw Error();
     const claims = JSON.parse(new TextDecoder().decode(unb64(data)));
-    if (claims.purpose !== purpose || !Number.isSafeInteger(claims.exp) || claims.exp <= Date.now()) throw Error();
+    if (claims.purpose !== purpose || (!(purpose === "delegate" && claims.exp === null) &&
+        (!Number.isSafeInteger(claims.exp) || claims.exp <= Date.now()))) throw Error();
     return claims;
   } catch { throw new Fault(401, "INVALID_OR_EXPIRED_TOKEN"); }
 }

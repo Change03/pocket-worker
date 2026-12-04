@@ -1,3 +1,4 @@
+import { migrateDelegates, manage, authorization, budget, serveDelegate } from "./delegates.js";
 import { DurableObject } from "cloudflare:workers";
 import { Usage, nextReset } from "./usage.js";
 import { DAY, JOB_LIFETIME, TERMINAL, Fault, bodyText, check, failure, fields, id, json, parse, string } from "./common.js";
@@ -51,6 +52,7 @@ export class OwnerRelay extends DurableObject {
     if (!this.sql.exec("PRAGMA table_info(devices)").toArray().some(column => column.name === "last_active")) {
       this.sql.exec("ALTER TABLE devices ADD COLUMN last_active INTEGER");
     }
+    migrateDelegates(this.sql);
   }
 
   one(query, ...args) { return this.sql.exec(query, ...args).toArray()[0]; }
@@ -61,8 +63,8 @@ export class OwnerRelay extends DurableObject {
   }
 
   write(job) {
-    this.sql.exec("INSERT INTO jobs VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET active=excluded.active,due=excluded.due,data=excluded.data",
-      job.id, job.requestId, job.deviceId, Number(!TERMINAL.has(job.state)), due(job), JSON.stringify(job));
+    this.sql.exec("INSERT INTO jobs(id,request_id,device,active,due,data,delegate_id) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET active=excluded.active,due=excluded.due,data=excluded.data",
+      job.id, job.requestId, job.deviceId, Number(!TERMINAL.has(job.state)), due(job), JSON.stringify(job), job.delegateId || null);
   }
 
   async save(job) {
@@ -106,8 +108,9 @@ export class OwnerRelay extends DurableObject {
       const now = Date.now();
       const batch = this.sql.exec("SELECT * FROM jobs WHERE due<=? ORDER BY due LIMIT 64", now).toArray();
       for (const row of batch) this.expire(row, now);
-      const next = this.one("SELECT due FROM jobs ORDER BY due LIMIT 1");
-      if (next) await this.ensureAlarm(Math.max(now + 1000, next.due));
+      this.sql.exec("DELETE FROM delegates WHERE expires IS NOT NULL AND expires<=?",now);
+      const next = this.one("SELECT MIN(t) AS due FROM (SELECT MIN(due) AS t FROM jobs UNION ALL SELECT MIN(expires) AS t FROM delegates)");
+      if (next?.due != null) await this.ensureAlarm(Math.max(now + 1000, next.due));
     }));
   }
 
@@ -139,24 +142,34 @@ export class OwnerRelay extends DurableObject {
     return new Response(null, { status: 101, webSocket: client });
   }
 
-  async create(data, now) {
+  async create(data, now, delegate=null) {
     fields(data, ["requestId", "deviceId", "goal", "language"]);
     const language = data.language ?? "en";
     check(["en","ko"].includes(language),400,"INVALID_LANGUAGE");
     const requestId = id(data.requestId), deviceId = id(data.deviceId), goal = string(data.goal, 2000);
     const prior = this.expire(this.one("SELECT * FROM jobs WHERE request_id=?", requestId), now);
     if (prior) {
+      check((prior.delegateId ?? null)===(delegate?.id ?? null),403,"JOB_SCOPE");
       check(prior.deviceId === deviceId && prior.goal === goal && (prior.language || "en") === language, 409, "REQUEST_ID_CONFLICT");
       return receipt(prior);
+    }
+    if (delegate) {
+      const existing=this.expire(this.one("SELECT * FROM jobs WHERE delegate_id=? AND active=1",delegate.id),now);
+      check(!existing || TERMINAL.has(existing.state),429,"DELEGATE_BUSY");
+      budget(this,delegate.id,now,"jobs",false);
     }
     check(this.one("SELECT id FROM devices WHERE id=?", deviceId), 404, "NOT_FOUND");
     check(this.socket(deviceId), 409, "DEVICE_OFFLINE");
     const active = this.expire(this.one("SELECT * FROM jobs WHERE active=1 AND device=?", deviceId), now);
     check(!active || TERMINAL.has(active.state), 409, "DEVICE_BUSY");
-    const job = { id: crypto.randomUUID(), requestId, deviceId, goal, language, deadline: now + JOB_LIFETIME,
+    const job = { id: crypto.randomUUID(), requestId, deviceId, goal, language, started:now, delegateId:delegate?.id ?? null, deadline:Math.min(now + JOB_LIFETIME,delegate?.expires ?? Infinity),
       step: 0, seq: 0, history: [], decisions: [], pending: null, control: null };
     transition(job, "QUEUED", phrase(job,"Waiting for the worker.","공기계 전달 대기"), now);
-    await this.save(job);
+    if(delegate) {
+      await this.ensureAlarm(due(job));
+      this.ctx.storage.transactionSync(()=>{this.write(job);budget(this,delegate.id,now,"jobs",true);});
+      this.notifyControllers(job);
+    } else await this.save(job);
     this.deliver(job);
     return receipt(job);
   }
@@ -193,7 +206,30 @@ export class OwnerRelay extends DurableObject {
     return receipt(job);
   }
 
+  async cancel(job,now) {
+    if (!TERMINAL.has(job.state) && job.state !== "CANCEL_REQUESTED") {
+      job.pending=null;job.control={type:"CANCEL"};
+      transition(job,"CANCEL_REQUESTED",phrase(job,"Stop requested.","중지 요청"),now);
+      await this.save(job);this.deliver(job);
+    }
+    return receipt(job);
+  }
+
   async fetch(request) {
+    const delegateId=request.headers.get("X-Delegate-Id");
+    if(delegateId) {
+      let raw;
+      try { raw=request.method==="POST"?await bodyText(request):""; } catch(e){return failure(e);}
+      return this.ctx.blockConcurrencyWhile(async()=>{
+        try {
+          const now=Date.now(), row=authorization(this,delegateId,now,request);
+          return await this.meter.event("daily_requests",async()=>{
+            this.sql.exec("UPDATE delegates SET hits=?, request_day=?, requests=? WHERE id=?",row.hits,row.request_day,row.requests,row.id);
+            return await serveDelegate(this,row,request,raw?parse(raw):{},now);
+          });
+        } catch(e){return failure(e);}
+      });
+    }
     let data;
     try {
       if (request.method === "POST") {
@@ -207,6 +243,11 @@ export class OwnerRelay extends DurableObject {
       try {
         const path = new URL(request.url).pathname;
         const now = Date.now();
+        const manager=request.headers.get("X-Manage-Owner");
+        if(manager) {
+          check(/^\/delegates(?:\/[a-f0-9-]+)?$/.test(path),404,"NOT_FOUND");
+          return await manage(this,request.method,path.split("/")[2],data,now,manager);
+        }
         if (path === "/internal/check-device") return json({}, this.one("SELECT id FROM devices WHERE id=? AND generation=?", data.deviceId, data.generation) ? 200 : 403);
         if (path === "/internal/enroll") {
           this.sql.exec("INSERT INTO devices(id,name,generation) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,generation=excluded.generation",
@@ -263,16 +304,7 @@ export class OwnerRelay extends DurableObject {
         const job = this.expire(this.one("SELECT * FROM jobs WHERE id=?", id(command)), now);
         check(job, 404, "NOT_FOUND");
         if (!kind) return json(status(job, now));
-        if (kind === "cancel") {
-          if (!TERMINAL.has(job.state) && job.state !== "CANCEL_REQUESTED") {
-            job.pending = null;
-            job.control = { type: "CANCEL" };
-            transition(job, "CANCEL_REQUESTED", phrase(job,"Stop requested.","중지 요청"), now);
-            await this.save(job);
-            this.deliver(job);
-          }
-          return receipt(job);
-        }
+        if (kind === "cancel") return await this.cancel(job,now);
         return await this.decide(job, kind, id(interaction), data, now);
       } catch (e) { return failure(e); }
     }));
@@ -294,6 +326,7 @@ export class OwnerRelay extends DurableObject {
           job.calls ||= [];
           if (!job.calls.includes(call)) {
             check(job.calls.length < 40, 429, "CALL_LIMIT");
+            if(job.delegateId)budget(this,job.delegateId,now,"calls",true);
             job.calls.push(call);
             await this.save(job);
             this.meter.delta.daily_gpt_calls++;

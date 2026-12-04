@@ -1,8 +1,15 @@
-import { bearer, check, digest, failure, open, UUID } from "./common.js";
+import { bearer, bodyText, check, digest, failure, fields, id, open, parse, UUID } from "./common.js";
+import { prefix as delegatePrefix } from "./delegates.js";
 import actionSpec from "../openapi.yaml";
 import { accessCookie, readCookie, sameOrigin } from "./browser-session.js";
 export { OwnerRelay } from "./owner-relay.js";
 export { Registry } from "./registry.js";
+
+async function ownerRequest(env,owner,request,headers,withBody) {
+  const body=withBody ? await bodyText(request) : undefined;
+  headers.delete("Content-Length");headers.delete("Transfer-Encoding");
+  return env.OWNERS.getByName(owner).fetch(new Request(request.url,{method:request.method,headers,body}));
+}
 
 export default {
   async fetch(request, env, ctx) {
@@ -15,8 +22,23 @@ export default {
       }
       check(env.RELAY_SIGNING_KEY?.length >= 32,503,"AUTH_NOT_CONFIGURED");
       const headers = new Headers(request.headers);
-      for (const k of ["X-Device", "X-Generation", "X-Expires", "X-Peer"]) headers.delete(k);
-      if (!headers.has("Authorization") && (path.startsWith("/v1/") || path === "/status" || path === "/controller/pairings/claim")) {
+      for (const k of ["X-Device", "X-Generation", "X-Expires", "X-Peer","X-Delegate-Id","X-Manage-Owner"]) headers.delete(k);
+      const explicit = headers.get("Authorization") || "";
+      if (explicit.startsWith("Bearer " + delegatePrefix)) {
+        const claims = await open(env,"delegate",explicit.slice(7 + delegatePrefix.length));
+        headers.delete("Authorization");headers.delete("Cookie");
+        headers.set("X-Delegate-Id",claims.id);
+        return await ownerRequest(env,claims.owner,request,headers,request.method==="POST" && (path==="/jobs" || path.endsWith("/cancel")));
+      }
+      if (path === "/delegates" || path.startsWith("/delegates/")) {
+        check(!explicit,403,"ADMIN_WEB_ONLY");
+        const claims=await open(env,"controller",readCookie(request,accessCookie));
+        check(claims.client === "pocket-worker-web",401,"WEB_LOGIN_REQUIRED");
+        if(request.method!=="GET")sameOrigin(request);
+        headers.delete("Cookie"); headers.set("X-Manage-Owner",claims.owner);
+        return await ownerRequest(env,claims.owner,request,headers,request.method==="POST" && path==="/delegates");
+      }
+      if (!headers.has("Authorization") && (path.startsWith("/v1/") || path === "/status" || path === "/controller/pairings/claim" || path === "/jobs" || path.startsWith("/jobs/"))) {
         const token = readCookie(request, accessCookie);
         if (token) {
           if (request.method !== "GET" || headers.get("Upgrade")) sameOrigin(request);
@@ -31,6 +53,27 @@ export default {
       if (path.startsWith("/oauth/") || path.startsWith("/web/") || path.startsWith("/device/") || path === "/setup/gpt" || path === "/controller/pairings/claim") {
         headers.set("X-Peer", request.headers.get("CF-Connecting-IP") || "local");
         return env.REGISTRY.getByName("registration").fetch(new Request(request, { headers }));
+      }
+      if (path === "/jobs" || path.startsWith("/jobs/")) {
+        const claims=await open(env,"controller",bearer(new Request(request,{headers})));
+        const pieces=path.split("/");
+        let dest, needed, body;
+        if(path==="/jobs" && request.method==="POST"){dest="/v1/commands";needed="commands.write";}
+        else if(UUID.test(pieces[2]) && pieces.length===3 && request.method==="GET"){dest="/v1/commands/"+pieces[2];needed="commands.read";}
+        else if(UUID.test(pieces[2]) && pieces.length===4 && pieces[3]==="cancel" && request.method==="POST"){dest="/v1/commands/"+pieces[2]+"/cancel";needed="commands.write";}
+        else if(UUID.test(pieces[2]) && pieces.length===4 && pieces[3]==="approve" && request.method==="POST"){
+          needed="approvals.write";
+          check(claims.scopes.includes(needed),403,"SCOPE");
+          const vote=parse(await bodyText(request));
+          fields(vote,["approvalId","observationId","actionDigest"]);
+          dest="/v1/commands/"+pieces[2]+"/approvals/"+id(vote.approvalId);
+          body=JSON.stringify({decision:"APPROVE",observationId:vote.observationId,actionDigest:vote.actionDigest});
+        }
+        check(dest,404,"NOT_FOUND");check(claims.scopes.includes(needed),403,"SCOPE");
+        headers.delete("Authorization");headers.delete("Cookie");
+        if(request.method==="POST" && body===undefined)body=await bodyText(request);
+        headers.delete("Content-Length");headers.delete("Transfer-Encoding");
+        return env.OWNERS.getByName(claims.owner).fetch(new Request(new URL(dest,request.url),{method:request.method,headers,body}));
       }
       const [, version, group, item, action, interaction, ...rest] = path.split("/");
       check((version === "v1" && !rest.length) || path === "/status", 404, "NOT_FOUND");
@@ -73,7 +116,9 @@ export default {
       headers.delete("Cookie");
       return env.OWNERS.getByName(claims.owner).fetch(new Request(request, { headers }));
     } catch (e) {
-      ctx.waitUntil(env.REGISTRY.getByName("registration").fetch("https://relay.internal/internal/count-rejected"));
+      if (!(request.headers.get("Authorization") || "").startsWith("Bearer " + delegatePrefix)) {
+        ctx.waitUntil(env.REGISTRY.getByName("registration").fetch("https://relay.internal/internal/count-rejected"));
+      }
       return failure(e);
     }
   },

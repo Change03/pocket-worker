@@ -1,4 +1,5 @@
 import { strings } from "./i18n.js";
+import { mountBridge } from "./delegate-admin.js";
 import { nextActivePoll } from "./poll-policy.js";
 
 const $ = id => document.getElementById(id);
@@ -38,12 +39,12 @@ function translate() {
 }
 $("lang").onclick=()=>{lang=lang==="en"?"ko":"en";save(localStorage,"pw-lang",lang);say("");translate();};
 function stop() { clearTimeout(timer);clearTimeout(activeTimer);readGate.abort();readGate=new AbortController();pendingStatus=null; if(socket){const old=socket;socket=null;old.onclose=null;old.close();} }
-function signedOut() { stop();enabled=false;data=null;jobs.clear();$("desk").hidden=true;$("live").hidden=true;$("logout").hidden=true;$("login").hidden=false; }
-async function api(path, body, retry=true) {
-  const r=await fetch(path,{method:body===undefined?"GET":"POST",signal:body===undefined?readGate.signal:undefined,credentials:"same-origin",cache:"no-store",headers:body===undefined?{}:{"Content-Type":"application/json"},body:body===undefined?undefined:JSON.stringify(body)});
+function signedOut() { bridge.clear();stop();enabled=false;data=null;jobs.clear();$("desk").hidden=true;$("live").hidden=true;$("logout").hidden=true;$("login").hidden=false; }
+async function api(path, body, retry=true, method=body===undefined?"GET":"POST") {
+  const r=await fetch(path,{method,signal:method==="GET"?readGate.signal:undefined,credentials:"same-origin",cache:"no-store",headers:body===undefined?{}:{"Content-Type":"application/json"},body:body===undefined?undefined:JSON.stringify(body)});
   if(r.status===401 && retry) {
     if(!refreshing) refreshing=fetch("/web/refresh",{method:"POST",credentials:"same-origin",cache:"no-store"}).finally(()=>refreshing=null);
-    if((await refreshing).ok)return api(path,body,false);
+    if((await refreshing).ok)return api(path,body,false,method);
   }
   if(r.status===401){signedOut();throw Error(t("privacy"));}
   if(!r.ok){const d=await r.json().catch(()=>({}));const error=Error(t("error")+" · "+(d.code||r.status));error.retryAfterMs=1000*(Number(r.headers.get("Retry-After"))||0);throw error;}
@@ -114,6 +115,7 @@ function updateSelectedButton() {
     [...jobs.values()].some(j=>j.deviceId===selected && !terminal.has(j.state));
 }
 function render() {
+  bridge.devices(data.devices,selected);
   renderLink();$("devices").replaceChildren();
   if(!data.devices.some(d=>d.deviceId===selected))selected=data.devices[0]?.deviceId || "";
   if(!data.devices.length){$("devices").append(node("p",t("empty"),"muted"));$("pair").open=true;}
@@ -185,6 +187,7 @@ $("refresh").onclick=()=>run(update);
 document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="hidden")stop();else if(enabled)run(recover);});
 window.addEventListener("online",()=>{if(enabled)run(recover);});window.addEventListener("offline",()=>{stop();renderLink();say(t("offlineMsg"));});
 setInterval(tick,1000);
+const bridge=mountBridge({api,t,run});
 translate();
 run(async()=>{try{await update();stream();}catch(e){if(e.message!==t("privacy"))throw e;}});
 if("serviceWorker" in navigator)navigator.serviceWorker.register("/sw.js").catch(()=>{});

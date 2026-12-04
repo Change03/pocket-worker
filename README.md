@@ -58,6 +58,22 @@ The model returns one action and a short `display_status` per step. The worker i
 4. Instruct the GPT to select the requested paired worker, pass the user's preferred `language`, keep the returned command ID, and show the proposed effect and original button before requesting an explicit approval or denial.
 5. Ask it to list your workers, submit a harmless search, then check the result. Actions return HTTP 202 for long-running work. The PWA shows live updates while open. [Actions authentication](https://developers.openai.com/api/docs/actions/authentication) · [Production limits](https://developers.openai.com/api/docs/actions/production)
 
+## Using with External Cloud Agents (Pickle, Muse, Operator/dot)
+
+1. On your personal web controller, pair the Android worker and start its session. Open **External AI Bridge (Pickle / Muse / dot)**. Choose a worker or all currently paired workers, choose **1 hour**, **24 hours** or **Until revoked**, and create a token.
+2. Click **Copy external AI connection kit** and give the kit and your task to the external agent in a separate browser profile. The kit opens the [delegate page](https://pocket-worker-relay.pocket-43cc40f1fb.workers.dev/delegate). A URL fragment pre-fills its password field and is removed from the address bar. The page keeps the credential in memory and sends it in the Authorization header. Keep the kit private.
+3. The agent uses **Connect → Run on Spare Phone**, waits 10–15 seconds and uses **Refresh Job Status**. When `HUMAN_APPROVAL_REQUIRED` appears, review the real button label and approve or cancel on your personal controller before expiry. Only your personal controller can answer a pending question. The delegate page shows the result and timeline on refresh.
+4. **Revoke** immediately invalidates the token and requests cancellation of its running job. An action already completed on the phone cannot be undone by revocation. A lost kit can be replaced with a new token.
+
+| Action | Personal controller | Delegate |
+| --- | --- | --- |
+| Status and timeline | Paired devices and jobs | Granted devices and this token’s jobs |
+| Create or cancel a job | Own devices | One active job per token, cancel own jobs |
+| Approve, answer, pair or remove devices | Yes | HTTP 403 |
+| List, create or revoke delegate tokens | Authenticated admin web session | HTTP 403 |
+
+Delegate API routes are `GET /status`, `POST /jobs` (deviceId, requestId, goal, optional en/ko language), `GET /jobs/{id}`, and `POST /jobs/{id}/cancel`. Use the same requestId when retrying a submission. Sensitive approvals continue through the existing admin approval endpoint. The admin web API uses `GET/POST /delegates` and `DELETE /delegates/{id}` with same-origin protection for writes. The owner’s SQLite object enforces a sliding 12 requests per minute, 600 accepted requests, 10 new jobs and 40 acknowledged GPT call attempts per token per UTC day. Excess requests return 429. Cloudflare counts incoming Worker requests even when the application rejects them. There is no automatic network polling on the delegate page.
+
 ## Relay usage and retention
 
 `GET /status` reports owner-scoped counters, estimates against the free request and SQLite-write allowances, ChatGPT/OpenAI call attempts, recent jobs and the next UTC midnight. Android device tokens see their own device. A connected socket with at least 60 seconds without business activity is shown as **Hibernating · idle estimate**. The browser prioritizes WebSocket updates. Visible running or approval jobs can request a fallback update after 2.5 quiet seconds. Idle dashboards refresh every five minutes or on demand. Hidden pages suspend reads and close the socket. Returning to the foreground fetches one snapshot.

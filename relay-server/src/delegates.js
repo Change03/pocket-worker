@@ -1,0 +1,107 @@
+import { DAY, TERMINAL, UUID, check, fields, id, json, seal } from "./common.js";
+
+export const prefix = "pwd1.";
+const perMinute = 12, requestsPerDay = 600, jobsPerDay = 10, callsPerDay = 40;
+const periods = new Map([["1h",3600000],["24h",DAY],["manual",null]]);
+const iso = n => new Date(n).toISOString();
+
+export function migrateDelegates(sql) {
+  sql.exec("CREATE TABLE IF NOT EXISTS delegates(id TEXT PRIMARY KEY, devices TEXT NOT NULL, issued INTEGER NOT NULL, expires INTEGER, hits TEXT NOT NULL DEFAULT '[]', request_day INTEGER DEFAULT 0, requests INTEGER DEFAULT 0, day INTEGER DEFAULT 0, jobs INTEGER DEFAULT 0, calls INTEGER DEFAULT 0)");
+  if (!sql.exec("PRAGMA table_info(jobs)").toArray().some(c=>c.name==="delegate_id")) {
+    sql.exec("ALTER TABLE jobs ADD COLUMN delegate_id TEXT");
+  }
+  sql.exec("CREATE UNIQUE INDEX IF NOT EXISTS delegate_active ON jobs(delegate_id) WHERE delegate_id IS NOT NULL AND active=1");
+}
+
+function metadata(row) {
+  return {id:row.id,deviceIds:JSON.parse(row.devices),createdAt:iso(row.issued),expiresAt:row.expires===null?null:iso(row.expires)};
+}
+
+export async function manage(relay, method, tokenId, data, now, owner) {
+  if (method==="GET" && !tokenId) {
+    const tokens=relay.sql.exec("SELECT id,devices,issued,expires FROM delegates WHERE expires IS NULL OR expires>? ORDER BY issued DESC",now).toArray();
+    return json({tokens:tokens.map(metadata)});
+  }
+  if (method==="DELETE" && tokenId) {
+    check(relay.one("SELECT id FROM delegates WHERE id=?",id(tokenId)),404,"NOT_FOUND");
+    relay.sql.exec("DELETE FROM delegates WHERE id=?",tokenId);
+    const job=relay.expire(relay.one("SELECT * FROM jobs WHERE delegate_id=? AND active=1",tokenId),now);
+    if (job && !TERMINAL.has(job.state)) await relay.cancel(job,now);
+    return json({revoked:true});
+  }
+  check(method==="POST" && !tokenId,405,"METHOD");
+  fields(data,["duration","deviceIds"]);
+  check(periods.has(data.duration),400,"INVALID_DURATION");
+  check(Array.isArray(data.deviceIds) && data.deviceIds.length>=1 && data.deviceIds.length<=16,400,"INVALID_DEVICES");
+  const devices=[...new Set(data.deviceIds.map(id))];
+  for (const device of devices) check(relay.one("SELECT id FROM devices WHERE id=?",device),404,"DEVICE_NOT_FOUND");
+  relay.sql.exec("DELETE FROM delegates WHERE expires IS NOT NULL AND expires<=?",now);
+  check(relay.one("SELECT COUNT(*) AS n FROM delegates").n<16,409,"ACTIVE_TOKEN_LIMIT");
+  const lifetime=periods.get(data.duration), expires=lifetime===null?null:now+lifetime;
+  const key=crypto.randomUUID(), token=prefix+await seal(relay.env,"delegate",{owner,id:key},lifetime);
+  relay.sql.exec("INSERT INTO delegates(id,devices,issued,expires) VALUES(?,?,?,?)",key,JSON.stringify(devices),now,expires);
+  if(expires!==null)await relay.ensureAlarm(expires);
+  return json({id:key,token,deviceIds:devices,expiresAt:expires===null?null:iso(expires)},201);
+}
+
+export function authorization(relay,key,now,request) {
+  const row=relay.one("SELECT * FROM delegates WHERE id=?",key);
+  check(row && (row.expires===null || row.expires>now),401,"DELEGATE_REVOKED_OR_EXPIRED");
+  const path=new URL(request.url).pathname;
+  const item=/^\/jobs\/([^/]+)(\/cancel)?$/.exec(path);
+  const permitted=(path==="/status" && request.method==="GET") || (path==="/jobs" && request.method==="POST") ||
+    (item && UUID.test(item[1]) && request.method===(item[2]?"POST":"GET"));
+  check(permitted,403,"DELEGATE_COMMANDS_ONLY");
+  const hits=JSON.parse(row.hits).filter(at=>at>now-60000);
+  check(hits.length<perMinute,429,"DELEGATE_RATE_LIMIT");
+  const day=Math.floor(now/DAY);
+  const requests=row.request_day===day?row.requests:0;
+  check(requests<requestsPerDay,429,"DELEGATE_DAILY_REQUESTS");
+  hits.push(now);
+  row.request_day=day;row.requests=requests+1;row.hits=JSON.stringify(hits);
+  return row;
+}
+
+export function budget(relay,key,now,kind,charge) {
+  const row=relay.one("SELECT expires,day,jobs,calls FROM delegates WHERE id=?",key);
+  check(row && (row.expires===null || row.expires>now),401,"DELEGATE_REVOKED_OR_EXPIRED");
+  const day=Math.floor(now/DAY);
+  const jobs=row.day===day?row.jobs:0, calls=row.day===day?row.calls:0;
+  check(kind==="jobs"?jobs<jobsPerDay:calls<callsPerDay,429,kind==="jobs"?"DELEGATE_DAILY_JOBS":"DELEGATE_DAILY_GPT");
+  if (charge) relay.sql.exec("UPDATE delegates SET day=?,jobs=?,calls=? WHERE id=?",day,jobs+Number(kind==="jobs"),calls+Number(kind==="calls"),key);
+}
+
+export function delegateView(job,now) {
+  const view={commandId:job.id,deviceId:job.deviceId,state:job.state,step:job.step,startedAt:iso(job.started??(job.deadline-15*60_000)),
+    elapsed_ms:Math.max(0,(TERMINAL.has(job.state)?job.updated:now)-(job.started??(job.deadline-15*60_000))),display_status:job.display_status||job.summary,
+    history:job.history||[],result:job.result||""};
+  if (job.state==="PENDING_APPROVAL" && job.pending) view.pendingApproval={button_label:job.pending.button_label||"",expiresAt:job.pending.expiresAt};
+  return view;
+}
+
+export async function serveDelegate(relay,row,req,data,now) {
+  const path=new URL(req.url).pathname, method=req.method, devices=JSON.parse(row.devices);
+  if(path==="/status" && method==="GET") {
+    const available=[];
+    for(const key of devices) {
+      const d=relay.one("SELECT id,name,last_active FROM devices WHERE id=?",key);
+      if(!d)continue;
+      const ws=relay.socket(key),last=ws?.deserializeAttachment()?.lastActive||d.last_active;
+      available.push({deviceId:key,displayName:d.name,connection:!ws?"offline":last && now-last>=60000?"hibernating":"online"});
+    }
+    const recent=relay.sql.exec("SELECT * FROM jobs WHERE delegate_id=? ORDER BY active DESC,due DESC LIMIT 8",row.id).toArray()
+      .map(r=>relay.expire(r,now)).filter(j=>j && devices.includes(j.deviceId)).map(j=>delegateView(j,now));
+    return json({server_time:iso(now),devices:available,jobs:recent});
+  }
+  if(path==="/jobs" && method==="POST") {
+    check(devices.includes(data.deviceId),403,"DELEGATE_DEVICE_SCOPE");
+    return relay.create(data,now,row);
+  }
+  const item=/^\/jobs\/([^/]+)(\/cancel)?$/.exec(path);
+  check(item && UUID.test(item[1]) && (item[2]?method==="POST":method==="GET"),403,"DELEGATE_COMMANDS_ONLY");
+  const stored=relay.one("SELECT * FROM jobs WHERE id=? AND delegate_id=?",item[1],row.id);
+  const job=relay.expire(stored,now);
+  check(job && devices.includes(job.deviceId),404,"NOT_FOUND");
+  if(item[2]){fields(data,[]);await relay.cancel(job,now);}
+  return json(delegateView(job,now));
+}

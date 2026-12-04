@@ -7,6 +7,12 @@ export class TestRelay extends OwnerRelay {
     const url = new URL(req.url);
     if (!url.pathname.startsWith("/_test/")) return super.fetch(req);
     const command = url.searchParams.get("id");
+    if (url.pathname === "/_test/delegate-budget") {
+      const {id,day,jobs,calls,requests,expired}=await req.json();
+      this.sql.exec("UPDATE delegates SET day=?,jobs=?,calls=?,request_day=?,requests=? WHERE id=?",day,jobs,calls,day,requests,id);
+      if(expired)this.sql.exec("UPDATE delegates SET expires=? WHERE id=?",Date.now()-10,id);
+      return json({});
+    }
     if (url.pathname === "/_test/age-approval") {
       const job = JSON.parse(this.one("SELECT data FROM jobs WHERE id=?",command).data);
       const at=Date.now()+650;
