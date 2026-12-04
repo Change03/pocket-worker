@@ -18,6 +18,23 @@ internal object NamedApps {
     private fun normalized(value: String) = Normalizer.normalize(value, Normalizer.Form.NFKC)
         .lowercase(Locale.ROOT).replace(Regex("\\s+"), " ").trim()
 
+    private val englishOpen = Regex("""(?:please )?(?:open|launch|start) (.+?)(?: please)?""")
+    private val koreanOpen = Regex("""(.+?)\s*(?:열어(?:\s*(?:줘|주세요|줄래요?))?|켜\s*(?:줘|주세요)|실행(?:해(?:\s*(?:줘|주세요))?)?)""")
+
+    fun launchOnlyPackage(text: String, selected: Map<String, String>): String? {
+        val (pkg, label) = selected.entries.singleOrNull() ?: return null
+        val request = normalized(text).trimEnd('.', '!', '?').trimEnd()
+        val english = englishOpen.matchEntire(request)
+        val name = (english ?: koreanOpen.matchEntire(request))?.groupValues?.get(1)?.trim() ?: return null
+        val names = (aliases[pkg].orEmpty() + label + pkg).map(::normalized).filter(String::isNotBlank)
+        return pkg.takeIf {
+            names.any { installed ->
+                if (english != null) name == installed || name == "$installed app" || name == "the $installed app"
+                else listOf("", "을", "를", " 앱", " 앱을", "앱", "앱을").any { suffix -> name == installed + suffix }
+            }
+        }
+    }
+
     fun installed(context: Context): Map<String, String> {
         val pm = context.packageManager
         val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)

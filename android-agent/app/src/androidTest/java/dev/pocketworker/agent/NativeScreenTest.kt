@@ -42,9 +42,9 @@ class NativeScreenTest {
                 Settings.Secure.putInt(resolver,Settings.Secure.ACCESSIBILITY_ENABLED,1)
             }
             val service=withTimeout(30_000){while(AgentAccessibilityService.current==null)delay(200);AgentAccessibilityService.current!!}
-            assertFalse(service.selectApps(job,"Open an uninstalled app",false))
+            assertTrue(service.selectApps(job,"Open an uninstalled app",false).isEmpty())
             assertEquals("",service.observe().pkg)
-            assertTrue(service.selectApps(job,"Open Notebook Lab and write a draft",true))
+            assertTrue(service.selectApps(job,"Open Notebook Lab and write a draft",true).isNotEmpty())
             val before=service.observe()
             service.perform(JSONObject().put("type","LAUNCH_APP").put("package",BuildConfig.FIXTURE_TARGET),before)
             suspend fun screen():Observation = withTimeout(12_000){
@@ -70,8 +70,11 @@ class NativeScreenTest {
             assertTrue(runCatching {service.perform(click,o,real.copy(expiresAt=0))}.exceptionOrNull() is StaleApproval)
             assertFalse(screen().body.toString().contains("클릭 성공"))
             service.perform(click,o,real)
-            service.settle();o=screen()
-            assertTrue(o.body.toString().contains("클릭 성공"))
+            o = withTimeout(5000) {
+                var updated = screen()
+                while (!updated.body.toString().contains("클릭 성공")) { delay(100); updated = screen() }
+                updated
+            }
             service.perform(JSONObject().put("type","SCROLL").put("dir","DOWN"),o)
             service.settle()
             assertNotEquals(o.fingerprint,screen().fingerprint)
@@ -90,7 +93,7 @@ class NativeScreenTest {
             }
             service.releaseApps(job)
             assertEquals("",service.observe().pkg)
-            assertTrue(service.selectApps("followup","이어서 거기서 내용을 편집해 줘",true))
+            assertTrue(service.selectApps("followup","이어서 거기서 내용을 편집해 줘",true).isNotEmpty())
             service.releaseApps("followup")
         } finally {
             AgentAccessibilityService.current?.showStop(null)

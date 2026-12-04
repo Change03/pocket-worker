@@ -14,6 +14,16 @@ class NamedAppsTest {
         assertTrue(NamedApps.match("쿠팡 열어줘",apps).isEmpty())
         assertTrue(NamedApps.match("open SuperNaver",apps).isEmpty())
     }
+    @Test fun onlyExplicitLaunchCommandsSkipPlanning() {
+        val naver=apps.filterKeys { it == "com.nhn.android.search" }
+        for (text in listOf("네이버 열어줘", "네이버를 열어 주세요!", "네이버 앱 실행해줘", "Please open NAVER.", "Launch Naver app"))
+            assertEquals(text,"com.nhn.android.search",NamedApps.launchOnlyPackage(text,naver))
+        for (text in listOf("네이버에서 검색 후 네이버 열어줘", "네이버 열어줘 그리고 결제해줘", "open Naver and publish", "네이버 열지 마", "Open Maps"))
+            assertNull(text,NamedApps.launchOnlyPackage(text,naver))
+        assertNull(NamedApps.launchOnlyPackage("네이버 열어줘",emptyMap()))
+        assertNull(NamedApps.launchOnlyPackage("네이버 열어줘",naver + ("another.app" to "네이버")))
+    }
+
     @Test fun resolvesAmbiguityFromOwnersReply() {
         val twins=mapOf("app.notes.one" to "Notes", "app.notes.two" to "Notes")
         assertTrue(NamedApps.match("open Notes",twins).isEmpty())

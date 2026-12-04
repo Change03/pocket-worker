@@ -11,6 +11,10 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
@@ -19,6 +23,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import org.json.JSONObject
 import java.util.UUID
+
+private val finishedJobs = setOf("DONE","FAILED","CANCELLED","EXPIRED","OUTCOME_UNKNOWN")
 
 @Composable internal fun ControllerScreen(activity: MainActivity,api: RelayApi, visible:Boolean, relayChanged: ()->Unit) {
     val store=api.store; val scope=rememberCoroutineScope()
@@ -37,6 +43,20 @@ import java.util.UUID
     var goal by remember {mutableStateOf("")}
     var jobId by remember {mutableStateOf(store.get("relay.job"))}
     var data by remember {mutableStateOf<JSONObject?>(null)}
+    var submittedId by rememberSaveable {mutableStateOf("")}
+    var sendError by remember {mutableStateOf("")}
+    var submitting by remember {mutableStateOf(false)}
+    var earlyStatus by remember {mutableStateOf<JSONObject?>(null)}
+    val focus = LocalFocusManager.current
+    fun showStatus(item: JSONObject) {
+        val old = data
+        if (old != null && old.optString("commandId") == item.getString("commandId")) {
+            if (old.optString("state") in finishedJobs) return
+            val order = old.getString("updatedAt").compareTo(item.getString("updatedAt"))
+            if (order > 0 || (order == 0 && old.optInt("step") > item.optInt("step"))) return
+        }
+        data = item
+    }
     var rev by remember {mutableIntStateOf(0)}
     var answer by remember {mutableStateOf("")}
     val watch by ControllerWatchService.active.collectAsState()
@@ -104,30 +124,65 @@ import java.util.UUID
     if(devices.isEmpty()) Text(tr(R.string.refresh_tip))
     Panel {
     Section(tr(R.string.conversation))
-    OutlinedTextField(value=goal,onValueChange={goal=it},modifier=Modifier.fillMaxWidth(),minLines=2,maxLines=5,label={Text(tr(R.string.command_goal))},placeholder={Text(tr(R.string.chat_example))})
-    var submitting by remember {mutableStateOf(false)}
-    Button(enabled=selected.isNotBlank() && goal.isNotBlank() && !submitting,onClick={scope.action(::issue){
-        submitting=true
-        try {
-            val saved=JSONObject(store.get("relay.draft","{}"))
-            val request=if(saved.optString("goal")==goal && saved.optString("deviceId")==selected) saved.getString("requestId") else UUID.randomUUID().toString()
-            store.put("relay.draft",JSONObject().put("goal",goal).put("deviceId",selected).put("requestId",request).toString())
-            jobId=api.command(selected,goal,request);focused=jobId;store.put("relay.draft","");goal="";data=null;rev++;issue(tr(R.string.command_received))
-        } finally {submitting=false}
-    }}){Text(tr(R.string.send_command))}
+    OutlinedTextField(value=goal,onValueChange={goal=it;sendError=""},modifier=Modifier.fillMaxWidth(),minLines=2,maxLines=5,label={Text(tr(R.string.command_goal))},placeholder={Text(tr(R.string.chat_example))})
+    Button(enabled=selected.isNotBlank() && goal.isNotBlank() && !submitting,onClick={
+        if (submitting) return@Button
+        val text = goal.trim()
+        val device = selected
+        submitting=true; sendError=""; earlyStatus=null; focus.clearFocus()
+        scope.action({sendError=it}) {
+            try {
+                val saved=JSONObject(store.get("relay.draft","{}"))
+                val request=if(saved.optString("goal")==text && saved.optString("deviceId")==device) saved.getString("requestId") else UUID.randomUUID().toString()
+                store.put("relay.draft",JSONObject().put("goal",text).put("deviceId",device).put("requestId",request).toString())
+                val accepted=api.command(device,text,request)
+                if (data?.optString("commandId") != accepted) data=null
+                submittedId=accepted; jobId=accepted; focused=accepted
+                earlyStatus?.takeIf { it.optString("commandId") == accepted }?.let(::showStatus)
+                earlyStatus=null; store.put("relay.draft","")
+                if (goal.trim() == text) goal=""
+                rev++
+            } finally {submitting=false}
+        }
+    }){Text(tr(if (submitting) R.string.command_sending else R.string.send_command))}
+    val feedback = when {
+        sendError.isNotEmpty() -> sendError
+        submitting || submittedId.isEmpty() || submittedId != jobId -> ""
+        data == null -> tr(R.string.command_received)
+        data?.optString("deviceId") == selected -> data?.let { it.optString("result",it.optString("display_status")) }.orEmpty()
+        else -> ""
+    }
+    if (feedback.isNotEmpty()) Text(feedback,Modifier.semantics { liveRegion=LiveRegionMode.Polite })
     }
     OutlinedButton(onClick={
         if (!watch && Build.VERSION.SDK_INT>=33) permission.launch(Manifest.permission.POST_NOTIFICATIONS)
         activity.toggleService(ControllerWatchService::class.java,!watch)
     }){Text(if(watch)tr(R.string.stop_watch) else tr(R.string.start_watch))}
     if(watch && connection.isNotEmpty())Text(connection)
-    LaunchedEffect(push,watch){if(watch && push.isNotEmpty()){val item=JSONObject(push);if(focused==null || focused==item.getString("commandId")){jobId=item.getString("commandId");data=item}}}
-    LaunchedEffect(jobId,visible,connected,rev) {
-        if(!visible || jobId.isEmpty())return@LaunchedEffect
+    LaunchedEffect(push,watch){if(watch && push.isNotEmpty()){val item=JSONObject(push);if(focused==null || focused==item.getString("commandId")){jobId=item.getString("commandId");showStatus(item)}}}
+    val finished = data?.optString("commandId") == jobId && data?.optString("state") in finishedJobs
+    LaunchedEffect(visible,watch,api.base,login.revision,nativeRevision) {
+        if (!visible || watch) return@LaunchedEffect
+        try {
+            RelayClient(api,"controller").run({}) { _,frames ->
+                for (raw in frames) {
+                    val item=JSONObject(raw).optJSONObject("job") ?: continue
+                    if (item.optString("commandId") == jobId) showStatus(item)
+                    else if (submitting && item.optString("deviceId") == selected) earlyStatus=item
+                }
+            }
+        } catch (e:CancellationException) {throw e}
+        catch (_:Exception) { }
+    }
+    LaunchedEffect(jobId,visible,connected,rev,finished) {
+        if(!visible || jobId.isEmpty() || finished)return@LaunchedEffect
         var same=0;var snapshot="";var failures=0
         while(true) {
             try {
-                val item=api.controller("/v1/commands/"+jobId);data=item;failures=0
+                val id=jobId
+                val item=api.controller("/v1/commands/"+id)
+                if (jobId != id) return@LaunchedEffect
+                showStatus(item);failures=0
                 val state=item.getString("state")
                 if(connected || state !in setOf("QUEUED","RUNNING","CANCEL_REQUESTED")) break
                 val current=item.getString("updatedAt")
@@ -146,7 +201,8 @@ import java.util.UUID
         Section(tr(R.string.job_status))
         Text(tr(R.string.job_reference,j.getString("deviceId").take(8),j.getString("commandId").take(8)),style=MaterialTheme.typography.labelMedium)
         Text(stateLabel(state)+" · "+tr(R.string.step_count,j.getInt("step")),color=stateColor(state))
-        Text(j.optString("result",j.optString("display_status",j.getString("summary"))))
+        if (submittedId != j.getString("commandId") || j.optString("deviceId") != selected)
+            Text(j.optString("result",j.optString("display_status",j.getString("summary"))))
         if(state=="PENDING_APPROVAL") j.optJSONObject("pendingApproval")?.let { p ->
             val expiry=java.time.Instant.parse(p.getString("expiresAt")).toEpochMilli()
             var valid by remember(p.getString("approvalId")) { mutableStateOf(System.currentTimeMillis()<expiry) }
@@ -170,7 +226,7 @@ import java.util.UUID
             Text(p.getString("prompt"));Field(tr(R.string.answer),answer,{answer=it})
             Button(enabled=answer.isNotBlank(),onClick={scope.action(::issue){api.controller(route+"/questions/"+p.getString("questionId"),JSONObject().put("answer",answer));answer="";rev++}}){Text(tr(R.string.send_answer))}
         }
-        if(state !in setOf("DONE","FAILED","CANCELLED","EXPIRED","OUTCOME_UNKNOWN"))
+        if(state !in finishedJobs)
             OutlinedButton(onClick={scope.action(::issue){api.controller(route+"/cancel",JSONObject());rev++}}){Text(tr(R.string.cancel_job))}
         TextButton(onClick={rev++}){Text(tr(R.string.refresh_status))}
         j.optJSONArray("history")?.let { history -> Panel { Timeline((0 until history.length()).map(history::getJSONObject)) } }

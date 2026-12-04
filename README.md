@@ -4,6 +4,8 @@
 
 **Control from iPhone, Android, or PC — Run on any spare Android phone.**
 
+A request such as “Open Naver” runs locally and uses zero model calls. The controller shows receipt next to the command field and reports completion when the worker confirms the requested app is in the foreground.
+
 Name the app in a message, for example “Open Naver” or “Search Naver for riverside walks and draft a blog post.” The worker resolves installed apps locally, reads the requested app and reports each step. If a name is unclear it asks in the conversation. Publishing a post requires confirmation on the controller.
 
 | Role | Supported platforms | Entry point |

@@ -17,7 +17,13 @@ import java.util.UUID
 @RunWith(AndroidJUnit4::class)
 class AgentGuardTest {
     private class Screen : AgentDevice {
-        override suspend fun selectApps(commandId: String, ownerText: String, continuation: Boolean) = true
+        override suspend fun selectApps(commandId: String, ownerText: String, continuation: Boolean) = mapOf("com.nhn.android.search" to "NAVER")
+        var foregroundConfirmed = true
+        var launches = 0
+        override suspend fun openAndConfirm(packageName: String, checkActive: () -> Unit): Boolean {
+            checkActive(); assertEquals("com.nhn.android.search",packageName); launches++
+            return foregroundConfirmed
+        }
         override suspend fun releaseApps(commandId: String) = Unit
         var amount=100
         var touches=0
@@ -30,10 +36,10 @@ class AgentGuardTest {
         override suspend fun perform(action:JSONObject,o:Observation,approval:ApprovalBinding?) { approval?.verify(observe().fingerprint==o.fingerprint,label);touches++ }
         override suspend fun vision(o:Observation):String? = null
     }
-    private fun exercise(screen:Screen, think:(Int)->JSONObject, respond:(JSONObject,AgentEngine)->Unit):List<JSONObject> {
+    private fun exercise(screen:Screen, goal:String = "로컬 테스트", think:(Int)->JSONObject, respond:(JSONObject,AgentEngine)->Unit):List<JSONObject> {
         val store=SecureStore(InstrumentationRegistry.getInstrumentation().targetContext)
         val id=UUID.randomUUID().toString()
-        val command=JSONObject().put("commandId",id).put("type","COMMAND").put("goal","로컬 테스트").put("deadline",Instant.now().plusSeconds(60).toString())
+        val command=JSONObject().put("commandId",id).put("type","COMMAND").put("goal",goal).put("deadline",Instant.now().plusSeconds(60).toString())
         val reports=mutableListOf<JSONObject>()
         lateinit var engine:AgentEngine
         var calls=0
@@ -58,9 +64,29 @@ class AgentGuardTest {
     private fun click()=JSONObject().put("type","CLICK").put("nodeId","r.1")
     private fun done()=JSONObject().put("type","DONE").put("result","테스트 완료")
 
+    @Test fun plainLaunchResolvesLocallyAndRequiresForegroundConfirmation() {
+        for (confirmed in listOf(true,false)) {
+            val screen=Screen().apply { foregroundConfirmed=confirmed }
+            val events=exercise(screen,"네이버 열어줘",{ error("Unexpected model call") }) { _,_ -> }
+            assertEquals(1,screen.launches)
+            assertEquals(if(confirmed) "DONE" else "OUTCOME_UNKNOWN",events.last().getString("state"))
+            assertEquals(confirmed,events.last().has("result"))
+            assertTrue(events.any { it.getString("display_status").contains("NAVER") })
+        }
+    }
+
+    @Test fun multiActionRequestStillUsesTheModel() {
+        val screen=Screen()
+        var calls=0
+        val events=exercise(screen,"네이버 열고 날씨 검색해줘",{ calls++;done() }) { _,_ -> }
+        assertEquals(1,calls)
+        assertEquals(0,screen.launches)
+        assertEquals("DONE",events.last().getString("state"))
+    }
+
     @Test fun changedPriceTerminatesBeforeTouch(){
         val screen=Screen();var gates=0
-        val events=exercise(screen,{ if(it<=2)click() else done() }) { frame,engine ->
+        val events=exercise(screen,think={ if(it<=2)click() else done() }) { frame,engine ->
             if(frame.getString("state")=="PENDING_APPROVAL"){
                 gates++;assertEquals(0,screen.touches)
                 val answer=decision(frame.getJSONObject("pending"),"APPROVE")
@@ -72,7 +98,7 @@ class AgentGuardTest {
     }
     @Test fun duplicateApprovalTouchesOnce(){
         val screen=Screen()
-        val events=exercise(screen,{if(it==1)click() else done()}) {frame,engine->
+        val events=exercise(screen,think={if(it==1)click() else done()}) {frame,engine->
             if(frame.getString("state")=="PENDING_APPROVAL"){
                 val p=frame.getJSONObject("pending");assertEquals(screen.label,p.getString("button_label"))
                 val grant=decision(p,"APPROVE");engine.receive(grant);engine.receive(grant)
@@ -82,7 +108,7 @@ class AgentGuardTest {
     }
     @Test fun replacedRawButtonWithSameFingerprintCancels(){
         val screen=Screen()
-        val events=exercise(screen,{click()}) {frame,engine->
+        val events=exercise(screen,think={click()}) {frame,engine->
             if(frame.getString("state")=="PENDING_APPROVAL"){
                 screen.label="새 버튼";engine.receive(decision(frame.getJSONObject("pending"),"APPROVE"))
             }
@@ -91,21 +117,21 @@ class AgentGuardTest {
     }
     @Test fun approvalArrivingAfterExpiryNeverTouches(){
         val screen=Screen()
-        val events=exercise(screen,{click()}) {frame,engine->
+        val events=exercise(screen,think={click()}) {frame,engine->
             if(frame.getString("state")=="PENDING_APPROVAL")engine.receive(decision(frame.getJSONObject("pending"),"APPROVE").put("expiresAt",Instant.now().minusSeconds(1).toString()))
         }
         assertEquals(0,screen.touches);assertEquals("CANCELLED",events.last().getString("state"))
     }
     @Test fun rejectionNeverTouches(){
         val screen=Screen()
-        val events=exercise(screen,{click()}) { frame,engine ->
+        val events=exercise(screen,think={click()}) { frame,engine ->
             if(frame.getString("state")=="PENDING_APPROVAL")engine.receive(decision(frame.getJSONObject("pending"),"DENY"))
         }
         assertEquals("CANCELLED",events.last().getString("state"));assertEquals(0,screen.touches)
     }
     @Test fun twentyQuestionsConsumeTwentySteps(){
         val screen=Screen()
-        val events=exercise(screen,{JSONObject().put("type","ASK_USER").put("question","질문 "+it)}) { frame,engine ->
+        val events=exercise(screen,think={JSONObject().put("type","ASK_USER").put("question","질문 "+it)}) { frame,engine ->
             if(frame.getString("state")=="PENDING_INPUT")engine.receive(JSONObject().put("type","INPUT_ANSWER")
                 .put("questionId",frame.getJSONObject("pending").getString("questionId")).put("answer","계속"))
         }
@@ -113,7 +139,7 @@ class AgentGuardTest {
     }
     @Test fun extraActionFieldsFailClosed(){
         val screen=Screen()
-        val events=exercise(screen,{click().put("approved",true)}) { _,_ -> }
+        val events=exercise(screen,think={click().put("approved",true)}) { _,_ -> }
         assertEquals("FAILED",events.last().getString("state"));assertEquals(0,screen.touches)
     }
 }

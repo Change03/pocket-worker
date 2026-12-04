@@ -307,4 +307,8 @@
     <string name="auth_unexpected_help">Pocket Worker could not finish this step. If it repeats on the current version, share the diagnostic line below.</string>
     <string name="auth_refused_help">OpenAI declined the exchange. Check whether this account and workspace can share ChatGPT plan usage.</string>
     <string name="auth_provider_busy">The service is temporarily unavailable or a limit was reached. Wait a moment before starting a new sign-in.</string>
+    <string name="opening_named_app">Opening %1$s…</string>
+    <string name="named_app_open">%1$s is open on the spare phone.</string>
+    <string name="app_open_unconfirmed">Android received the request to open %1$s. Its screen could not be confirmed.</string>
+    <string name="command_sending">Sending…</string>
 </resources>

@@ -307,4 +307,8 @@
     <string name="auth_unexpected_help">Pocket Worker가 이 단계를 완료하지 못했습니다. 최신 버전에서 반복되면 아래 진단 코드 한 줄을 알려주세요.</string>
     <string name="auth_refused_help">OpenAI가 이 연결을 허용하지 않았습니다. 해당 계정과 워크스페이스에서 ChatGPT 플랜 사용 공유를 허용하는지 확인하세요.</string>
     <string name="auth_provider_busy">서비스가 일시적으로 응답할 수 없거나 요청 한도에 도달했습니다. 잠시 후 앱에서 로그인을 새로 시작하세요.</string>
+    <string name="opening_named_app">%1$s 여는 중…</string>
+    <string name="named_app_open">공기계에서 %1$s 화면을 확인했어요.</string>
+    <string name="app_open_unconfirmed">%1$s 열기를 요청했지만 화면 전환을 확인하지 못했어요. 공기계 화면을 확인해 주세요.</string>
+    <string name="command_sending">전송 중…</string>
 </resources>

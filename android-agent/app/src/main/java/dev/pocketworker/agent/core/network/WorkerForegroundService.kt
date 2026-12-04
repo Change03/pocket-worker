@@ -14,9 +14,13 @@ import dev.pocketworker.agent.core.SecureStore
 import dev.pocketworker.agent.core.agent.AgentEngine
 import dev.pocketworker.agent.ui.MainActivity
 import kotlinx.coroutines.*
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import org.json.JSONObject
+import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
 
 class WorkerForegroundService : Service() {
     companion object {
@@ -67,36 +71,20 @@ class WorkerForegroundService : Service() {
         connection = scope.launch {
             try {
                 RelayClient(RelayApi(store)).run({ line -> connected.value = line == tr(R.string.relay_connected);log(line) }) { ws, frames ->
-                    coroutineScope {
-                        var engine: AgentEngine? = null
-                        var task: Job? = null
+                    runWorkerCommands(frames, { msg -> AgentEngine(store, msg, ws::send, ::log, progress = ::progress) }) { engine ->
+                        currentEngine = engine
+                        val lock = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"PocketWorker:job")
                         try {
-                            for (raw in frames) {
-                                val msg = JSONObject(raw)
-                                val kind = msg.optString("type")
-                                if (task?.isActive == true && (engine?.id == msg.optString("commandId") || kind == "ERROR")) {
-                                    engine?.receive(msg); continue
-                                }
-                                if (task?.isActive == true) continue
-                                if (kind !in setOf("COMMAND","RESUME","CANCEL","APPROVAL_DECISION","INPUT_ANSWER")) continue
-                                val next = AgentEngine(store,msg,ws::send,::log, progress=::progress)
-                                engine = next
-                                currentEngine = next
-                                task = launch {
-                                    val lock = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"PocketWorker:job")
-                                    lock.acquire(15 * 60_000L)
-                                    try { next.run() }
-                                    catch (e: CancellationException) { throw e }
-                                    catch (e: Exception) { log(e.message?.take(120) ?: tr(R.string.job_end)) }
-                                    finally {
-                                        currentEngine = null
-                                        activeStep.value = null
-                                        dev.pocketworker.agent.core.accessibility.AgentAccessibilityService.current?.showStop(null)
-                                        if (lock.isHeld) lock.release()
-                                    }
-                                }
-                            }
-                        } finally { task?.cancelAndJoin() }
+                            lock.acquire(15 * 60_000L)
+                            engine.run()
+                        } catch (e: CancellationException) { throw e }
+                        catch (e: Exception) { log(e.message?.take(120) ?: tr(R.string.job_end)) }
+                        finally {
+                            currentEngine = null
+                            activeStep.value = null
+                            dev.pocketworker.agent.core.accessibility.AgentAccessibilityService.current?.showStop(null)
+                            if (lock.isHeld) lock.release()
+                        }
                     }
                 }
             } catch (e: CancellationException) { throw e }
@@ -116,4 +104,33 @@ class WorkerForegroundService : Service() {
         super.onDestroy()
     }
     override fun onBind(intent: Intent?): IBinder? = null
+}
+
+internal suspend fun runWorkerCommands(frames: ReceiveChannel<String>, create: (JSONObject) -> AgentEngine,
+                                       execute: suspend (AgentEngine) -> Unit) = coroutineScope {
+    val routed = ConcurrentHashMap<String, AgentEngine>()
+    val ready = Channel<AgentEngine>(1)
+    val executing = java.util.concurrent.atomic.AtomicReference<AgentEngine?>()
+    val runner = launch {
+        for (engine in ready) {
+            executing.set(engine)
+            try { execute(engine) }
+            finally { routed.remove(engine.id, engine); executing.set(null) }
+        }
+    }
+    try {
+        for (raw in frames) {
+            val message = JSONObject(raw)
+            val kind = message.optString("type")
+            if (kind == "ERROR") { executing.get()?.receive(message); continue }
+            val id = message.optString("commandId")
+            if (id.isEmpty()) continue
+            val engine = routed[id]
+            if (engine != null) { engine.receive(message); continue }
+            if (kind !in setOf("COMMAND","RESUME","CANCEL","APPROVAL_DECISION","INPUT_ANSWER")) continue
+            val next = create(message)
+            routed[id] = next
+            if (ready.trySend(next).isFailure) throw IOException(tr(R.string.buffer_full))
+        }
+    } finally { ready.cancel(); runner.cancelAndJoin() }
 }

@@ -26,7 +26,7 @@ class AgentEngine(private val store: SecureStore, private val command: JSONObjec
     private val sequence = java.util.concurrent.atomic.AtomicInteger(command.optInt("seq"))
     private var step = command.optInt("step")
     private val language = command.optString("language", AppLanguage.active()).let { if(it=="ko") "ko" else "en" }
-    private fun t(id: Int) = AppLanguage.inLanguage(language,id)
+    private fun t(id: Int, vararg args: Any) = AppLanguage.inLanguage(language,id,*args)
     private val end = Instant.parse(command.getString("deadline")).toEpochMilli()
     private val inbox = Channel<JSONObject>(32)
     private val held = mutableListOf<JSONObject>()
@@ -118,6 +118,22 @@ class AgentEngine(private val store: SecureStore, private val command: JSONObjec
 
     private fun ledger(phase: String) = store.put("relay.ledger",JSONObject().put("id",id).put("phase",phase).toString())
 
+    private suspend fun openNamedApp(service: AgentDevice, pkg: String, label: String) {
+        service.unlocked()
+        report("RUNNING", t(R.string.opening_named_app,label), ack = false)
+        guard()
+        ledger("acting")
+        takingAction = true
+        val confirmed = try { service.openAndConfirm(pkg, ::guard) }
+        catch (e: Locked) { takingAction = false; ledger("observing"); throw e }
+        catch (e: ManualAction) { takingAction = false; ledger("observing"); throw e }
+        val message = t(if (confirmed) R.string.named_app_open else R.string.app_open_unconfirmed,label)
+        ledger("acted")
+        report(if (confirmed) "DONE" else "OUTCOME_UNKNOWN", message, result = message.takeIf { confirmed })
+        if (confirmed) ledger("done")
+        takingAction = false
+    }
+
     suspend fun run() {
         val last = JSONObject(store.get("relay.ledger","{}"))
         if (command.optString("type") != "COMMAND" || last.optString("id") == id) {
@@ -126,12 +142,17 @@ class AgentEngine(private val store: SecureStore, private val command: JSONObjec
             return
         }
         ledger("observing")
-        val mode = store.get("provider","plan")
-        val model: LLMProvider = provider ?: if (mode == "plan") ChatGptPlanProvider(store,::countCall) else OfficialApiProvider(store,mode,::countCall)
+        val model: LLMProvider by lazy {
+            val mode = store.get("provider","plan")
+            provider ?: if (mode == "plan") ChatGptPlanProvider(store,::countCall) else OfficialApiProvider(store,mode,::countCall)
+        }
         var previous = ""; var repeats = 0
         var scopedDevice: AgentDevice? = null
-        var appRequest = command.getString("goal")
+        var selectedApps = emptyMap<String, String>()
+        val goal = command.getString("goal")
+        var appRequest = goal
         try {
+            guard()
             report("RUNNING",t(R.string.agent_received))
             while (step < 20) {
                 guard()
@@ -139,11 +160,17 @@ class AgentEngine(private val store: SecureStore, private val command: JSONObjec
                 try {
                     step++
                     if (scopedDevice !== service) {
-                        if (!service.selectApps(id, appRequest, continuation = appRequest == command.getString("goal"))) {
+                        selectedApps = service.selectApps(id, appRequest, continuation = appRequest == goal)
+                        if (selectedApps.isEmpty()) {
                             appRequest = ask(t(R.string.which_app))
                             continue
                         }
                         scopedDevice = service
+                    }
+                    val launch = NamedApps.launchOnlyPackage(goal, selectedApps)
+                    if (launch != null) {
+                        openNamedApp(service, launch, selectedApps.getValue(launch))
+                        return
                     }
                     service.settle()
                     val o = service.observe()

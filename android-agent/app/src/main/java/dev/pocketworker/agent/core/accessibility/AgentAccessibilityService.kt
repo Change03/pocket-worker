@@ -40,7 +40,8 @@ fun hash(text: String) = MessageDigest.getInstance("SHA-256").digest(text.toByte
 data class Observation(val id: String, val pkg: String, val window: Int, val body: JSONObject, val fingerprint: String, val nodes: Map<String, AccessibilityNodeInfo>)
 
 interface AgentDevice {
-    suspend fun selectApps(commandId: String, ownerText: String, continuation: Boolean): Boolean
+    suspend fun selectApps(commandId: String, ownerText: String, continuation: Boolean): Map<String, String>
+    suspend fun openAndConfirm(packageName: String, checkActive: () -> Unit): Boolean
     suspend fun releaseApps(commandId: String)
     fun unlocked()
     suspend fun settle()
@@ -71,7 +72,7 @@ class AgentAccessibilityService : AccessibilityService(), AgentDevice {
         val matches = NamedApps.match(ownerText, installed, previous)
         scopedCommand = commandId
         restrictTo(installed.filterKeys { it in matches })
-        matches.isNotEmpty()
+        targets
     }
     override suspend fun releaseApps(commandId: String) = withContext(Dispatchers.Main.immediate) {
         if (scopedCommand == commandId) {
@@ -214,18 +215,54 @@ class AgentAccessibilityService : AccessibilityService(), AgentDevice {
             if (type == "TYPE") "\n" + tr(R.string.target_text,action.getString("text").take(100)) else "").take(600)
     }
 
+    private fun launchSelected(pkg: String) {
+        require(pkg in targets)
+        val intent = packageManager.getLaunchIntentForPackage(pkg) ?: throw ManualAction(R.string.install_app)
+        startActivity(intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+        previousApp = pkg
+        previousAt = SystemClock.elapsedRealtime()
+    }
+
+    private fun foregroundPackage(): String? {
+        val root = rootInActiveWindow ?: return null
+        return try { root.packageName?.toString() } finally { if (Build.VERSION.SDK_INT < 33) root.recycle() }
+    }
+
+    override suspend fun openAndConfirm(packageName: String, checkActive: () -> Unit): Boolean =
+        withContext(Dispatchers.Main.immediate) {
+            require(packageName in targets)
+            var launched = false
+            val until = SystemClock.elapsedRealtime() + 8000
+            do {
+                checkActive()
+                val foreground = withContext(Dispatchers.IO) { foregroundPackage() }
+                checkActive()
+                if (current !== this@AgentAccessibilityService || packageName !in targets) return@withContext false
+                try { unlocked() } catch (locked: Locked) {
+                    if (launched) return@withContext false
+                    throw locked
+                }
+                if (foreground == packageName) {
+                    previousApp = packageName
+                    previousAt = SystemClock.elapsedRealtime()
+                    return@withContext true
+                }
+                if (!launched) {
+                    launchSelected(packageName)
+                    launched = true
+                }
+                delay(100)
+            } while (SystemClock.elapsedRealtime() < until)
+            false
+        }
+
     override suspend fun perform(action: JSONObject, o: Observation, approval: ApprovalBinding?) = withContext(Dispatchers.Main.immediate) {
         val currentView = if(approval==null) observe() else try {observe()} catch(e:ManualAction){throw StaleApproval()} catch(e:Locked){throw StaleApproval()}
         if(approval!=null) approval.verify(currentView.fingerprint==o.fingerprint,runCatching{buttonLabel(action,currentView)}.getOrNull())
         if (currentView.fingerprint != o.fingerprint) throw ManualAction(R.string.wrong_screen)
         val type = action.getString("type")
         if (type == "LAUNCH_APP") {
-            val pkg = action.getString("package")
-            require(pkg in targets)
-            val intent = packageManager.getLaunchIntentForPackage(pkg) ?: throw ManualAction(R.string.install_app)
-            startActivity(intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
-            previousApp = pkg
-            previousAt = SystemClock.elapsedRealtime()
+            launchSelected(action.getString("package"))
             return@withContext
         }
         check(o.pkg in targets && rootInActiveWindow?.windowId == o.window && rootInActiveWindow?.packageName?.toString() == o.pkg)

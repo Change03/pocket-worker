@@ -11,6 +11,7 @@ const save = (store, key, value) => { try { if (value == null) store.removeItem(
 let lang = read(localStorage,"pw-lang") || (navigator.language.toLowerCase().startsWith("ko") ? "ko" : "en");
 let data, selected = "", socket, timer, failures = 0, refreshing, pendingStatus, offset = 0;
 let jobs = new Map(), busy = new Set(), phrase = "", enabled = false;
+let sending = false, lastCommand = null, commandError = "";
 const lastSeen = new Map();
 let activeTimer, polling = false, readGate = new AbortController(), retryAt = 0, pollErrors = 0;
 const approvalControls = new Map();
@@ -50,7 +51,7 @@ function translate() {
 }
 $("lang").onclick=()=>{lang=lang==="en"?"ko":"en";save(localStorage,"pw-lang",lang);say("");translate();};
 function stop() { clearTimeout(timer);clearTimeout(activeTimer);readGate.abort();readGate=new AbortController();pendingStatus=null; if(socket){const old=socket;socket=null;old.onclose=null;old.close();} }
-function signedOut() { register.clear();bridge.clear();stop();enabled=false;data=null;jobs.clear();$("desk").hidden=true;$("live").hidden=true;$("logout").hidden=true;$("login").hidden=false; }
+function signedOut() { lastCommand=null;commandError="";sending=false;register.clear();bridge.clear();stop();enabled=false;data=null;jobs.clear();$("desk").hidden=true;$("live").hidden=true;$("logout").hidden=true;$("login").hidden=false; }
 async function api(path, body, retry=true, method=body===undefined?"GET":"POST") {
   const r=await fetch(path,{method,signal:method==="GET"?readGate.signal:undefined,credentials:"same-origin",cache:"no-store",headers:body===undefined?{}:{"Content-Type":"application/json"},body:body===undefined?undefined:JSON.stringify(body)});
   if(r.status===401 && retry) {
@@ -121,6 +122,11 @@ function control(label, op, cls="") {
   b.onclick=()=>run(async()=>{b.disabled=true;try{await op();}finally{b.disabled=false;tick();}});return b;
 }
 function updateSelectedButton() {
+  const job = lastCommand?.device === selected ? jobs.get(lastCommand.id) : null;
+  const accepted = lastCommand?.device === selected;
+  const feedback = commandError || (sending ? t("sending") : accepted ? job?.result || job?.display_status || t("submitted") : "");
+  $("command-feedback").textContent = feedback;
+  $("command-feedback").hidden = !feedback;
   const device=data?.devices.find(d=>d.deviceId===selected);
   $("send").disabled=!device || device.connection==="offline" || busy.has("command") ||
     [...jobs.values()].some(j=>j.deviceId===selected && !terminal.has(j.state));
@@ -191,10 +197,18 @@ function tick(){
 $("pairform").onsubmit=e=>{e.preventDefault();run(async()=>{const value=$("code").value.trim();if(!aTicket(value))throw Error(t("pairLabel"));
   const res=await api("/controller/pairings/claim",value.length===6?{code:value}:{ticket:value});phrase=res.phrase;save(sessionStorage,"pw-pair",null);$("code").value="";await update();});};
 $("commandform").onsubmit=e=>{e.preventDefault();if($("send").disabled)return;run(async()=>{
-  const goal=$("goal").value.trim();if(!goal)return;busy.add("command");updateSelectedButton();
+  const goal=$("goal").value.trim(), device=selected;if(!goal)return;
+  busy.add("command");sending=true;commandError="";$("goal").blur();updateSelectedButton();
   try{let draft=JSON.parse(read(sessionStorage,"pw-draft")||"null");if(!draft || draft.deviceId!==selected || draft.goal!==goal || draft.language!==lang)draft={requestId:crypto.randomUUID(),goal,deviceId:selected,language:lang};
-    save(sessionStorage,"pw-draft",JSON.stringify(draft));await api("/v1/commands",draft);save(sessionStorage,"pw-draft",null);$("goal").value="";say(t("submitted"));await update();
-  }finally{busy.delete("command");updateSelectedButton();}
+    save(sessionStorage,"pw-draft",JSON.stringify(draft));
+    const receipt=await api("/v1/commands",draft);
+    lastCommand={id:receipt.commandId,device};sending=false;save(sessionStorage,"pw-draft",null);
+    if($("goal").value.trim()===goal)$("goal").value="";
+    updateSelectedButton();await update();
+  }catch(e){
+    if(sending)commandError=navigator.onLine?e.message:t("offlineMsg");
+    throw e;
+  }finally{sending=false;busy.delete("command");updateSelectedButton();}
 });};
 $("refresh").onclick=()=>run(update);
 document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="hidden")stop();else if(enabled)run(recover);});
