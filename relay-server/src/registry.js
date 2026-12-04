@@ -1,4 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
+import { claimForLogin, deviceOwner, isDeviceOwner, loginPage, waitingPage } from "./pair-login.js";
 import { Usage, addUsage } from "./usage.js";
 import { browserSession, WEB_CLIENT } from "./browser-session.js";
 import { DAY, SCOPES, Fault, bearer, bodyText, check, digest, failure, fields, id, json, open, parse, random, seal, string, unb64 } from "./common.js";
@@ -6,12 +7,12 @@ import { DAY, SCOPES, Fault, bearer, bodyText, check, digest, failure, fields, i
 const ISSUER = "https://auth.openai.com";
 const CLIENT = "pocket-worker-android";
 const PAGE_HEADERS = { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store",
-  "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+  "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
   "Referrer-Policy": "same-origin", "X-Content-Type-Options": "nosniff" };
 const redirect = (location, cookie) => new Response(null, { status: 302, headers: {
   Location: String(location), "Cache-Control": "no-store", ...(cookie ? { "Set-Cookie": cookie } : {}) } });
 const cookie = key => "pw_flow=" + key + "; HttpOnly; Secure; SameSite=Lax; Path=/oauth; Max-Age=600";
-const html = content => "<!doctype html><html lang=ko><meta charset=utf-8><meta name=viewport content='width=device-width, initial-scale=1'><title>Pocket Worker</title><style>body{font:17px/1.6 system-ui;max-width:30rem;margin:10vh auto;padding:1.5rem;color:#14282a}label,input,button,a{display:block;margin:.8rem 0}input,button{font:inherit;padding:.6rem}a{color:#006558}</style><main><h1>Pocket Worker</h1>" + content + "</main></html>";
+const html = content => "<!doctype html><html lang=ko><meta charset=utf-8><meta name=viewport content='width=device-width, initial-scale=1'><title>Pocket Worker</title><style>*{box-sizing:border-box}html{background:#edf2ed;color:#16372f}body{font:16px/1.55 system-ui;max-width:32rem;margin:7vh auto;padding:16px}main{background:#fff;border-radius:24px;padding:clamp(20px,5vw,36px)}h1{font-size:16px;color:#406558;margin:0 0 26px}h2{font-size:28px;line-height:1.2}label,input,button{display:block}input,button{width:100%;font:inherit;border-radius:10px;padding:12px;margin:8px 0 12px}input{border:1px solid #879e90}button{background:#195d4d;color:white;border:0;font-weight:bold}details{margin-top:22px}a,summary{color:#195d4d}#phrase{display:block;font:700 30px monospace;letter-spacing:.08em}#digits{letter-spacing:.25em}p[role=alert]{color:#97351e}</style><main><h1>Pocket Worker</h1>" + content + "</main></html>";
 
 async function identity(token, expectedAudience, nonce) {
   try {
@@ -111,8 +112,18 @@ export class Registry extends DurableObject {
             let code;
             do { code = String(crypto.getRandomValues(new Uint32Array(1))[0] % 1_000_000).padStart(6, "0"); } while (this.get("p:" + code));
             const pairingId = code + "." + random(), secret = random(), ticket = code + "." + random();
+            let bound;
+            if (request.headers.has("Authorization")) {
+              const peer = await open(this.env, "worker", bearer(request));
+              if (peer.owner === deviceOwner(peer.deviceId)) {
+                const valid = await this.env.OWNERS.getByName(peer.owner).fetch("https://relay.internal/internal/check-device",
+                  { method:"POST", body:JSON.stringify(peer) });
+                check(valid.ok, 401, "DEVICE_REVOKED");
+                bound = peer;
+              }
+            }
             const p = { pairingId, name: string(data.name, 80), proof: await digest(secret), ticket: await digest(ticket),
-              deviceId: crypto.randomUUID(), generation: crypto.randomUUID(), expires: Date.now() + 300_000 };
+              deviceId: bound?.deviceId || crypto.randomUUID(), generation: bound?.generation || crypto.randomUUID(), bound: !!bound, expires: Date.now() + 300_000 };
             await this.put("p:" + code, p, p.expires);
             return json({ pairingId, secret, code, ticket, expiresAt: new Date(p.expires).toISOString() }, 201);
           }
@@ -123,9 +134,11 @@ export class Registry extends DurableObject {
             await this.limit("owner:" + owner.owner, 6);
             fields(data, ["code", "ticket"]);
             const value = string(data.ticket || data.code, 100), code = value.split(".")[0];
+            check(data.ticket ? !data.code : /^\d{6}$/.test(value), 404, "PAIRING_UNAVAILABLE");
             const p = this.get("p:" + code);
             check(/^\d{6}$/.test(code) && p && (!data.ticket || await digest(value) === p.ticket) &&
-              (!p.owner || p.owner === owner.owner), 404, "PAIRING_UNAVAILABLE");
+              (!p.bound && !isDeviceOwner(owner.owner) || owner.owner === deviceOwner(p.deviceId)) &&
+              (!p.owner || p.owner === owner.owner && !p.loginFlow), 404, "PAIRING_UNAVAILABLE");
             if (!p.owner) {
               Object.assign(p, { owner: owner.owner, label: owner.label, phrase: random().slice(0, 8) });
               await this.put("p:" + code, p, p.expires);
@@ -140,6 +153,11 @@ export class Registry extends DurableObject {
             check(op === "confirm" && request.method === "POST" && p.owner, 409, "PAIRING_NOT_CLAIMED");
             const peer = { owner: p.owner, deviceId: p.deviceId, generation: p.generation };
             if (!p.confirmed) {
+              if (p.bound) {
+                const valid = await this.env.OWNERS.getByName(p.owner).fetch("https://relay.internal/internal/check-device",
+                  { method: "POST", body: JSON.stringify(peer) });
+                check(valid.ok, 401, "DEVICE_REVOKED");
+              }
               const res = await this.env.OWNERS.getByName(p.owner).fetch("https://relay.internal/internal/enroll",
                 { method: "POST", body: JSON.stringify({ ...peer, name: p.name }) });
               check(res.ok, 503, "ENROLLMENT_FAILED");
@@ -164,6 +182,10 @@ export class Registry extends DurableObject {
     } catch (e) { return failure(e); }
   }
 
+  page(content, flow, status = 200, headers = {}) {
+    return new Response(html(content).replace("<html lang=ko>",flow.ko ? "<html lang=ko>" : "<html lang=en>"), { status, headers: { ...PAGE_HEADERS, "Content-Security-Policy": PAGE_HEADERS["Content-Security-Policy"].replace("form-action 'self'", "form-action 'self' " + new URL(flow.target).origin), ...headers } });
+  }
+
   async oauth(request, url, form, ip) {
     const path = url.pathname, cfg = this.env;
     if (path === "/oauth/authorize" && request.method === "GET") {
@@ -180,13 +202,9 @@ export class Registry extends DurableObject {
       const scopes = (q.get("scope") || SCOPES.join(" ")).split(" ").filter(Boolean);
       check(scopes.length && scopes.every(x => SCOPES.includes(x)), 400, "INVALID_SCOPE");
       const key = random(), flow = { client, target, scopes, state: string(q.get("state"), 1024), challenge, nonce: random(), verifier: random(), until: Date.now() + 600_000 };
+      flow.ko = (q.get("ui_locales") || request.headers.get("Accept-Language") || "en").toLowerCase().startsWith("ko");
       await this.put("f:" + key, flow, flow.until);
-      const ko = (q.get("ui_locales") || request.headers.get("Accept-Language") || "en").toLowerCase().startsWith("ko");
-      const methods = (cfg.OPENAI_IDENTITY_CLIENT_ID ? "<a href='/oauth/identity'>" + (ko ? "ChatGPT로 계속" : "Continue with ChatGPT") + "</a>" : "") +
-        (cfg.OWNER_SETUP_KEY ? "<form method=post action='/oauth/owner'><label>" + (ko ? "개인 Relay 연결 키" : "Personal relay key") + "<input required type=password name=key autocomplete=current-password></label><button>" + (ko ? "내 기기 제어 허용" : "Connect to my devices") + "</button></form>" : "");
-      check(methods, 503, "LOGIN_NOT_CONFIGURED");
-      return new Response(html("<p>" + (ko ? "이 Relay에 연결한 기기에 명령을 보내고 작업을 승인합니다." : "Send commands and review approvals for the devices paired to this relay.") + "</p>" + methods).replace("<html lang=ko>",ko ? "<html lang=ko>" : "<html lang=en>"),
-        { headers: { ...PAGE_HEADERS, "Set-Cookie": cookie(key) } });
+      return this.page(loginPage(cfg, flow), flow, 200, { "Set-Cookie": cookie(key) });
     }
     if (path === "/oauth/token" && request.method === "POST") {
       const basic = request.headers.get("Authorization") || "";
@@ -215,6 +233,9 @@ export class Registry extends DurableObject {
     }
     const key = (request.headers.get("Cookie") || "").match(/(?:^|;\s*)pw_flow=([\w-]+)/)?.[1];
     const flow = this.get("f:" + key);
+    if (!flow && (request.headers.get("Accept") || "").includes("text/html")) {
+      return new Response(html("<p>연결 시간이 지났습니다. 공기계에서 새 코드를 받아 다시 연결하세요.</p><p>This sign-in expired. Start again with a new worker code.</p><a href='/'>Pocket Worker</a>"), { status:410, headers:PAGE_HEADERS });
+    }
     check(flow, 400, "OAUTH_FLOW_EXPIRED");
     if (path === "/oauth/identity" && request.method === "GET") {
       check(cfg.OPENAI_IDENTITY_CLIENT_ID, 503, "IDENTITY_NOT_CONFIGURED");
@@ -225,10 +246,25 @@ export class Registry extends DurableObject {
       return redirect(auth);
     }
     let owner;
-    if (path === "/oauth/owner" && request.method === "POST") {
+    if (path === "/oauth/pair" && request.method === "POST") {
+      check(request.headers.get("Origin") === url.origin, 403, "ORIGIN");
+      try { await claimForLogin(this, key, flow, form, ip); }
+      catch (e) {
+        if (e.code !== "PAIRING_UNAVAILABLE" && e.code !== "TRY_LATER") throw e;
+        return this.page(loginPage(cfg, flow, e.code === "TRY_LATER" ? "limit" : "code"), flow, e.status);
+      }
+      return redirect("/oauth/pair/status");
+    } else if (path === "/oauth/pair/status" && request.method === "GET") {
+      const p = this.get("p:" + flow.pair);
+      if (!p || p.loginFlow !== key) return this.page(loginPage(cfg, flow, "code"), flow, 410);
+      if (!p.confirmed) return this.page(waitingPage(p, flow.ko), flow);
+      owner = { owner: deviceOwner(p.deviceId), label: p.label };
+    } else if (path === "/oauth/owner" && request.method === "POST") {
       check(request.headers.get("Origin") === url.origin, 403, "ORIGIN");
       await this.limit("owner-login:" + ip, 5);
-      check(cfg.OWNER_SETUP_KEY?.length >= 24 && await digest(form.get("key") || "") === await digest(cfg.OWNER_SETUP_KEY), 401, "LOGIN_FAILED");
+      if (!cfg.OWNER_SETUP_KEY || cfg.OWNER_SETUP_KEY.length < 24 || await digest(form.get("key") || "") !== await digest(cfg.OWNER_SETUP_KEY)) {
+        return this.page(loginPage(cfg, flow, "key"), flow, 401);
+      }
       owner = { owner: "self-host-owner", label: "Relay 소유자" };
     } else if (path === "/oauth/callback" && request.method === "GET") {
       check(url.searchParams.get("state") === key && url.searchParams.has("code"), 400, "OAUTH_STATE");

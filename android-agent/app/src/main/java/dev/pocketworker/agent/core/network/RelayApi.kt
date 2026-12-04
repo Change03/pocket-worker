@@ -32,11 +32,12 @@ class RelayApi(val store: SecureStore) {
     }
     suspend fun controllerLogin(context: Context) {
         val origin = base
-        val grant = BrowserLogin.start(context,origin + "/oauth/authorize","/relay-callback",
-            mapOf("client_id" to "pocket-worker-android","scope" to "devices.read commands.read commands.write approvals.write","ui_locales" to AppLanguage.active()))
-        val form = FormBody.Builder().add("client_id","pocket-worker-android").add("grant_type","authorization_code")
-            .add("code",grant.query.getQueryParameter("code")!!).add("redirect_uri",grant.redirect).add("code_verifier",grant.verifier).build()
-        save("controller",origin,Transport.json(origin + "/oauth/token",body=form))
+        BrowserLogin.start(context,origin + "/oauth/authorize","/relay-callback",
+            mapOf("client_id" to "pocket-worker-android","scope" to "devices.read commands.read commands.write approvals.write","ui_locales" to AppLanguage.active()), R.string.relay_signed) { grant ->
+            val form = FormBody.Builder().add("client_id","pocket-worker-android").add("grant_type","authorization_code")
+                .add("code",grant.query.getQueryParameter("code")!!).add("redirect_uri",grant.redirect).add("code_verifier",grant.verifier).build()
+            save("controller",origin,Transport.json(origin + "/oauth/token",body=form))
+        }
     }
     suspend fun access(role: String, origin: String = base): String = refreshLock.withLock {
         val p = JSONObject(store.get("relay." + role,"{}"))
@@ -55,7 +56,15 @@ class RelayApi(val store: SecureStore) {
     }
     suspend fun startPair(): JSONObject {
         val origin = base
-        val p = Transport.json(origin + "/device/pairings",body=Transport.jsonBody(JSONObject().put("name",android.os.Build.MODEL.take(80))))
+        val proof = if (store.get("relay.worker").isEmpty()) null else try {
+            access("worker",origin)
+        } catch (e: HttpFailure) { if (e.status in listOf(401,403,404)) null else throw e }
+        val body = Transport.jsonBody(JSONObject().put("name",android.os.Build.MODEL.take(80)))
+        val p = try { Transport.json(origin + "/device/pairings",proof,body) }
+        catch(e: HttpFailure) {
+            if(proof==null || e.status !in listOf(401,403)) throw e
+            Transport.json(origin + "/device/pairings",body=body)
+        }
         check(origin == base)
         store.put("relay.pair",p.toString())
         return p

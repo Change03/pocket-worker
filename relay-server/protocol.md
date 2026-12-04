@@ -1,5 +1,9 @@
 # Relay 운영과 검증
 
+## 코드로 원래 폰 로그인
+
+원래 폰은 `/web/login`, APK·Custom GPT는 `/oauth/authorize`에서 OAuth를 시작한다. `POST /oauth/pair`로 유효한 코드 또는 QR 티켓을 제출하면 해당 흐름에만 확인 문구를 묶는다. `GET /oauth/pair/status`는 공기계가 자신의 페어링 비밀로 승인한 뒤에만 일회용 코드를 반환한다. 브라우저는 확인 화면이 보일 때만 10초마다 상태를 읽는다. 잘못된 코드, 중복 요청과 다른 기기의 접근은 제한된다. 기기마다 별도 소유자 범위를 사용한다. 같은 공기계의 추가 코드는 기존 기기 자격과 현재 등록을 확인해 같은 범위를 재사용한다. 운영자 키와 등록된 Identity 로그인도 지원한다.
+
 ## 자체 배포
 
 Cloudflare Workers와 SQLite Durable Objects를 사용한다. `wrangler.jsonc`의 `new_sqlite_classes`가 `OwnerRelay`와 `Registry`를 생성한다. 계정의 이메일 인증과 최초 `workers.dev` 하위도메인 등록을 마친 후 `relay-server`에서 다음을 실행한다.

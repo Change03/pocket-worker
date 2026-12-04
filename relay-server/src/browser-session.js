@@ -64,5 +64,5 @@ export async function browserSession(registry, request, url, ip) {
   registry.drop(grantKey);
   setCookie(headers, accessCookie, await seal(registry.env, "controller", claims, 3600000), 3600);
   setCookie(headers, refreshCookie, next, 30 * 86400);
-  return url.pathname === "/web/callback" ? go("/") : new Response(null, { status: 204, headers });
+  return url.pathname === "/web/callback" ? go(grant.owner.startsWith("paired-device:") ? "/#paired" : "/") : new Response(null, { status: 204, headers });
 }

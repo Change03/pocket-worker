@@ -16,8 +16,6 @@ import android.view.Display
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
-import dev.pocketworker.agent.BuildConfig
-import dev.pocketworker.agent.core.SecureStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -30,25 +28,6 @@ import java.util.UUID
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
-private val installed = java.util.concurrent.ConcurrentHashMap<String,String>()
-val APPS: Map<String,String> get() = buildMap {
-    put("com.nhn.android.search",tr(R.string.brand_naver))
-    put("com.coupang.mobile",tr(R.string.brand_coupang))
-    put("com.kakao.talk",tr(R.string.brand_kakao))
-    if (BuildConfig.FIXTURE_TARGET.isNotEmpty()) put(BuildConfig.FIXTURE_TARGET,tr(R.string.local_fixture))
-    putAll(installed)
-}
-fun refreshApps(context: android.content.Context) {
-    val launcher = android.content.Intent(android.content.Intent.ACTION_MAIN).addCategory(android.content.Intent.CATEGORY_LAUNCHER)
-    val pm = context.packageManager
-    val discovered = pm.queryIntentActivities(launcher,0).filter {
-        val pkg = it.activityInfo.packageName
-        pkg != context.packageName && pkg != "com.android.settings" && pkg != "com.android.systemui" &&
-            it.activityInfo.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_SYSTEM == 0
-    }.associate { it.activityInfo.packageName to it.loadLabel(pm).toString().take(64) }
-    installed.keys.retainAll(discovered.keys)
-    installed.putAll(discovered)
-}
 class ManualAction(val resource: Int) : Exception(tr(resource))
 class StaleApproval : Exception()
 data class ApprovalBinding(val rawLabel: String?,val expiresAt: Long,val elapsedDeadline: Long) {
@@ -61,6 +40,8 @@ fun hash(text: String) = MessageDigest.getInstance("SHA-256").digest(text.toByte
 data class Observation(val id: String, val pkg: String, val window: Int, val body: JSONObject, val fingerprint: String, val nodes: Map<String, AccessibilityNodeInfo>)
 
 interface AgentDevice {
+    suspend fun selectApps(commandId: String, ownerText: String, continuation: Boolean): Boolean
+    suspend fun releaseApps(commandId: String)
     fun unlocked()
     suspend fun settle()
     fun observe(): Observation
@@ -72,14 +53,36 @@ interface AgentDevice {
 
 class AgentAccessibilityService : AccessibilityService(), AgentDevice {
     companion object { @Volatile var current: AgentAccessibilityService? = null; private set }
-    private val store by lazy { SecureStore(this) }
+    @Volatile private var targets: Map<String, String> = emptyMap()
+    private var scopedCommand: String? = null
+    private var previousApp: String? = null
+    private var previousAt = 0L
     @Volatile private var lastEvent = 0L
     private val protectedText = Regex("비밀번호|본인\\s*인증|일회용\\s*(번호|코드)|인증\\s*번호|보안\\s*키패드|보안문자|로봇이 아닙니다|captcha|one.time.password|verification code", RegexOption.IGNORE_CASE)
     private val risky = Regex("결제|송금|이체|구매|주문|탈퇴|삭제|보내기|전송|등록|구독|신청|동의|확정|확인|제출|예약|공유|purchase|buy|pay|send|delete|transfer|confirm|submit", RegexOption.IGNORE_CASE)
-    override fun onServiceConnected() { refreshApps(this); current = this; updateAllowedPackages() }
-    fun updateAllowedPackages() {
-        val selected = allowed().ifEmpty { setOf(packageName) }
-        serviceInfo = serviceInfo.apply { packageNames = selected.toTypedArray() }
+    override fun onServiceConnected() { current = this; restrictTo(emptyMap()) }
+    private fun restrictTo(apps: Map<String, String>) {
+        targets = apps
+        serviceInfo = serviceInfo.apply { packageNames = apps.keys.ifEmpty { setOf(packageName) }.toTypedArray() }
+    }
+    override suspend fun selectApps(commandId: String, ownerText: String, continuation: Boolean) = withContext(Dispatchers.Main.immediate) {
+        val installed = NamedApps.installed(this@AgentAccessibilityService)
+        val previous = previousApp.takeIf { continuation && SystemClock.elapsedRealtime() - previousAt < 600_000 }
+        val matches = NamedApps.match(ownerText, installed, previous)
+        scopedCommand = commandId
+        restrictTo(installed.filterKeys { it in matches })
+        matches.isNotEmpty()
+    }
+    override suspend fun releaseApps(commandId: String) = withContext(Dispatchers.Main.immediate) {
+        if (scopedCommand == commandId) {
+            scopedCommand = null
+            restrictTo(emptyMap())
+        }
+    }
+    fun endSession() {
+        scopedCommand = null
+        previousApp = null
+        restrictTo(emptyMap())
     }
     override fun onAccessibilityEvent(event: AccessibilityEvent?) { lastEvent = SystemClock.elapsedRealtime() }
     override fun onInterrupt() { lastEvent = SystemClock.elapsedRealtime() }
@@ -117,7 +120,6 @@ class AgentAccessibilityService : AccessibilityService(), AgentDevice {
         super.onDestroy()
     }
 
-    fun allowed(): Set<String> = store.get("apps").split(",").filter { it in APPS }.toSet()
     override fun unlocked() {
         if (getSystemService(KeyguardManager::class.java).isDeviceLocked ||
             !getSystemService(android.os.PowerManager::class.java).isInteractive) throw Locked()
@@ -133,8 +135,9 @@ class AgentAccessibilityService : AccessibilityService(), AgentDevice {
         val root = rootInActiveWindow
         val pkg = root?.packageName?.toString().orEmpty()
         val observationId = UUID.randomUUID().toString()
-        val body = JSONObject().put("observationId", observationId).put("allowedApps", JSONArray(allowed().sorted()))
-        if (pkg !in allowed() || root == null) {
+        val apps = targets
+        val body = JSONObject().put("observationId", observationId).put("allowedApps", JSONObject(apps))
+        if (pkg !in apps || root == null) {
             body.put("screen", "APP_SELECTION").put("allowedActions", JSONArray(listOf("LAUNCH_APP", "ASK_USER", "DONE")))
             return Observation(observationId, "", -1, body, "APP_SELECTION", emptyMap())
         }
@@ -203,10 +206,11 @@ class AgentAccessibilityService : AccessibilityService(), AgentDevice {
         val labels = (0 until items.length()).map { items.getJSONObject(it) }
             .flatMap { listOf(it.optString("text"), it.optString("description")) }.filter { it.isNotBlank() }.distinct()
         val context = labels.filter { risky.containsMatchIn(it) || it.contains("원") || it.contains("받는") || it.contains("수신") }
-        if (context.isEmpty() && !risky.containsMatchIn(text) && !(type == "CLICK" && (text.isBlank() || o.pkg == "com.kakao.talk")) &&
+        val publishing = type == "CLICK" && Regex("발행|게시|포스팅|올리기|publish|\\bpost\\b", RegexOption.IGNORE_CASE).containsMatchIn(text)
+        if (!publishing && context.isEmpty() && !risky.containsMatchIn(text) && !(type == "CLICK" && (text.isBlank() || o.pkg == "com.kakao.talk")) &&
             !(type == "TYPE" && o.pkg == "com.kakao.talk")) return null
         val details = (context + labels.take(5)).distinct().joinToString(" · ").take(320)
-        return (APPS[o.pkg] + " · " + type + " · " + text.take(100) + "\n" + details +
+        return (targets[o.pkg] + " · " + type + " · " + text.take(100) + "\n" + details +
             if (type == "TYPE") "\n" + tr(R.string.target_text,action.getString("text").take(100)) else "").take(600)
     }
 
@@ -217,12 +221,16 @@ class AgentAccessibilityService : AccessibilityService(), AgentDevice {
         val type = action.getString("type")
         if (type == "LAUNCH_APP") {
             val pkg = action.getString("package")
-            require(pkg in allowed())
+            require(pkg in targets)
             val intent = packageManager.getLaunchIntentForPackage(pkg) ?: throw ManualAction(R.string.install_app)
             startActivity(intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+            previousApp = pkg
+            previousAt = SystemClock.elapsedRealtime()
             return@withContext
         }
-        check(o.pkg in allowed() && rootInActiveWindow?.windowId == o.window && rootInActiveWindow?.packageName?.toString() == o.pkg)
+        check(o.pkg in targets && rootInActiveWindow?.windowId == o.window && rootInActiveWindow?.packageName?.toString() == o.pkg)
+        previousApp = o.pkg
+        previousAt = SystemClock.elapsedRealtime()
         when (type) {
             "BACK" -> check(performGlobalAction(GLOBAL_ACTION_BACK))
             "CLICK" -> {
@@ -244,6 +252,11 @@ class AgentAccessibilityService : AccessibilityService(), AgentDevice {
                 check(n.isEditable && !n.isPassword)
                 val args = Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, action.getString("text")) }
                 check(n.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args))
+                val expected = action.getString("text")
+                val limit = SystemClock.elapsedRealtime() + 2200
+                while (rootInActiveWindow?.windowId == o.window && n.refresh() && !n.isPassword && n.text?.toString() != expected && SystemClock.elapsedRealtime() < limit) delay(100)
+                if (rootInActiveWindow?.windowId != o.window || !n.refresh() || n.isPassword || n.text?.toString() != expected)
+                    throw ManualAction(R.string.text_unconfirmed)
             }
             "SCROLL" -> {
                 val r = Rect().also { rootInActiveWindow!!.getBoundsInScreen(it) }

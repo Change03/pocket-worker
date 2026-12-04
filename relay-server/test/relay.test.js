@@ -215,4 +215,42 @@ test("local Wrangler relay", { timeout: 150000 }, async t => {
     assert.deepEqual([today.daily_requests,today.daily_sqlite_writes,today.daily_gpt_calls],[1,1,0]);
     assert.notEqual(yesterday.day,today.day);
   });
+
+  await t.test("code sign-in requires physical confirmation and only grants the paired device", async () => {
+    const worker = await result(req("/device/pairings",null,{name:"Code-only phone"}),201);
+    const verifier=random(), native="http://127.0.0.1:18544/relay-callback";
+    const params=new URLSearchParams({client_id:"pocket-worker-android",response_type:"code",state:"code-state",redirect_uri:native,
+      code_challenge:sha(verifier),code_challenge_method:"S256",ui_locales:"ko"});
+    async function begin() {
+      const form=await fetch(base+"/oauth/authorize?"+params);
+      assert.match(await form.text(),/공기계 페어링 코드/);
+      return {Origin:base,Cookie:form.headers.getSetCookie()[0].split(";")[0]};
+    }
+    const headers=await begin();
+    const send=(path,form,h=headers)=>fetch(base+path,{method:"POST",headers:h,body:new URLSearchParams(form),redirect:"manual"});
+    const checkStatus=(h=headers)=>fetch(base+"/oauth/pair/status",{headers:h,redirect:"manual"});
+    const wrong=await send("/oauth/owner",{key:worker.code});
+    assert.equal(wrong.status,401);assert.match(await wrong.text(),/개인 Relay 키가 맞지/);
+    assert.equal((await send("/oauth/pair",{digits:worker.code,ticket:"wrong"})).status,404);
+    assert.equal((await send("/oauth/pair",{digits:worker.code,ticket:worker.ticket},{...headers,Origin:"https://unrelated.invalid"})).status,403);
+    assert.equal((await send("/oauth/pair",{digits:worker.code,ticket:worker.ticket})).status,302);
+    const waiting=await checkStatus();assert.equal(waiting.status,200);assert.equal(waiting.headers.get("location"),null);
+    const proof=await result(req("/device/pairings/"+worker.pairingId,worker.secret));
+    assert.ok((await waiting.text()).includes(proof.phrase));
+    const stranger=await begin();
+    assert.equal((await send("/oauth/pair",{digits:worker.code},stranger)).status,404);
+    const peer=await result(req("/device/pairings/"+worker.pairingId+"/confirm",worker.secret,{}));
+    const finished=await checkStatus();assert.equal(finished.status,302);
+    const callback=new URL(finished.headers.get("location"));assert.equal(callback.searchParams.get("state"),"code-state");
+    const tokenForm=new URLSearchParams({client_id:"pocket-worker-android",grant_type:"authorization_code",code:callback.searchParams.get("code"),redirect_uri:native,code_verifier:verifier});
+    const grant=await result(fetch(base+"/oauth/token",{method:"POST",body:tokenForm}));
+    const visible=await result(req("/v1/devices",grant.access_token));
+    assert.deepEqual(visible.devices.map(d=>d.deviceId),[peer.deviceId]);
+    assert.equal((await checkStatus()).status,400);
+    const second=await result(req("/device/pairings",peer.access_token,{name:"Same phone"}),201);
+    assert.equal((await send("/oauth/pair",{digits:second.code},stranger)).status,302);
+    const same=await result(req("/device/pairings/"+second.pairingId+"/confirm",second.secret,{}));
+    assert.equal(same.deviceId,peer.deviceId);
+    assert.equal((await checkStatus(stranger)).status,302);
+  });
 });

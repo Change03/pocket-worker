@@ -12,7 +12,6 @@ class PocketWorkerApp : Application() {
     override fun onCreate() {
         super.onCreate()
         AppLanguage.initialize(this)
-        dev.pocketworker.agent.core.accessibility.refreshApps(this)
     }
 }
 

@@ -77,6 +77,7 @@ class WorkerForegroundService : Service() {
                                 if (task?.isActive == true && (engine?.id == msg.optString("commandId") || kind == "ERROR")) {
                                     engine?.receive(msg); continue
                                 }
+                                if (task?.isActive == true) continue
                                 if (kind !in setOf("COMMAND","RESUME","CANCEL","APPROVAL_DECISION","INPUT_ANSWER")) continue
                                 val next = AgentEngine(store,msg,ws::send,::log, progress=::progress)
                                 engine = next
@@ -105,6 +106,7 @@ class WorkerForegroundService : Service() {
         return START_NOT_STICKY
     }
     override fun onDestroy() {
+        dev.pocketworker.agent.core.accessibility.AgentAccessibilityService.current?.endSession()
         running.value = false
         connected.value = false
         activeStep.value = null

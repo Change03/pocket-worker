@@ -31,9 +31,7 @@ class NativeScreenTest {
         val component=ComponentName(instrumentation.targetContext,AgentAccessibilityService::class.java)
         val previousServices=Settings.Secure.getString(resolver,setting)
         val previousEnabled=Settings.Secure.getInt(resolver,Settings.Secure.ACCESSIBILITY_ENABLED,0)
-        val store=SecureStore(instrumentation.targetContext)
-        val original=store.get("apps")
-        store.put("apps",BuildConfig.FIXTURE_TARGET)
+        val job = "native-screen"
         try {
             if(disposable){
                 automation.adoptShellPermissionIdentity(android.Manifest.permission.WRITE_SECURE_SETTINGS)
@@ -44,9 +42,11 @@ class NativeScreenTest {
                 Settings.Secure.putInt(resolver,Settings.Secure.ACCESSIBILITY_ENABLED,1)
             }
             val service=withTimeout(30_000){while(AgentAccessibilityService.current==null)delay(200);AgentAccessibilityService.current!!}
-            instrumentation.runOnMainSync { service.updateAllowedPackages() }
-            val launch=automation.executeShellCommand("am start -W -n "+BuildConfig.FIXTURE_TARGET+"/"+FixtureActivity::class.java.name)
-            android.os.ParcelFileDescriptor.AutoCloseInputStream(launch).use { it.readBytes() }
+            assertFalse(service.selectApps(job,"Open an uninstalled app",false))
+            assertEquals("",service.observe().pkg)
+            assertTrue(service.selectApps(job,"Open Notebook Lab and write a draft",true))
+            val before=service.observe()
+            service.perform(JSONObject().put("type","LAUNCH_APP").put("package",BuildConfig.FIXTURE_TARGET),before)
             suspend fun screen():Observation = withTimeout(12_000){
                 var o=service.observe()
                 while(o.pkg!=BuildConfig.FIXTURE_TARGET || !o.body.has("nodes")){delay(200);o=service.observe()}
@@ -59,7 +59,11 @@ class NativeScreenTest {
             var o=screen();service.settle();o=screen()
             service.perform(JSONObject().put("type","TYPE").put("nodeId",find(o,"description","검증 입력")).put("text","native-test"),o)
             service.settle();o=screen()
-            assertTrue(o.body.toString().contains("native-test"))
+            o = withTimeout(5000) {
+                var updated=screen()
+                while(!updated.body.toString().contains("native-test")){delay(100);updated=screen()}
+                updated
+            }
             val click=JSONObject().put("type","CLICK").put("nodeId",find(o,"text","검증 버튼"))
             val real=ApprovalBinding("검증 버튼",System.currentTimeMillis()+30000,android.os.SystemClock.elapsedRealtime()+30000)
             assertTrue(runCatching {service.perform(click,o,real.copy(rawLabel="replaced"))}.exceptionOrNull() is StaleApproval)
@@ -84,10 +88,13 @@ class NativeScreenTest {
                 assertNotNull(bitmap);assertTrue(bitmap.width in 1..640 && bitmap.height in 1..640);bitmap.recycle()
                 android.util.Log.i("PocketWorkerFixture","Selected Android window capture with stop pill verified")
             }
+            service.releaseApps(job)
+            assertEquals("",service.observe().pkg)
+            assertTrue(service.selectApps("followup","이어서 거기서 내용을 편집해 줘",true))
+            service.releaseApps("followup")
         } finally {
             AgentAccessibilityService.current?.showStop(null)
-            store.put("apps",original)
-            instrumentation.runOnMainSync { AgentAccessibilityService.current?.updateAllowedPackages() }
+            AgentAccessibilityService.current?.releaseApps(job)
             if(disposable){
                 Settings.Secure.putString(resolver,setting,previousServices)
                 Settings.Secure.putInt(resolver,Settings.Secure.ACCESSIBILITY_ENABLED,previousEnabled)

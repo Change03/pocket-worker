@@ -87,23 +87,24 @@ class AgentEngine(private val store: SecureStore, private val command: JSONObjec
         waitFor("MODEL_CALL_ACK",12_000) { it.optString("callId") == call }
     }
 
-    private suspend fun ask(text: String) {
+    private suspend fun ask(text: String): String {
         val q = UUID.randomUUID().toString()
         report("PENDING_INPUT",text,JSONObject().put("questionId",q).put("prompt",text.take(500)))
         val reply = waitFor("INPUT_ANSWER",300_000) { it.optString("questionId") == q }
         answers.addLast(reply.getString("answer").take(500))
         if (answers.size > 5) answers.removeFirst()
+        return answers.last()
     }
 
-    private fun validate(a: JSONObject): String {
+    private fun validate(a: JSONObject, screen: JSONObject): String {
         val type = a.getString("type")
         val keys = a.keys().asSequence().toSet() - "display_status"
         fun text(key: String, max: Int) = a.opt(key) is String && a.getString(key).isNotBlank() && a.getString(key).length <= max
         fun integer(k: String, range: IntRange) = (a.opt(k) is Int || a.opt(k) is Long) && a.getLong(k) in range.first.toLong()..range.last.toLong()
         val valid = when (type) {
-            "LAUNCH_APP" -> keys == setOf("type","package") && a.optString("package") in APPS
+            "LAUNCH_APP" -> keys == setOf("type","package") && screen.optJSONObject("allowedApps")?.has(a.optString("package")) == true
             "CLICK" -> (keys == setOf("type","nodeId") && text("nodeId",160)) || (keys == setOf("type","x","y") && integer("x",0..32000) && integer("y",0..32000))
-            "TYPE" -> keys == setOf("type","text","nodeId") && text("text",600) && text("nodeId",160)
+            "TYPE" -> keys == setOf("type","text","nodeId") && text("text",8000) && text("nodeId",160)
             "SCROLL" -> keys == setOf("type","dir") && a.optString("dir") in listOf("UP","DOWN","LEFT","RIGHT")
             "BACK" -> keys == setOf("type")
             "WAIT" -> keys == setOf("type","ms") && integer("ms",100..5000)
@@ -128,6 +129,8 @@ class AgentEngine(private val store: SecureStore, private val command: JSONObjec
         val mode = store.get("provider","plan")
         val model: LLMProvider = provider ?: if (mode == "plan") ChatGptPlanProvider(store,::countCall) else OfficialApiProvider(store,mode,::countCall)
         var previous = ""; var repeats = 0
+        var scopedDevice: AgentDevice? = null
+        var appRequest = command.getString("goal")
         try {
             report("RUNNING",t(R.string.agent_received))
             while (step < 20) {
@@ -135,13 +138,20 @@ class AgentEngine(private val store: SecureStore, private val command: JSONObjec
                 val service = device() ?: error(t(R.string.enable_service))
                 try {
                     step++
+                    if (scopedDevice !== service) {
+                        if (!service.selectApps(id, appRequest, continuation = appRequest == command.getString("goal"))) {
+                            appRequest = ask(t(R.string.which_app))
+                            continue
+                        }
+                        scopedDevice = service
+                    }
                     service.settle()
                     val o = service.observe()
                     val input = JSONObject().put("goal",command.getString("goal")).put("screen",o.body).put("ui_language",language)
                         .put("step",step).put("userAnswers",JSONArray(answers.toList()))
                     val image = if (store.get("vision") == "on") service.vision(o) else null
                     val action = model.next(input,image)
-                    val type = validate(action)
+                    val type = validate(action, o.body)
                     guard()
                     if (o.pkg.isEmpty() && type !in setOf("LAUNCH_APP","ASK_USER","DONE")) throw ManualAction(R.string.choose_first)
                     val description = action.getString("display_status")
@@ -192,6 +202,7 @@ class AgentEngine(private val store: SecureStore, private val command: JSONObjec
                     while (true) { guard(); delay(2000); if (runCatching { service.unlocked() }.isSuccess) break }
                     report("RUNNING",t(R.string.unlocked))
                 } catch (e: Reauth) {
+                    store.put("plan.reauth", "required")
                     val old = store.get("plan.profile")
                     report("REAUTH_REQUIRED",t(R.string.need_reauth))
                     while (store.get("plan.profile") == old) { guard(); delay(2000) }
@@ -206,6 +217,8 @@ class AgentEngine(private val store: SecureStore, private val command: JSONObjec
         catch (e: Exception) {
             val reason = if (e is HttpFailure && e.status == 429) t(R.string.model_limit) else (e.message ?: t(R.string.run_error))
             report(if (takingAction) "OUTCOME_UNKNOWN" else "FAILED",reason.take(180),ack=false)
+        } finally {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { device()?.releaseApps(id) }
         }
     }
 }

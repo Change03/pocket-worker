@@ -20,7 +20,7 @@ function transition(job, state, summary, now, display = summary) {
 
 function status(job, now) {
   const result = { commandId: job.id, deviceId: job.deviceId, state: job.state, step: job.step,
-    summary: job.summary, display_status: job.display_status || job.summary, language: job.language || "en", updatedAt: iso(job.updated), history: job.history };
+    goal: job.goal, summary: job.summary, display_status: job.display_status || job.summary, language: job.language || "en", updatedAt: iso(job.updated), history: job.history };
   if (job.state === "PENDING_APPROVAL") result.pendingApproval = job.pending;
   if (job.state === "PENDING_INPUT") result.pendingQuestion = job.pending;
   if (job.state === "DONE") result.result = job.result;

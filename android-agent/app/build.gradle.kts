@@ -15,20 +15,18 @@ android {
         applicationId = "dev.pocketworker.agent"
         minSdk = 29
         targetSdk = 36
-        versionCode = 2
-        versionName = "0.1.0-beta.2"
+        versionCode = 3
+        versionName = "0.1.0-beta.3"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         val relayOrigin = providers.gradleProperty("pocketWorkerRelayUrl").orElse("").get()
         require(relayOrigin.isEmpty() || relayOrigin.matches(Regex("https://[A-Za-z0-9.-]+(:[0-9]+)?")))
         buildConfigField("String", "DEFAULT_RELAY_ORIGIN", "\"" + relayOrigin + "\"")
         buildConfigField("String", "FIXTURE_TARGET", "\"\"")
-        resValue("string", "observed_packages", "com.nhn.android.search,com.coupang.mobile,com.kakao.talk")
     }
 
     buildTypes.getByName("debug") {
         if (providers.gradleProperty("pocketWorkerInstrumentFixture").orNull == "true") {
             buildConfigField("String", "FIXTURE_TARGET", "\"dev.pocketworker.agent.test\"")
-            resValue("string", "observed_packages", "com.nhn.android.search,com.coupang.mobile,com.kakao.talk,dev.pocketworker.agent.test")
         }
     }
 

@@ -17,6 +17,8 @@ import java.util.UUID
 @RunWith(AndroidJUnit4::class)
 class AgentGuardTest {
     private class Screen : AgentDevice {
+        override suspend fun selectApps(commandId: String, ownerText: String, continuation: Boolean) = true
+        override suspend fun releaseApps(commandId: String) = Unit
         var amount=100
         var touches=0
         var label="원문 결제"

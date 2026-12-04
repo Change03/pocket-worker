@@ -4,7 +4,7 @@
 
 **Control from iPhone, Android, or PC — Run on any spare Android phone.**
 
-Send a task from your phone or computer. A paired Android worker observes the selected native app, asks a model for one action, and reports the result. For example, the controller can ask the spare phone to look up tomorrow’s weather in a locally installed app. The Android owner chooses which apps the worker can operate.
+Name the app in a message, for example “Open Naver” or “Search Naver for riverside walks and draft a blog post.” The worker resolves installed apps locally, reads the requested app and reports each step. If a name is unclear it asks in the conversation. Publishing a post requires confirmation on the controller.
 
 | Role | Supported platforms | Entry point |
 | --- | --- | --- |
@@ -20,9 +20,9 @@ Send a task from your phone or computer. A paired Android worker observes the se
 ## Pair your devices
 
 1. Install the APK on the spare Android. The release includes this project's relay address. For a separate deployment, use the same HTTPS origin on both devices.
-2. On the worker, follow the four setup steps. Enable **Pocket Worker device control** in Accessibility, review your phone's battery optimization settings, and connect a model. A battery exemption is optional. Choose **Create pairing code**.
-3. On iPhone, Android or PC, open the web controller and **Sign in to relay**. Use the operator's personal relay key, or **Continue with ChatGPT** on a deployment with a registered OpenAI Identity client. Scan the QR with the phone's camera or enter the six-digit code. Compare the confirmation phrase and accept on the worker within five minutes.
-4. On the worker choose permitted apps, review the disclosure and start the session. Select optional vision separately. On the controller refresh the device list, select the worker and send a request. A pending approval card shows the original button label and observed details. Approve or cancel that action before it expires.
+2. Choose **Pair a controller** on the worker. On your other phone, scan the QR with its camera or open the web controller and select **Use worker code**. Enter the six digits and choose **Connect device**. Within five minutes compare the phrase on both screens and confirm on the worker. This login grants access to that single phone. For another browser or Custom GPT, stop the session and issue a fresh code on the same worker. The personal relay key remains available for existing owner accounts.
+3. In **Accessibility**, turn on **Pocket Worker device control**. If Android restricts a sideloaded APK you trust, open **Pocket Worker app info → More → Allow restricted settings** where available, then return to Accessibility. The **Battery optimization** card opens the system consent for Pocket Worker. A battery exemption is optional. [Android restricted settings](https://support.google.com/android/answer/12623953) · [Android battery optimization](https://developer.android.com/training/monitoring-device-state/doze-standby)
+4. Connect your model, review the session disclosure and start. After ChatGPT authorizes access, the local `127.0.0.1` page displays the result and **Return to Pocket Worker**. **Check connection** looks up an available model. Send requests through the controller. Follow up with “search there” for the last app used within ten minutes in the same session. [Official sign-in flow](https://developers.openai.com/siwc/token-sharing-open-source/sign-in)
 5. To install on iPhone, open the relay in Safari and choose **Share → Add to Home Screen**. Opening the standalone controller can require another sign-in. Return to the controller to receive current approvals after iOS suspends it. On Android the optional notification service can report changes in the background.
 
 The controller picks up the browser or Android language automatically. Use its language button to switch between English and Korean. New jobs retain the language selected when created. Dates and countdowns use the controller's local time zone.
@@ -37,7 +37,7 @@ flowchart LR
   R --> A["Pairing and OAuth registry"]
   W["Spare Android phone"] <-->|"Hibernating WSS"| O
   W <-->|"Screen tree / optional vision → one action"| L["ChatGPT plan / OpenAI API / Gemini"]
-  W <-->|"AccessibilityService"| N["Owner-selected native apps"]
+  W <-->|"AccessibilityService"| N["Apps named in the request"]
 ```
 
 The web app and relay share one origin. Browser credentials stay in Secure, HttpOnly cookies. The service worker caches the public app shell. Commands, profiles and approval data come from authenticated requests. The Android worker connects outbound and can run behind a home router.

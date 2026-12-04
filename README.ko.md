@@ -17,9 +17,9 @@
 
 ## iPhone 또는 PC에서 시작하기
 
-1. Android 공기계에 APK를 설치하고 **공기계 초기 설정**에서 접근성 → 배터리 설정 → 모델 로그인 → 페어링을 진행한다. 배터리 최적화 제외는 선택 사항이다.
-2. 원래 폰 카메라로 공기계 QR을 읽거나 위 웹 컨트롤러를 열고 로그인한다. 6자리 코드를 입력할 수도 있다. 두 기기의 확인 문구가 같으면 공기계에서 승인한다.
-3. 공기계에서 허용할 앱을 고르고 세션을 시작한다. 컨트롤러의 **새로고침**을 누르고 기기를 선택해 명령을 보낸다. 승인 카드에는 실제 버튼명과 대상·금액이 표시된다.
+1. APK를 공기계에 설치하고 첫 화면의 **원래 폰 연결**을 누른다.
+2. 원래 폰 카메라로 QR을 읽거나 위 웹 컨트롤러에서 **공기계 코드로 연결**을 누른다. QR은 6자리를 자동 입력한다. **기기 연결**을 누르고 양쪽 문구가 같으면 공기계에서 **이 원래 폰과 연결**을 누른다. 코드는 5분간 유효하다.
+3. 공기계에서 접근성을 켜고 모델 연결을 확인한 뒤 **공기계 세션 시작 → 허용하고 세션 시작**을 누른다. 원래 폰에서 “네이버 열어줘”, “네이버로 한강 산책길을 검색하고 블로그 초안을 작성해 줘”처럼 요청한다.
 4. iOS에서는 Safari의 **공유 → 홈 화면에 추가**로 설치한다. 설치형 PWA에서 로그인 세션을 새로 만들 수 있다. iOS가 페이지를 정지한 동안 도착한 승인·결과는 다시 열었을 때 확인한다.
 
 웹은 브라우저 언어를 따르며 상단 버튼으로 전환한다. Android는 시스템·English·한국어를 지원한다. 명령을 만들 때 선택한 언어가 모델의 타임라인과 승인 설명에 적용된다.
@@ -32,12 +32,12 @@
 
 ## 두 폰 연결하기
 
-1. 두 폰에 APK를 설치한다. 이 저장소에서 만든 APK에는 위 Relay 주소가 들어 있다. 자체 배포했다면 두 폰에 같은 HTTPS 주소를 저장한다.
-2. 원래 폰에서 **원래 폰 → Relay 로그인**을 누른다. 개인 배포는 운영자의 **개인 Relay 연결 키**로 로그인한다. 운영자가 OpenAI Identity 클라이언트를 등록한 배포에는 브라우저에 **ChatGPT로 계속**도 표시된다.
-3. 공기계에서 **새 페어링 코드**를 누른다. 원래 폰에서 6자리 코드를 입력하거나 QR을 스캔하고 **기기 연결**을 누른다. 양쪽 확인 문구가 같으면 공기계에서 **이 원래 폰과 연결**을 누른다. 코드는 5분간 유효하다.
-4. 공기계에서 모델을 연결한다. **ChatGPT → ChatGPT로 로그인**은 시스템 브라우저에서 해당 계정의 플랜 사용 권한을 받는다. **OpenAI API / Gemini**는 기기 소유자의 키와 그 계정에서 사용할 수 있는 모델 ID를 입력하고 저장한다.
-5. 공기계에서 제어할 앱을 고르고 **접근성 설정 열기 → 설치된 앱/서비스 → Pocket Worker 기기 제어**를 켠다. 앱으로 돌아와 화면 정보 전송·조작 범위를 확인하고 **공기계 세션 시작**을 누른다. 네이버·쿠팡·카카오톡 또는 **설치한 다른 앱**에서 직접 선택한다. 이 APK 자체와 시스템 설정 앱은 목록에서 제외된다. 스크린샷 전송은 별도 선택이다.
-6. 원래 폰에서 **기기 새로고침 → 온라인 공기계 선택 → 명령 보내기**를 누른다. 백그라운드에서도 승인 요청과 결과를 받으려면 **ChatGPT 명령도 실시간 알림 받기**를 켜고 알림을 허용한다. 세션은 앱이나 상시 알림에서 중지할 수 있다.
+- iPhone·Android·PC에서는 웹 컨트롤러를 열 수 있다. Android에서 APK를 쓰려면 **원래 폰 → 공기계 코드로 연결**을 누른다. 개인 Relay 키로 기존 기기 목록에 로그인하는 옵션도 제공한다. 6자리 코드는 **공기계 페어링 코드** 칸에 입력한다.
+- 같은 공기계에 두 번째 컨트롤러나 Custom GPT를 연결하려면 공기계 세션을 중지한 뒤 새 코드를 발급하고 확인한다. 코드로 연결한 기기는 그 공기계 한 대의 권한을 공유한다. 기존 운영자 키로 여러 기기를 관리하던 사용자는 같은 로그인 방식을 계속 쓸 수 있다.
+- **접근성 권한 → 접근성 설정 열기**에서 **Pocket Worker 기기 제어**를 켠다. 직접 설치한 APK에서 접근이 거부될 경우, 신뢰할 수 있는 APK라면 **Pocket Worker 앱 정보 열기 → ⋮ → 제한된 설정 허용**이 표시되는지 확인한 뒤 접근성 설정으로 돌아간다. 제조사와 관리 정책에 따라 메뉴가 다르다. [Android 안내](https://support.google.com/android/answer/12623953?hl=ko)
+- **배터리 최적화 설정 → Pocket Worker 배터리 제한 해제**는 해당 앱의 시스템 동의 창을 연다. 선택 사항이며 이미 허용했으면 완료 상태가 표시된다. [Android 배터리 최적화](https://developer.android.com/training/monitoring-device-state/doze-standby)
+- **ChatGPT → ChatGPT로 로그인**을 누르면 브라우저가 열린다. 마지막 `127.0.0.1`은 공기계의 로그인 결과 페이지다. **ChatGPT 플랜 연결됨 → Pocket Worker로 돌아가기**로 완료를 확인한다. 이미 연결했다면 모델 카드의 **연결 확인**으로 사용 가능한 모델을 조회할 수 있다. **OpenAI API / Gemini**는 해당 계정의 키와 모델 ID를 저장한다. [공식 로그인 절차](https://developers.openai.com/siwc/token-sharing-open-source/sign-in)
+- 앱 이름은 각 요청에서 찾는다. 이름이 모호하거나 설치된 앱을 찾지 못하면 대화에서 다시 묻는다. 같은 세션에서 최근 앱을 가리켜 “거기서 검색해 줘”라고 이어갈 수 있다. 시스템 설정과 인증 화면은 사용자가 직접 조작한다. 초안 작성과 발행은 별개이고 발행 버튼을 누르기 전에 승인을 요청한다.
 
 계정 로그인이 필요한 대상 앱은 공기계에서 직접 로그인한다. 비밀번호·인증번호·CAPTCHA 화면은 소유자가 처리한다. 최초 확인은 검색처럼 외부 효과가 없는 작업으로 시작한다.
 
@@ -49,7 +49,7 @@ Relay가 배포되어 있고 공기계 페어링을 마친 후의 절차다. GPT
 2. 인증을 **OAuth**로 선택한다. 운영자가 제공한 GPT client ID와 secret을 넣는다. 운영 Relay의 인증 URL은 `https://pocket-worker-relay.pocket-43cc40f1fb.workers.dev/oauth/authorize`, 토큰 URL은 같은 도메인의 `/oauth/token`이다. scope는 `devices.read commands.read commands.write approvals.write`이다.
 3. 편집기에 표시된 **정확한 콜백 URL**을 복사한다. Relay의 GPT 설정 화면에 개인 Relay 연결 키와 콜백을 입력해 등록한다. [운영 Relay의 GPT 설정](https://pocket-worker-relay.pocket-43cc40f1fb.workers.dev/setup/gpt)
 4. GPT 지침에는 “사용자가 요청한 기기에서만 명령을 실행한다. 작업 ID를 보관하고 상태를 조회한다. 승인 요청에는 앱·대상·금액 또는 수신인을 보여 주고 해당 동작에 대한 사용자의 명시적 결정을 받는다”를 넣는다.
-5. 원래 폰의 ChatGPT에서 “내 공기계 목록 보여줘”라고 요청한다. 최초 1회 Relay에 로그인한 뒤, 검색을 맡기고 “방금 작업 결과 보여줘”로 조회한다.
+5. 원래 폰의 ChatGPT에서 “내 공기계 목록 보여줘”라고 요청한다. 최초 인증에서 공기계의 새 코드와 확인 문구를 사용하거나 기존 Relay 계정으로 로그인한다. 검색을 맡기고 “방금 작업 결과 보여줘”로 조회한다.
 
 Actions는 장시간 열린 요청을 유지하기 어려워 서버가 `202`와 작업 ID를 먼저 반환한다. 열린 대화에서는 `getCommand`로 상태를 읽고, 닫힌 대화의 알림은 원래 폰 APK가 받는다. 민감 동작의 승인·거절 Action에는 `x-openai-isConsequential`을 설정했다. [Actions 인증](https://developers.openai.com/api/docs/actions/authentication) · [시간 제한과 확인 동작](https://developers.openai.com/api/docs/actions/production)
 
@@ -81,7 +81,7 @@ flowchart LR
 ### 공기계 운영
 
 - Android 10(API 29) 이상에서 UI 트리를 쓴다. Android 11(API 30)부터 선택적 비전을 지원하고, API 34부터 창 단위 캡처를 사용한다. 노출되지 않는 뷰·라벨이 없는 버튼·보안 화면에서는 직접 조작이 필요할 수 있다. [Android 접근성 서비스](https://developer.android.com/guide/topics/ui/accessibility/service)
-- 공기계의 **장시간 운영 설정**에서 디스플레이와 배터리 최적화 설정을 열 수 있다. 충전 중 화면 켜짐이 필요하면 기기 개발자 옵션의 해당 항목을 선택한다. 보안 잠금이 걸리면 현장에서 잠금을 해제한다. 부분 웨이크록은 작업 중 최대 15분으로 제한한다. 장시간 연결 지속 여부는 제조사 절전 정책과 네트워크에 영향을 받는다. [포그라운드 서비스](https://developer.android.com/develop/background-work/services/fgs/service-types) · [Keyguard](https://developer.android.com/reference/android/app/KeyguardManager)
+- 공기계의 **배터리 최적화 설정**에서 디스플레이와 배터리 최적화 설정을 열 수 있다. 충전 중 화면 켜짐이 필요하면 기기 개발자 옵션의 해당 항목을 선택한다. 보안 잠금이 걸리면 현장에서 잠금을 해제한다. 부분 웨이크록은 작업 중 최대 15분으로 제한한다. 장시간 연결 지속 여부는 제조사 절전 정책과 네트워크에 영향을 받는다. [포그라운드 서비스](https://developer.android.com/develop/background-work/services/fgs/service-types) · [Keyguard](https://developer.android.com/reference/android/app/KeyguardManager)
 - API 키·토큰은 공기계의 Android Keystore 키로 암호화한다. 비전 이미지는 선택한 모델에만 보내며 Relay SQLite에는 저장하지 않는다. 승인 화면과 작업 결과는 원래 폰에서 확인할 수 있도록 Relay에 제한된 기간 저장한다.
 - 이 저장소의 배포 방식은 직접 설치 APK다. Google Play는 일반 앱이 접근성 API로 자율적으로 행동을 계획·실행하는 용도를 제한한다. 이 앱은 `isAccessibilityTool=false`로 선언한다. [Google Play 정책](https://support.google.com/googleplay/android-developer/answer/10964491)
 

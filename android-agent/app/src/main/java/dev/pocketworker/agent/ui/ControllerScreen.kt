@@ -23,7 +23,8 @@ import java.util.UUID
     val store=api.store; val scope=rememberCoroutineScope()
     var info by remember { mutableStateOf("") }
     fun issue(s:String){info=s}
-    var auth by remember {mutableStateOf(store.get("relay.controller").isNotEmpty())}
+    val login = activity.loginState
+    val auth = remember(login.revision, visible) { store.get("relay.controller").isNotEmpty() }
     var code by remember {mutableStateOf("")}
     var phrase by remember {mutableStateOf("")}
     var devices by remember {mutableStateOf(listOf<JSONObject>())}
@@ -45,26 +46,44 @@ import java.util.UUID
         devices=(0 until arr.length()).map(arr::getJSONObject)
         if(devices.none {it.getString("deviceId")==selected}) selected=devices.firstOrNull()?.getString("deviceId") ?: ""
     }
-    Section(tr(R.string.controller_connect))
-    OutlinedButton(enabled=api.base.isNotEmpty(),onClick={scope.action(::issue){api.controllerLogin(activity);auth=true;refreshDevices();issue(tr(R.string.relay_signed))}}) {
-        Text(if(auth) tr(R.string.relay_relogin) else tr(R.string.relay_login))
+    val app = activity.applicationContext
+    fun signIn() = login.start("controller") { api.controllerLogin(app) }
+    if (!auth) {
+        Surface(Modifier.fillMaxWidth(),shape=androidx.compose.foundation.shape.RoundedCornerShape(24.dp),color=Pine,contentColor=androidx.compose.ui.graphics.Color.White) {
+            Column(Modifier.padding(20.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
+                DeviceLinkArt(false)
+                Section(tr(R.string.controller_connect))
+                Text(tr(R.string.controller_first))
+                if(login.pending=="controller") TextButton(onClick=login::cancel){Text(tr(R.string.cancel_signin),color=Mint)}
+                else Button(enabled=api.base.isNotEmpty() && login.pending==null,onClick=::signIn,
+                    colors=ButtonDefaults.buttonColors(containerColor=Mint,contentColor=Pine)) { Text(tr(R.string.use_worker_code)) }
+            }
+        }
+        if(login.lastRole=="controller" && login.message.isNotBlank()) Text(login.message)
+        return
     }
-    if(!auth) {Text(tr(R.string.relay_intro));if(info.isNotBlank())Text(info);return}
-    RelayDashboard(api,"controller",visible)
+    var manage by remember {mutableStateOf(false)}
+    Text(tr(R.string.my_devices),style=MaterialTheme.typography.titleLarge)
+    TextButton(onClick={manage=!manage}){Text(tr(R.string.manage_connections))}
+    if(manage) {
+    OutlinedButton(enabled=login.pending==null,onClick=::signIn){Text(tr(R.string.use_worker_code))}
+    if(login.lastRole=="controller" && login.message.isNotBlank()) Text(login.message)
     Field(tr(R.string.pair_code),code,{code=it})
     Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
         OutlinedButton(onClick={scanner.launch(ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE).setPrompt(tr(R.string.scan_prompt)).setBeepEnabled(false))}){Text(tr(R.string.scan_qr))}
         Button(enabled=code.isNotBlank(),onClick={scope.action(::issue){val p=api.claim(code);phrase=p.getString("phrase");issue(tr(R.string.verify_phrase))}}){Text(tr(R.string.pair_device))}
     }
     if(phrase.isNotEmpty())Text(tr(R.string.phrase,phrase))
-    LaunchedEffect(auth,api.base) {try{refreshDevices()}catch(e:Exception){issue(e.message?:tr(R.string.fetch_failed))}}
-    Section(tr(R.string.my_devices))
+    }
+    LaunchedEffect(auth,api.base,login.revision) {try{refreshDevices()}catch(e:Exception){issue(e.message?:tr(R.string.fetch_failed))}}
     OutlinedButton(onClick={scope.action(::issue){refreshDevices()}}){Text(tr(R.string.refresh_devices))}
     devices.forEach { d -> val id=d.getString("deviceId")
         FilterChip(selected=id==selected,onClick={selected=id},label={Text(d.getString("displayName")+" · "+if(d.getBoolean("online")) tr(R.string.online) else tr(R.string.offline))})
     }
     if(devices.isEmpty()) Text(tr(R.string.refresh_tip))
-    Field(tr(R.string.command_goal),goal,{goal=it})
+    Panel {
+    Section(tr(R.string.conversation))
+    OutlinedTextField(value=goal,onValueChange={goal=it},modifier=Modifier.fillMaxWidth(),minLines=2,maxLines=5,label={Text(tr(R.string.command_goal))},placeholder={Text(tr(R.string.chat_example))})
     var submitting by remember {mutableStateOf(false)}
     Button(enabled=selected.isNotBlank() && goal.isNotBlank() && !submitting,onClick={scope.action(::issue){
         submitting=true
@@ -72,9 +91,10 @@ import java.util.UUID
             val saved=JSONObject(store.get("relay.draft","{}"))
             val request=if(saved.optString("goal")==goal && saved.optString("deviceId")==selected) saved.getString("requestId") else UUID.randomUUID().toString()
             store.put("relay.draft",JSONObject().put("goal",goal).put("deviceId",selected).put("requestId",request).toString())
-            jobId=api.command(selected,goal,request);focused=jobId;store.put("relay.draft","");data=null;rev++;issue(tr(R.string.command_received))
+            jobId=api.command(selected,goal,request);focused=jobId;store.put("relay.draft","");goal="";data=null;rev++;issue(tr(R.string.command_received))
         } finally {submitting=false}
     }}){Text(tr(R.string.send_command))}
+    }
     OutlinedButton(onClick={
         if (!watch && Build.VERSION.SDK_INT>=33) permission.launch(Manifest.permission.POST_NOTIFICATIONS)
         activity.toggleService(ControllerWatchService::class.java,!watch)
@@ -101,6 +121,7 @@ import java.util.UUID
     }
     data?.let { j ->
         val state=j.getString("state");val route="/v1/commands/"+j.getString("commandId")
+        j.optString("goal").takeIf { it.isNotBlank() }?.let { Text(it,style=MaterialTheme.typography.titleMedium) }
         Section(tr(R.string.job_status))
         Text(tr(R.string.job_reference,j.getString("deviceId").take(8),j.getString("commandId").take(8)),style=MaterialTheme.typography.labelMedium)
         Text(stateLabel(state)+" · "+tr(R.string.step_count,j.getInt("step")),color=stateColor(state))
@@ -135,6 +156,7 @@ import java.util.UUID
         DebugLogs(JSONObject().put("state",state).put("step",j.getInt("step")).put("commandId",j.getString("commandId")).toString(2))
     }
     if(info.isNotEmpty())Text(info,modifier=Modifier.fillMaxWidth())
+    if(manage) RelayDashboard(api,"controller",visible)
     if(selected.isNotBlank()) {
         var confirming by remember(selected){mutableStateOf(false)}
         TextButton(onClick={confirming=true}){Text(tr(R.string.unpair))}

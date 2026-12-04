@@ -20,6 +20,7 @@ const node = (tag, text, cls) => { const el = document.createElement(tag); if(te
 const say = text => { $("notice").textContent = text; $("notice").hidden = !text; };
 const isIos = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 const aTicket = value => /^\d{6}(?:\.[\w-]{20,80})?$/.test(value);
+if (location.hash === "#paired") { save(sessionStorage,"pw-pair",null); history.replaceState(null,"",location.pathname); }
 const fromQR = new URLSearchParams(location.hash.slice(1)).get("pair");
 if (fromQR && aTicket(fromQR)) { save(sessionStorage,"pw-pair",fromQR); history.replaceState(null,"",location.pathname); }
 $("code").value = read(sessionStorage,"pw-pair") || "";
@@ -28,6 +29,7 @@ $("dismiss").onclick = () => { save(localStorage,"pw-ios","1"); $("ios").hidden=
 function translate() {
   document.documentElement.lang=lang;
   document.querySelectorAll("[data-t]").forEach(el=>el.textContent=t(el.dataset.t));
+  $("goal").placeholder=t("example");
   $("lang").textContent=lang==="en"?"한국어":"English";
   $("lang").lang=lang==="en"?"ko":"en";
   $("loginlink").href="/web/login?lang="+lang;
@@ -152,7 +154,8 @@ function renderJobs() {
     }
     if(j.deviceId!==selected)continue;
     const box=node("article",null,"job"), events=node("div",null,"events");
-    box.append(node("h3",stateName(j.state)+" · "+j.commandId.slice(0,8)));
+    if(j.goal)box.append(node("p",j.goal,"user-turn"));
+    box.append(node("h3",stateName(j.state)));
     for(const h of (j.history||[]).slice(-48).reverse()){
       const e=node("div",null,"event");e.append(node("small",t("step")+" "+h.step+" · "+local(h.at)+" · "+duration(h.elapsed_ms||0)),node("p",h.display_status || stateName(h.state)));events.append(e);
     }
@@ -183,5 +186,5 @@ document.addEventListener("visibilitychange",()=>{if(document.visibilityState===
 window.addEventListener("online",()=>{if(enabled)run(recover);});window.addEventListener("offline",()=>{stop();renderLink();say(t("offlineMsg"));});
 setInterval(tick,1000);
 translate();
-run(async()=>{try{await update();stream();}catch(e){if(!$("login").hidden || e.message!==t("privacy"))throw e;}});
+run(async()=>{try{await update();stream();}catch(e){if(e.message!==t("privacy"))throw e;}});
 if("serviceWorker" in navigator)navigator.serviceWorker.register("/sw.js").catch(()=>{});

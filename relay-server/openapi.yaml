@@ -379,6 +379,7 @@ components:
       type: object
       required: [commandId, deviceId, state, step, summary, updatedAt]
       properties:
+        goal: {type: string, maxLength: 2000}
         display_status: {type: string, maxLength: 180}
         language: {type: string, enum: [en, ko]}
         history:

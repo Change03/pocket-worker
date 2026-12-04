@@ -19,6 +19,14 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.res.painterResource
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -32,8 +40,12 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
+    internal val loginState by lazy { androidx.lifecycle.ViewModelProvider(this)[LoginState::class.java] }
+    internal val deviceSettings by lazy { DeviceSettings(this) }
     private var foreground by mutableStateOf(false)
     private var enabled by mutableStateOf(false)
+    private var role by mutableStateOf("worker")
+    private var navigation by mutableIntStateOf(0)
     var batteryExempt by mutableStateOf(false)
         private set
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -42,54 +54,79 @@ class MainActivity : ComponentActivity() {
         val store = SecureStore(this)
         val api = RelayApi(store)
         if (api.base.isEmpty() && BuildConfig.DEFAULT_RELAY_ORIGIN.isNotEmpty()) api.configure(BuildConfig.DEFAULT_RELAY_ORIGIN)
-        if (intent.getBooleanExtra("controller",false)) store.put("role","controller")
-        intent.getStringExtra("job")?.let { store.put("relay.job",it) }
+        role=store.get("role","worker")
+        acceptNotification(intent,store)
         setContent {
-            var role by remember { mutableStateOf(store.get("role","worker")) }
             var origin by remember { mutableStateOf(api.base) }
-            var base by remember { mutableStateOf(origin) }
+            var base by remember(origin) { mutableStateOf(origin) }
             var message by remember { mutableStateOf("") }
             val worker by WorkerForegroundService.running.collectAsState()
             val watch by ControllerWatchService.active.collectAsState()
-            var settings by remember { mutableStateOf(false) }
-            MaterialTheme(colorScheme = if(isSystemInDarkTheme())darkColorScheme(primary=Color(0xFF9ED6BD),background=Color(0xFF101B18))
-                else lightColorScheme(primary=Color(0xFF176956),secondary=Color(0xFF385D50),background=Color(0xFFF5F7F1))) {
+            var settings by rememberSaveable { mutableStateOf(origin.isEmpty()) }
+            MaterialTheme(colorScheme = if (isSystemInDarkTheme()) NightPalette else DayPalette) {
                 Surface(Modifier.fillMaxSize(),color=MaterialTheme.colorScheme.background) {
-                    Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).imePadding()
-                        .verticalScroll(rememberScrollState()).padding(20.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
-                        Text(tr(R.string.app_name),style=MaterialTheme.typography.headlineLarge)
+                    Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).imePadding().padding(horizontal=20.dp)) {
+                        Row(Modifier.fillMaxWidth().heightIn(min=54.dp),verticalAlignment=Alignment.CenterVertically) {
+                            Image(painterResource(R.drawable.ic_pocket_worker),null,Modifier.size(30.dp))
+                            Spacer(Modifier.width(9.dp))
+                            Text(tr(R.string.app_name),Modifier.weight(1f),style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold)
+                            TextButton(onClick={settings=true}) {Text(tr(R.string.app_settings))}
+                        }
+                        Surface(shape=RoundedCornerShape(14.dp),color=MaterialTheme.colorScheme.surfaceContainer) {
+                            Row(Modifier.fillMaxWidth().padding(4.dp)) {
+                                listOf("worker" to R.string.role_worker,"controller" to R.string.role_controller).forEach { (value,label) ->
+                                    val active = role == value
+                                    Surface(Modifier.weight(1f),shape=RoundedCornerShape(11.dp),
+                                        color=if(active)MaterialTheme.colorScheme.surface else Color.Transparent) {
+                                        Box(Modifier.selectable(active,role=Role.Tab) { role=value;store.put("role",value) }
+                                            .heightIn(min=44.dp),contentAlignment=Alignment.Center) {
+                                            Text(tr(label),fontWeight=if(active)FontWeight.Bold else FontWeight.Normal)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        key(role,origin,navigation) {
+                            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(vertical=14.dp),
+                                verticalArrangement=Arrangement.spacedBy(14.dp)) {
+                                if(role=="worker") WorkerScreen(this@MainActivity,api,enabled,foreground)
+                                else ControllerScreen(this@MainActivity,api,foreground)
+                            }
+                        }
+                    }
+                    if(settings) Sheet(tr(R.string.app_settings),{settings=false}) {
+                        Text(tr(R.string.language),style=MaterialTheme.typography.titleMedium)
                         Row(horizontalArrangement=Arrangement.spacedBy(6.dp)) {
                             listOf("system" to R.string.system,"en" to R.string.english,"ko" to R.string.korean).forEach { (lang,label) ->
                                 FilterChip(selected=AppLanguage.choice()==lang,onClick={
+                                    settings=false
                                     AppLanguage.select(this@MainActivity,lang)
                                     if(android.os.Build.VERSION.SDK_INT<33) recreate()
                                 },label={Text(tr(label))})
                             }
                         }
-                        Row(horizontalArrangement=Arrangement.spacedBy(10.dp)) {
-                            listOf("worker" to tr(R.string.role_worker), "controller" to tr(R.string.role_controller)).forEach { (value,title) ->
-                                FilterChip(selected=role==value,onClick={ role=value;store.put("role",value);message="" },label={Text(title)})
-                            }
-                        }
-                        TextButton(onClick={settings=!settings}) { Text(tr(R.string.setup_details)) }
-                        if (settings || origin.isEmpty()) {
-                        if (origin.isEmpty() || base != origin) Text(tr(R.string.relay_hint))
                         Field(tr(R.string.relay_address),base,{base=it})
-                        if (base != origin) OutlinedButton(onClick={
-                            runCatching { api.configure(base);origin=api.base;base=origin;message=tr(R.string.address_saved) }
-                                .onFailure { message=tr(R.string.invalid_address) }
-                        }, enabled=!worker && !watch) { Text(tr(R.string.save_address)) }
-                        if (message.isNotEmpty()) Text(message)
-                        }
-                        HorizontalDivider()
-                        key(origin) {
-                            if (role=="worker") WorkerScreen(this@MainActivity,api,enabled,foreground)
-                            else ControllerScreen(this@MainActivity,api,foreground)
-                        }
+                        if(base!=origin) Button(enabled=!worker && !watch && loginState.pending==null,onClick={
+                            runCatching { api.configure(base);origin=api.base;message=tr(R.string.address_saved) }
+                                .onFailure {message=tr(R.string.invalid_address)}
+                        }) { Text(tr(R.string.save_address)) }
+                        if(message.isNotEmpty()) Text(message)
                     }
                 }
             }
         }
+    }
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if(intent.action!=Intent.ACTION_VIEW) {
+            setIntent(intent)
+            acceptNotification(intent,SecureStore(this))
+        }
+    }
+    private fun acceptNotification(intent: Intent,store: SecureStore) {
+        if(intent.action==Intent.ACTION_VIEW || !intent.getBooleanExtra("controller",false)) return
+        role="controller";store.put("role",role)
+        intent.getStringExtra("job")?.let { store.put("relay.job",it);navigation++ }
     }
     override fun onStart() { super.onStart(); foreground=true }
     override fun onStop() { foreground=false;super.onStop() }
