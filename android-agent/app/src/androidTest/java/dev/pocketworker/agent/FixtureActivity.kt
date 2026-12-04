@@ -13,6 +13,6 @@ class FixtureActivity : Activity() {
         val button=Button(this).apply {text="검증 버튼";setOnClickListener {label.text="클릭 성공"}}
         content.addView(edit);content.addView(button);content.addView(label)
         repeat(45){i->content.addView(TextView(this).apply {text="검증 행 "+i; minHeight=110})}
-        setContentView(ScrollView(this).apply {addView(content)})
+        setContentView(ScrollView(this).apply {fitsSystemWindows=true;addView(content)})
     }
 }

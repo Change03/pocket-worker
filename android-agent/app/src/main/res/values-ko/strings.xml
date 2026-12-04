@@ -131,7 +131,8 @@
     <string name="choose_first">열고 싶은 설치 앱의 이름을 말해 주세요.</string>
     <string name="repeating">같은 화면과 동작이 반복되었습니다.</string>
     <string name="agent_done">작업을 마쳤습니다.</string>
-    <string name="screen_changed">화면이 바뀌어 다시 관찰합니다.</string>
+    <string name="screen_changed">조작 대상을 다시 확인하기 위해 화면을 한 번 더 봅니다.</string>
+    <string name="target_keeps_changing">조작할 대상을 계속 확인할 수 없어 멈췄어요. 공기계에서 대상을 가리는 팝업이 있으면 닫고, 원하는 화면이 보이면 ‘계속’이라고 답해 주세요.</string>
     <string name="approval_needed">승인이 필요한 동작</string>
     <string name="approval_changed">승인이 만료되었거나 화면·버튼이 바뀌어 작업을 취소했습니다.</string>
     <string name="unlocked">공기계 잠금 해제 확인</string>

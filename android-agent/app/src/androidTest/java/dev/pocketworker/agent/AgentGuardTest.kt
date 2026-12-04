@@ -84,6 +84,27 @@ class AgentGuardTest {
         assertEquals("DONE",events.last().getString("state"))
     }
 
+    @Test fun twoUnverifiableTargetsPauseUntilHumanReplyAndThenResume() {
+        val screen = Screen()
+        var calls = 0
+        var questions = 0
+        val events = exercise(screen, think = {
+            calls++
+            if (it <= 2) { screen.amount++; click() } else done()
+        }) { frame, engine ->
+            if (frame.getString("state") == "PENDING_INPUT") {
+                questions++
+                assertEquals(2, calls)
+                assertEquals(0, screen.touches)
+                engine.receive(JSONObject().put("type", "INPUT_ANSWER")
+                    .put("questionId", frame.getJSONObject("pending").getString("questionId")).put("answer", "continue"))
+            }
+        }
+        assertEquals(1, questions)
+        assertEquals(3, calls)
+        assertEquals("DONE", events.last().getString("state"))
+        assertEquals(0, screen.touches)
+    }
     @Test fun changedPriceTerminatesBeforeTouch(){
         val screen=Screen();var gates=0
         val events=exercise(screen,think={ if(it<=2)click() else done() }) { frame,engine ->

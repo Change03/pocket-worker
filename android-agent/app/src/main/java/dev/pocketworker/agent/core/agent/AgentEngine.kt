@@ -147,6 +147,7 @@ class AgentEngine(private val store: SecureStore, private val command: JSONObjec
             provider ?: if (mode == "plan") ChatGptPlanProvider(store,::countCall) else OfficialApiProvider(store,mode,::countCall)
         }
         var previous = ""; var repeats = 0
+        var staleAttempts = 0
         var scopedDevice: AgentDevice? = null
         var selectedApps = emptyMap<String, String>()
         val goal = command.getString("goal")
@@ -176,6 +177,7 @@ class AgentEngine(private val store: SecureStore, private val command: JSONObjec
                     val o = service.observe()
                     val input = JSONObject().put("goal",command.getString("goal")).put("screen",o.body).put("ui_language",language)
                         .put("step",step).put("userAnswers",JSONArray(answers.toList()))
+                    if (staleAttempts > 0) input.put("previous_action", "Target changed before execution. Choose from this observation.")
                     val image = if (store.get("vision") == "on") service.vision(o) else null
                     val action = model.next(input,image)
                     val type = validate(action, o.body)
@@ -194,35 +196,50 @@ class AgentEngine(private val store: SecureStore, private val command: JSONObjec
                         "ASK_USER" -> ask(action.getString("question"))
                         "WAIT" -> { report("RUNNING",description); delay(action.getLong("ms")) }
                         else -> {
-                            var fresh = service.observe()
-                            if (fresh.fingerprint != o.fingerprint) { report("RUNNING",t(R.string.screen_changed)); continue }
-                            val summary = service.approvalSummary(action,fresh)
+                            val fresh = service.observe()
+                            val live = revalidateAction(action, o, fresh)
+                            val summary = service.approvalSummary(live, fresh)
+                            if (o.fingerprint != fresh.fingerprint && summary == null && service.approvalSummary(action, o) != null) throw ScreenChanged()
                             var approval: ApprovalBinding? = null
                             if (summary != null) {
-                                val rawLabel = service.buttonLabel(action,fresh)
+                                val rawLabel = service.buttonLabel(live,fresh)
                                 if(type=="CLICK" && (rawLabel.isNullOrBlank() || rawLabel.length>120)) throw ManualAction(R.string.unlabelled)
                                 val gate = UUID.randomUUID().toString()
                                 val elapsedDeadline = android.os.SystemClock.elapsedRealtime()+180_000
-                                val digest = hash(id + "|" + step + "|" + o.fingerprint + "|" + action + "|" + rawLabel + "|" + summary)
-                                val pending = JSONObject().put("approvalId",gate).put("observationId",o.id).put("actionDigest",digest).put("summary",summary)
+                                val digest = hash(id + "|" + step + "|" + fresh.fingerprint + "|" + live + "|" + rawLabel + "|" + summary)
+                                val pending = JSONObject().put("approvalId",gate).put("observationId",fresh.id).put("actionDigest",digest).put("summary",summary)
                                 rawLabel?.let { pending.put("button_label",it) }
                                 report("PENDING_APPROVAL",description,pending)
                                 val decision = try {waitFor("APPROVAL_DECISION",180_000) { it.optString("approvalId") == gate }}
                                     catch(e:kotlinx.coroutines.TimeoutCancellationException){throw StaleApproval()}
-                                if(decision.optString("decision") != "APPROVE" || decision.optString("observationId") != o.id ||
+                                if(decision.optString("decision") != "APPROVE" || decision.optString("observationId") != fresh.id ||
                                     decision.optString("actionDigest") != digest) throw StaleApproval()
                                 approval = ApprovalBinding(rawLabel,minOf(end,Instant.parse(decision.getString("expiresAt")).toEpochMilli()),elapsedDeadline)
-                                fresh = try {service.observe()} catch(e:ManualAction){throw StaleApproval()} catch(e:Locked){throw StaleApproval()}
-                                approval.verify(fresh.fingerprint==o.fingerprint,runCatching {service.buttonLabel(action,fresh)}.getOrNull())
-                                if(runCatching{service.approvalSummary(action,fresh)}.getOrNull()!=summary) throw StaleApproval()
+                                val confirmed = try {service.observe()} catch(e:ManualAction){throw StaleApproval()} catch(e:Locked){throw StaleApproval()}
+                                approval.verify(confirmed.fingerprint == fresh.fingerprint, runCatching { service.buttonLabel(live, confirmed) }.getOrNull())
+                                if(runCatching{service.approvalSummary(live,confirmed)}.getOrNull()!=summary) throw StaleApproval()
                             }
                             guard()
                             ledger("acting"); takingAction = true
-                            service.perform(action,fresh,approval)
+                            service.perform(live,fresh,approval)
+                            staleAttempts = 0
                             ledger("acted")
                             report("RUNNING",description)
                             takingAction = false; ledger("observing")
                         }
+                    }
+                } catch (e: ScreenChanged) {
+                    log(JSONObject().put("step", step).put("reason", e.message).toString())
+                    takingAction = false
+                    ledger("observing")
+                    previous = ""
+                    repeats = 0
+                    staleAttempts++
+                    if (staleAttempts == 1) {
+                        report("RUNNING", t(R.string.screen_changed))
+                    } else {
+                        ask(t(R.string.target_keeps_changing))
+                        staleAttempts = 0
                     }
                 } catch (e: Locked) {
                     report("DEVICE_LOCKED",t(R.string.locked))

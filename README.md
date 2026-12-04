@@ -57,6 +57,8 @@ flowchart LR
 
 The web app and relay share one origin. Browser credentials stay in Secure, HttpOnly cookies. The service worker caches the public app shell. Commands, profiles and approval data come from authenticated requests. The Android worker connects outbound and can run behind a home router.
 
+When a banner rotates or a timer ticks, the worker looks for the same control in the current screen. If it loses the target twice in a row, your controller asks you to check the phone and reply to resume.
+
 The model returns one action and a short `display_status` per step. The worker independently validates the app, screen and target. A sensitive action requires a single-use decision bound to that job, observation and action digest. Approval expires after 180 seconds or at the job deadline. The worker re-reads the original node and button label immediately before clicking. A changed label, amount or screen cancels the run. Runs stop at 20 steps or 15 minutes. The stop pill uses an accessibility overlay and shares the existing accessibility permission. With vision enabled, Android 14+ captures the selected app window. On Android 11–13 the worker crops the display capture and masks the stop pill. The worker pauses at protected fields and asks the owner to handle verification directly on the device.
 
 ## Model access and device operation
@@ -124,7 +126,7 @@ Node 22.12+ is required. Tests start a local Wrangler runtime with temporary SQL
 
 ### Beta verification
 
-The local Wrangler suite covers native and web login, pairing, tenant isolation, hibernation auto-response, accounting, UTC rollover, expiration and cleanup. Android tests cover reconnect policy, rejected, duplicate and expired approvals, target changes and the step limit. A dedicated emulator exercises an Android EditText, Button and ScrollView through the accessibility service. Mobile WebKit and Chromium tests cover pairing via a QR link and approving an actual relay job. Physical iPhone installation, end-user model inference, third-party app accounts and 24-hour endurance require device-specific testing.
+The local Wrangler suite covers native and web login, pairing, tenant isolation, hibernation auto-response, accounting, UTC rollover, expiration and cleanup. Android tests cover reconnect policy, rejected, duplicate and expired approvals, target changes and the step limit. A dedicated emulator exercises text entry, clicks and scrolling beside a changing banner. It also checks that covered, replaced or ambiguous targets receive no click. Mobile WebKit and Chromium tests cover pairing via a QR link and approving an actual relay job. Physical iPhone installation, end-user model inference, third-party app accounts and 24-hour endurance require device-specific testing.
 
 ## License, funding and disclaimer
 

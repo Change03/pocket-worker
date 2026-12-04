@@ -131,7 +131,8 @@
     <string name="choose_first">Name the installed app you want to open.</string>
     <string name="repeating">The same action and screen repeated.</string>
     <string name="agent_done">Job completed.</string>
-    <string name="screen_changed">The screen changed. Observing again.</string>
+    <string name="screen_changed">Checking the screen once more to locate the intended control.</string>
+    <string name="target_keeps_changing">Paused because the intended control could not be verified. Dismiss any popup covering it on the spare phone, then reply “continue” when the intended screen is visible.</string>
     <string name="approval_needed">Approval required</string>
     <string name="approval_changed">Approval expired or the screen or button changed. The job was cancelled.</string>
     <string name="unlocked">Worker unlocked.</string>

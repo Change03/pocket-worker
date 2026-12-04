@@ -7,7 +7,10 @@ import android.accessibilityservice.GestureDescription
 import android.app.KeyguardManager
 import android.graphics.Bitmap
 import android.graphics.Path
+import android.graphics.Point
 import android.graphics.Rect
+import android.graphics.Region
+import android.graphics.RegionIterator
 import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
@@ -37,7 +40,8 @@ data class ApprovalBinding(val rawLabel: String?,val expiresAt: Long,val elapsed
 }
 class Locked : Exception(tr(R.string.locked))
 fun hash(text: String) = MessageDigest.getInstance("SHA-256").digest(text.toByteArray()).joinToString("") { "%02x".format(it) }
-data class Observation(val id: String, val pkg: String, val window: Int, val body: JSONObject, val fingerprint: String, val nodes: Map<String, AccessibilityNodeInfo>)
+data class Observation(val id: String, val pkg: String, val window: Int, val body: JSONObject, val fingerprint: String, val nodes: Map<String, AccessibilityNodeInfo>,
+                       val rows: Map<String, String> = emptyMap(), val panes: List<String> = emptyList())
 
 interface AgentDevice {
     suspend fun selectApps(commandId: String, ownerText: String, continuation: Boolean): Map<String, String>
@@ -61,12 +65,18 @@ class AgentAccessibilityService : AccessibilityService(), AgentDevice {
     @Volatile private var lastEvent = 0L
     private val protectedText = Regex("비밀번호|본인\\s*인증|일회용\\s*(번호|코드)|인증\\s*번호|보안\\s*키패드|보안문자|로봇이 아닙니다|captcha|one.time.password|verification code", RegexOption.IGNORE_CASE)
     private val risky = Regex("결제|송금|이체|구매|주문|탈퇴|삭제|보내기|전송|등록|구독|신청|동의|확정|확인|제출|예약|공유|purchase|buy|pay|send|delete|transfer|confirm|submit", RegexOption.IGNORE_CASE)
-    override fun onServiceConnected() { current = this; restrictTo(emptyMap()) }
+    override fun onServiceConnected() { restrictTo(emptyMap()); current = this }
     private fun restrictTo(apps: Map<String, String>) {
+        val info = serviceInfo
+        if (info == null) {
+            targets = emptyMap()
+            return
+        }
         targets = apps
-        serviceInfo = serviceInfo.apply { packageNames = apps.keys.ifEmpty { setOf(packageName) }.toTypedArray() }
+        serviceInfo = info.apply { packageNames = apps.keys.ifEmpty { setOf(packageName) }.toTypedArray() }
     }
     override suspend fun selectApps(commandId: String, ownerText: String, continuation: Boolean) = withContext(Dispatchers.Main.immediate) {
+        if (serviceInfo == null) throw ManualAction(R.string.enable_service)
         val installed = NamedApps.installed(this@AgentAccessibilityService)
         val previous = previousApp.takeIf { continuation && SystemClock.elapsedRealtime() - previousAt < 600_000 }
         val matches = NamedApps.match(ownerText, installed, previous)
@@ -85,7 +95,12 @@ class AgentAccessibilityService : AccessibilityService(), AgentDevice {
         previousApp = null
         restrictTo(emptyMap())
     }
-    override fun onAccessibilityEvent(event: AccessibilityEvent?) { lastEvent = SystemClock.elapsedRealtime() }
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        when (event?.eventType) {
+            AccessibilityEvent.TYPE_WINDOWS_CHANGED, AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED,
+            AccessibilityEvent.TYPE_VIEW_SCROLLED -> lastEvent = SystemClock.elapsedRealtime()
+        }
+    }
     override fun onInterrupt() { lastEvent = SystemClock.elapsedRealtime() }
     private var stopButton: android.widget.Button? = null
     private val main = android.os.Handler(android.os.Looper.getMainLooper())
@@ -133,6 +148,7 @@ class AgentAccessibilityService : AccessibilityService(), AgentDevice {
 
     override fun observe(): Observation {
         unlocked()
+        if (Build.VERSION.SDK_INT >= 33) clearCache()
         val root = rootInActiveWindow
         val pkg = root?.packageName?.toString().orEmpty()
         val observationId = UUID.randomUUID().toString()
@@ -144,13 +160,18 @@ class AgentAccessibilityService : AccessibilityService(), AgentDevice {
         }
         val byId = linkedMapOf<String, AccessibilityNodeInfo>()
         val nodes = JSONArray()
+        val rows = mutableMapOf<String, String>()
+        val panes = mutableListOf(root.className?.toString().orEmpty())
         val screen = Rect().also(root::getBoundsInScreen)
         var visited = 0
         var chars = 0
         var truncated = false
-        fun walk(n: AccessibilityNodeInfo, path: String, depth: Int) {
+        fun walk(n: AccessibilityNodeInfo, path: String, depth: Int, itemRoot: String?) {
             if (++visited > 400 || nodes.length() >= 100 || chars >= 7500 || depth > 25) { truncated = true; return }
+            if (Build.VERSION.SDK_INT < 33 && !n.refresh()) { truncated = true; return }
             if (!n.isVisibleToUser) return
+            val row = if (n.collectionItemInfo != null) path else itemRoot
+            n.paneTitle?.let { panes.add(it.toString()) }
             val label = n.text?.toString().orEmpty().take(180)
             val desc = n.contentDescription?.toString().orEmpty().take(120)
             val rid = n.viewIdResourceName.orEmpty().takeLast(96)
@@ -167,28 +188,27 @@ class AgentAccessibilityService : AccessibilityService(), AgentDevice {
                 if (n.isScrollable) item.put("scrollable", true)
                 nodes.put(item)
                 byId[path] = n
+                if (row != null) rows[path] = row
                 chars += label.length + desc.length + rid.length
             }
+            val collection = n.collectionInfo != null || n.className?.toString()?.substringAfterLast('.') in setOf("RecyclerView", "ListView", "GridView")
             for (i in 0 until n.childCount) {
                 if (visited >= 400 || nodes.length() >= 100 || chars >= 7500) { truncated = true; break }
-                n.getChild(i)?.let { walk(it, path + "." + i, depth + 1) }
+                val childPath = "$path.$i"
+                n.getChild(i)?.let { walk(it, childPath, depth + 1, if (collection) childPath else row) }
             }
         }
-        walk(root, "r", 0)
+        walk(root, "r", 0, null)
         body.put("package", pkg).put("window", root.windowId).put("nodes", nodes).put("truncated", truncated)
             .put("screenBounds", JSONArray(listOf(screen.left, screen.top, screen.right, screen.bottom)))
-        val fingerprint = hash(pkg + "|" + root.windowId + "|" + screen.flattenToString() + "|" + nodes)
-        return Observation(observationId, pkg, root.windowId, body, fingerprint, byId)
+        val fingerprint = hash(pkg + "|" + root.windowId + "|" + screen.flattenToString() + "|" + panes + "|" + nodes)
+        return Observation(observationId, pkg, root.windowId, body, fingerprint, byId, rows, panes)
     }
 
     fun target(action: JSONObject, o: Observation): AccessibilityNodeInfo? {
-        val named = action.optString("nodeId")
-        if (named.isNotBlank()) return o.nodes[named] ?: throw ManualAction(R.string.missing_item)
-        if (action.optString("type") != "CLICK") return null
-        val x = action.getInt("x"); val y = action.getInt("y")
-        return o.nodes.values.filter { it.isClickable && Rect().also(it::getBoundsInScreen).contains(x, y) }
-            .minByOrNull { n -> Rect().also(n::getBoundsInScreen).let { it.width().toLong() * it.height() } }
-            ?: throw ManualAction(R.string.unknown_target)
+        if (!action.has("nodeId") && action.optString("type") != "CLICK") return null
+        val id = intendedNodeId(action, o) ?: throw ManualAction(R.string.unknown_target)
+        return o.nodes[id] ?: throw ManualAction(R.string.missing_item)
     }
     private fun rawLabel(node: AccessibilityNodeInfo?): String? =
         node?.let { listOf(it.text,it.contentDescription).firstOrNull { value -> !value.isNullOrBlank() }?.toString() }
@@ -257,47 +277,83 @@ class AgentAccessibilityService : AccessibilityService(), AgentDevice {
         }
 
     override suspend fun perform(action: JSONObject, o: Observation, approval: ApprovalBinding?) = withContext(Dispatchers.Main.immediate) {
-        val currentView = if(approval==null) observe() else try {observe()} catch(e:ManualAction){throw StaleApproval()} catch(e:Locked){throw StaleApproval()}
-        if(approval!=null) approval.verify(currentView.fingerprint==o.fingerprint,runCatching{buttonLabel(action,currentView)}.getOrNull())
-        if (currentView.fingerprint != o.fingerprint) throw ManualAction(R.string.wrong_screen)
-        val type = action.getString("type")
+        val currentView = if (approval == null) observe() else try { observe() }
+            catch (e: ManualAction) { throw StaleApproval() } catch (e: Locked) { throw StaleApproval() }
+        val live = if (approval == null) {
+            revalidateAction(action, o, currentView).also {
+                if (approvalSummary(it, currentView) != null) throw ScreenChanged()
+            }
+        } else {
+            approval.verify(currentView.fingerprint == o.fingerprint, runCatching { buttonLabel(action, currentView) }.getOrNull())
+            action
+        }
+        val type = live.getString("type")
         if (type == "LAUNCH_APP") {
-            launchSelected(action.getString("package"))
+            launchSelected(live.getString("package"))
             return@withContext
         }
-        check(o.pkg in targets && rootInActiveWindow?.windowId == o.window && rootInActiveWindow?.packageName?.toString() == o.pkg)
-        previousApp = o.pkg
+        fun changed(reason: String = "Active window or target changed"): Nothing = if (approval == null) throw ScreenChanged(reason) else throw StaleApproval()
+        val active = rootInActiveWindow ?: changed()
+        if (currentView.pkg !in targets || active.windowId != currentView.window || active.packageName?.toString() != currentView.pkg) changed()
+        previousApp = currentView.pkg
         previousAt = SystemClock.elapsedRealtime()
+        fun liveTarget(): AccessibilityNodeInfo {
+            val id = intendedNodeId(live, currentView) ?: changed()
+            val node = currentView.nodes[id] ?: changed()
+            val expected = node.identity()
+            if (!node.refresh() || !node.isVisibleToUser || !node.isEnabled) changed("Target unavailable")
+            if (node.windowId != currentView.window || node.packageName?.toString() != currentView.pkg || node.identity() != expected) changed("Target identity changed")
+            if (!currentView.clearCenter(id)) changed("Another control covers the target")
+            if (visiblePoint(currentView.window, node.screenBounds()) == null) changed("Another window covers the target")
+            return node
+        }
         when (type) {
             "BACK" -> check(performGlobalAction(GLOBAL_ACTION_BACK))
             "CLICK" -> {
-                val n = target(action, currentView) ?: throw ManualAction(R.string.no_target)
-                if(approval!=null) {
-                    val fresh=n.refresh() && n.isVisibleToUser && n.windowId==o.window && n.packageName?.toString()==o.pkg
-                    approval.verify(fresh,rawLabel(n))
-                    if(!n.performAction(AccessibilityNodeInfo.ACTION_CLICK)) throw StaleApproval()
-                    return@withContext
-                }
-                val r = Rect().also(n::getBoundsInScreen)
-                if (!n.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
-                    val path = Path().apply { moveTo(r.exactCenterX(), r.exactCenterY()) }
-                    gesture(path, 75)
+                val n = liveTarget()
+                if (approval != null) {
+                    approval.verify(true, rawLabel(n))
+                    if (!n.performAction(AccessibilityNodeInfo.ACTION_CLICK)) throw StaleApproval()
+                } else if (!n.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+                    val last = observe()
+                    val click = revalidateAction(live, currentView, last)
+                    val id = intendedNodeId(click, last) ?: changed()
+                    val target = last.nodes[id] ?: changed()
+                    if (approvalSummary(click, last) != null || last.body.optBoolean("truncated") || !last.clearCenter(id)) changed()
+                    val bounds = target.screenBounds()
+                    val point = visiblePoint(last.window, bounds) ?: changed()
+                    if (target != n || !target.isEnabled || !last.clearPoint(id, point.x, point.y)) changed()
+                    val host = last.nodes.any { (key, candidate) -> (id == key || id.startsWith("$key.")) && candidate.isClickable && candidate.isEnabled }
+                    if (!host) throw ManualAction(R.string.unknown_target)
+                    gesture(Path().apply { moveTo(point.x.toFloat(), point.y.toFloat()) }, 75)
                 }
             }
             "TYPE" -> {
-                val n = target(action, currentView) ?: throw ManualAction(R.string.no_field)
+                val n = liveTarget()
                 check(n.isEditable && !n.isPassword)
-                val args = Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, action.getString("text")) }
+                val args = Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, live.getString("text")) }
                 check(n.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args))
-                val expected = action.getString("text")
+                val expected = live.getString("text")
                 val limit = SystemClock.elapsedRealtime() + 2200
                 while (rootInActiveWindow?.windowId == o.window && n.refresh() && !n.isPassword && n.text?.toString() != expected && SystemClock.elapsedRealtime() < limit) delay(100)
                 if (rootInActiveWindow?.windowId != o.window || !n.refresh() || n.isPassword || n.text?.toString() != expected)
                     throw ManualAction(R.string.text_unconfirmed)
             }
             "SCROLL" -> {
-                val r = Rect().also { rootInActiveWindow!!.getBoundsInScreen(it) }
-                val d = action.getString("dir")
+                val id = currentView.primaryScrollId()
+                val container = id?.let { currentView.nodes.getValue(it) }
+                if (container != null && (!container.refresh() || !container.isVisibleToUser || !container.isEnabled ||
+                        !container.isScrollable || !currentView.clearCenter(id))) changed()
+                val r = container?.screenBounds() ?: active.screenBounds()
+                if (visiblePoint(currentView.window, r) == null) changed()
+                val d = live.getString("dir")
+                val native = when (d) {
+                    "LEFT" -> AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_LEFT
+                    "RIGHT" -> AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_RIGHT
+                    "UP" -> AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_UP
+                    else -> AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_DOWN
+                }
+                if (container != null && native in container.actionList && container.performAction(native.id)) return@withContext
                 val x = r.exactCenterX(); val y = r.exactCenterY()
                 val dx = when (d) { "LEFT" -> r.width() * .23f; "RIGHT" -> -r.width() * .23f; else -> 0f }
                 val dy = when (d) { "UP" -> r.height() * .23f; "DOWN" -> -r.height() * .23f; else -> 0f }
@@ -305,6 +361,31 @@ class AgentAccessibilityService : AccessibilityService(), AgentDevice {
                 gesture(path, 380)
             }
         }
+    }
+
+    private fun visiblePoint(windowId: Int, bounds: Rect): Point? {
+        val windows = this.windows
+        val target = windows.firstOrNull { it.id == windowId } ?: return null
+        fun region(window: AccessibilityWindowInfo) = if (Build.VERSION.SDK_INT >= 30) Region().also(window::getRegionInScreen)
+            else Region(Rect().also(window::getBoundsInScreen))
+        val visible = Region(bounds)
+        visible.op(region(target), Region.Op.INTERSECT)
+        val center = Point(bounds.centerX(), bounds.centerY())
+        for (other in windows.filter { it.layer > target.layer }) {
+            val cover = region(other)
+            if (other.type != AccessibilityWindowInfo.TYPE_SYSTEM && cover.contains(center.x, center.y)) return null
+            visible.op(cover, Region.Op.DIFFERENCE)
+        }
+        if (visible.contains(center.x, center.y)) return center
+        val pieces = RegionIterator(visible)
+        val piece = Rect()
+        var largest = 0L
+        var point: Point? = null
+        while (pieces.next(piece)) {
+            val area = piece.width().toLong() * piece.height()
+            if (area > largest) { largest = area; point = Point(piece.centerX(), piece.centerY()) }
+        }
+        return point
     }
 
     private suspend fun gesture(path: Path, duration: Long) = suspendCancellableCoroutine<Unit> { c ->

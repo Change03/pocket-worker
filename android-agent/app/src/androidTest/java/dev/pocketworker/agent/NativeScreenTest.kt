@@ -33,15 +33,15 @@ class NativeScreenTest {
         val previousEnabled=Settings.Secure.getInt(resolver,Settings.Secure.ACCESSIBILITY_ENABLED,0)
         val job = "native-screen"
         try {
-            if(disposable){
-                automation.adoptShellPermissionIdentity(android.Manifest.permission.WRITE_SECURE_SETTINGS)
+            if(disposable) automation.adoptShellPermissionIdentity(android.Manifest.permission.WRITE_SECURE_SETTINGS)
+            if(disposable && AgentAccessibilityService.current?.serviceInfo == null){
                 val others=previousServices.orEmpty().split(':').filter { it.isNotBlank() && ComponentName.unflattenFromString(it)!=component }
                 Settings.Secure.putString(resolver,setting,others.joinToString(":"))
                 delay(450)
                 Settings.Secure.putString(resolver,setting,(others+component.flattenToString()).joinToString(":"))
                 Settings.Secure.putInt(resolver,Settings.Secure.ACCESSIBILITY_ENABLED,1)
             }
-            val service=withTimeout(30_000){while(AgentAccessibilityService.current==null)delay(200);AgentAccessibilityService.current!!}
+            val service=withTimeout(30_000){while(AgentAccessibilityService.current?.serviceInfo==null)delay(200);AgentAccessibilityService.current!!}
             assertTrue(service.selectApps(job,"Open an uninstalled app",false).isEmpty())
             assertEquals("",service.observe().pkg)
             assertTrue(service.selectApps(job,"Open Notebook Lab and write a draft",true).isNotEmpty())
