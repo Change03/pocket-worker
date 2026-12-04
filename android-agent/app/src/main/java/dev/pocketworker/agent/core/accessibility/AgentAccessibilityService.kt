@@ -268,14 +268,30 @@ class AgentAccessibilityService : AccessibilityService(), AgentDevice {
     override suspend fun vision(o: Observation): String? {
         if (Build.VERSION.SDK_INT < 30 || o.pkg.isEmpty() || o.body.optBoolean("truncated")) return null
         val w = windows.firstOrNull { it.id == o.window } ?: return null
-        if (windows.any { it.id != w.id && it.layer > w.layer && it.type != AccessibilityWindowInfo.TYPE_SYSTEM }) return null
-        if (Build.VERSION.SDK_INT < 34 && windows.any { it.id != w.id && it.layer > w.layer }) return null
         val crop = Rect().also(w::getBoundsInScreen)
+        suspend fun permittedMask(): Rect? = withContext(Dispatchers.Main.immediate) {
+            val ownId = stopButton?.createAccessibilityNodeInfo()?.let { node ->
+                try { node.windowId } finally { if(Build.VERSION.SDK_INT < 33) node.recycle() }
+            }
+            val mask = Rect()
+            for (other in windows) {
+                if (other.id == w.id || other.layer <= w.layer) continue
+                val bounds = Rect().also(other::getBoundsInScreen)
+                if (!bounds.intersect(crop)) continue
+                if (other.id == ownId && other.type == AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY) {
+                    mask.union(bounds)
+                } else if (Build.VERSION.SDK_INT < 34 || other.type != AccessibilityWindowInfo.TYPE_SYSTEM) {
+                    return@withContext null
+                }
+            }
+            mask
+        }
+        val mask = permittedMask() ?: return null
         val raw = suspendCancellableCoroutine<Bitmap?> { c ->
             val callback = object : TakeScreenshotCallback {
                 override fun onSuccess(s: ScreenshotResult) {
                     val copy = s.hardwareBuffer.use { buffer -> Bitmap.wrapHardwareBuffer(buffer, s.colorSpace)?.let { hw ->
-                        try { hw.copy(Bitmap.Config.ARGB_8888, false) } finally { hw.recycle() }
+                        try { hw.copy(Bitmap.Config.ARGB_8888, Build.VERSION.SDK_INT < 34) } finally { hw.recycle() }
                     } }
                     if (c.isActive) c.resume(copy) else copy?.recycle()
                 }
@@ -291,8 +307,10 @@ class AgentAccessibilityService : AccessibilityService(), AgentDevice {
         } ?: return null
         try {
             if (observe().fingerprint != o.fingerprint) return null
+            mask.union(permittedMask() ?: return null)
             val image = if (Build.VERSION.SDK_INT >= 34) raw else {
                 if (!crop.intersect(0, 0, raw.width, raw.height)) return null
+                if (!mask.isEmpty) android.graphics.Canvas(raw).drawRect(mask,android.graphics.Paint().apply { color=android.graphics.Color.BLACK })
                 Bitmap.createBitmap(raw, crop.left, crop.top, crop.width(), crop.height())
             }
             val scale = minOf(1f, 640f / maxOf(image.width, image.height))

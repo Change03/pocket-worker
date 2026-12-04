@@ -71,7 +71,21 @@ class NativeScreenTest {
             service.perform(JSONObject().put("type","SCROLL").put("dir","DOWN"),o)
             service.settle()
             assertNotEquals(o.fingerprint,screen().fingerprint)
+            if(android.os.Build.VERSION.SDK_INT>=30){
+                service.showStop(3)
+                withTimeout(8000) {
+                    while(service.windows.none {it.type==android.view.accessibility.AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY})delay(100)
+                }
+                service.settle()
+                val encoded = service.vision(screen())
+                assertNotNull("Selected-app screenshot with the stop pill visible",encoded)
+                val jpeg=android.util.Base64.decode(encoded,android.util.Base64.NO_WRAP)
+                val bitmap=android.graphics.BitmapFactory.decodeByteArray(jpeg,0,jpeg.size)
+                assertNotNull(bitmap);assertTrue(bitmap.width in 1..640 && bitmap.height in 1..640);bitmap.recycle()
+                android.util.Log.i("PocketWorkerFixture","Selected Android window capture with stop pill verified")
+            }
         } finally {
+            AgentAccessibilityService.current?.showStop(null)
             store.put("apps",original)
             instrumentation.runOnMainSync { AgentAccessibilityService.current?.updateAllowedPackages() }
             if(disposable){
