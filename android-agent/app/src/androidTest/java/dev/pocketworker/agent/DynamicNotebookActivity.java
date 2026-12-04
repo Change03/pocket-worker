@@ -86,6 +86,20 @@ public class DynamicNotebookActivity extends Activity {
             page.addView(cover, new FrameLayout.LayoutParams(-1, -1));
         }
         if ("uncover".equals(change)) page.removeView(cover);
+        if ("popup".equals(change)) {
+            search.setText("Search");
+            cover = new Button(this);
+            cover.setText("Close");
+            cover.setOnClickListener(v -> page.removeView(cover));
+            page.addView(cover, new FrameLayout.LayoutParams(-1, -1));
+        }
+        if ("catalog".equals(change)) {
+            Button buy = new Button(this);
+            buy.setText("구매하기");
+            buy.setOnClickListener(v -> status.setText("Wrong purchase"));
+            content.addView(label("상품 9,900원"), 4);
+            content.addView(buy, 5);
+        }
         if ("risk".equals(change)) status.setText("결제 5000원");
     }
 

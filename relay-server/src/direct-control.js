@@ -1,0 +1,63 @@
+import { check, digest, fields, id, json, string } from "./common.js";
+
+const nodeId = value => {
+  check(typeof value === "string" && /^r(?:\.\d{1,3}){0,25}$/.test(value),400,"INVALID_CONTROL");
+  return value;
+};
+
+export function readTurn(raw, now, deadline) {
+  fields(raw,["turnId","inApp","controls","text"]);
+  check(typeof raw.inApp==="boolean" && Array.isArray(raw.controls) && raw.controls.length<=32 &&
+    Array.isArray(raw.text) && raw.text.length<=8,400,"INVALID_TURN");
+  const controls=raw.controls.map(c=>{
+    fields(c,["id","label","kind"]);
+    check(c.kind==="tap" || c.kind==="field",400,"INVALID_CONTROL");
+    return {id:nodeId(c.id),label:string(c.label,80),kind:c.kind};
+  });
+  check(new Set(controls.map(c=>c.id)).size===controls.length,400,"DUPLICATE_CONTROL");
+  const text=raw.text.map(line=>string(line,100));
+  check(raw.inApp || (!controls.length && !text.length),400,"APP_SCOPE");
+  return {turnId:id(raw.turnId),inApp:raw.inApp,controls,text,expiresAt:new Date(Math.min(now+180000,deadline)).toISOString()};
+}
+
+function readAction(input) {
+  const type=input?.type;
+  switch(type) {
+    case "CLICK": fields(input,["type","nodeId"]); return {type,nodeId:nodeId(input.nodeId)};
+    case "TYPE": fields(input,["type","nodeId","text"]); return {type,nodeId:nodeId(input.nodeId),text:string(input.text,2000)};
+    case "SCROLL":
+      fields(input,["type","dir"]);check(["UP","DOWN","LEFT","RIGHT"].includes(input.dir),400,"INVALID_DIRECTION");return {type,dir:input.dir};
+    case "OPEN": case "BACK": case "REFRESH": fields(input,["type"]);return {type};
+    case "DONE": fields(input,["type","result"]);return {type,result:string(input.result,500)};
+    default: check(false,400,"INVALID_DIRECT_ACTION");
+  }
+}
+
+export async function submitAction(relay,job,data,now) {
+  fields(data,["turnId","action"]);
+  const turnId=id(data.turnId), action=readAction(data.action);
+  const actionHash=await digest(JSON.stringify(action));
+  const receipt=()=>json({commandId:job.id,turnId,accepted:true},202);
+  if (job.lastDirect?.turnId===turnId) {
+    check(job.lastDirect.hash===actionHash,409,"TURN_ALREADY_USED");
+    return receipt();
+  }
+  const turn=job.directTurn;
+  check(job.state==="RUNNING" && turn?.turnId===turnId && Date.parse(turn.expiresAt)>Math.max(now,Date.now()),409,"REFRESH_DIRECT_SCREEN");
+  if (action.type==="OPEN") check(!turn.inApp,409,"APP_ALREADY_OPEN");
+  else if (!["DONE","REFRESH"].includes(action.type)) check(turn.inApp,403,"APP_SCOPE");
+  if (action.nodeId) check(turn.controls.some(c=>c.id===action.nodeId && c.kind===(action.type==="TYPE"?"field":"tap")),409,"CONTROL_NOT_OFFERED");
+  const ws=relay.socket(job.deviceId);
+  check(ws?.deserializeAttachment()?.direct===true,409,"DIRECT_WORKER_UNAVAILABLE");
+  job.lastDirect={turnId,hash:actionHash};
+  job.directInFlight=true;
+  delete job.directTurn;
+  relay.write(job);
+  try { ws.send(JSON.stringify({type:"DIRECT_ACTION",commandId:job.id,turnId,action})); }
+  catch {
+    delete job.lastDirect;
+    relay.stopDirectOnDisconnect(job,Date.now());
+    ws.close(1011,"delivery interrupted");check(false,409,"DIRECT_DELIVERY_INTERRUPTED");
+  }
+  return receipt();
+}

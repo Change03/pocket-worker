@@ -1,11 +1,22 @@
+import { directControls } from "./direct-controls.js";
 const el=id=>document.getElementById(id);
 const secret=new URLSearchParams(location.hash.slice(1)).get("delegate_token");
 if(location.hash)history.replaceState(null,"",location.pathname);
 if(secret)el("key").value=secret;
 const end=new Set(["DONE","FAILED","CANCELLED","EXPIRED","OUTCOME_UNKNOWN"]);
 let token="", devices=[], jobs=[], selected="", current, sending=false, draft=null, retryAfter=0;
+let directApp=null;
+const renderDirect=directControls((jobId,turnId,action)=>run(async()=>{
+  if(current?.commandId!==jobId || current?.directTurn?.turnId!==turnId)return;
+  try { await api("/jobs/"+jobId+"/actions",{turnId,action}); }
+  catch(e){if(e.code==="REFRESH_DIRECT_SCREEN" || e.code==="TURN_ALREADY_USED"){await refresh();return;}throw e;}
+  delete current.directTurn;draw();
+  await new Promise(resolve=>setTimeout(resolve,850));
+  await refresh();
+}),()=>serverNow());
 function draw(){
   const device=devices.find(d=>d.deviceId===selected);
+  renderDirect(current,directApp,sending);
   el("device-state").textContent=(device?.connection||"offline").toUpperCase();
   const job=current, raw=job?.state, state=!raw?"IDLE":raw==="CANCELLED"?"CANCELED":["FAILED","EXPIRED","OUTCOME_UNKNOWN"].includes(raw)?"FAILED":
     ["PENDING_APPROVAL","DONE"].includes(raw)?raw:"RUNNING";
@@ -30,7 +41,7 @@ function draw(){
 }
 let offset=0;
 const serverNow=()=>Date.now()+offset;
-function clear(){token="";jobs=[];devices=[];selected="";current=null;draft=null;el("device").replaceChildren();draw();}
+function clear(){token="";directApp=null;jobs=[];devices=[];selected="";current=null;draft=null;el("device").replaceChildren();draw();}
 function select(){current=jobs.find(j=>j.deviceId===selected);draw();}
 async function api(path,body){
   if(Date.now()<retryAfter)throw Error("Rate limit. Wait before refreshing.");
@@ -39,11 +50,14 @@ async function api(path,body){
   const data=await res.json();
   if(res.status===401){clear();throw Error("Token expired or revoked. Ask the owner for a new kit.");}
   if(res.status===429)retryAfter=Date.now()+1000*(Number(res.headers.get("Retry-After"))||10);
-  if(!res.ok)throw Error(data.code||"HTTP "+res.status);
+  if(!res.ok){
+    const messages={UPDATE_WORKER_FOR_DIRECT_CONTROL:"Update Pocket Worker on the spare phone to beta 9 or later, then restart its worker session.",DIRECT_WORKER_UNAVAILABLE:"Reconnect the spare phone, then refresh."};
+    throw Object.assign(Error(messages[data.code]||data.code||"HTTP "+res.status),{code:data.code});
+  }
   return data;
 }
 async function refresh(){
-  const d=await api("/status");devices=d.devices;jobs=d.jobs;offset=Date.parse(d.server_time)-Date.now();
+  const d=await api("/status");devices=d.devices;jobs=d.jobs;directApp=d.directApp||null;offset=Date.parse(d.server_time)-Date.now();
   el("device").replaceChildren(...devices.map(item=>new Option(item.displayName,item.deviceId)));
   if(!devices.some(d=>d.deviceId===selected))selected=devices[0]?.deviceId||"";
   el("device").value=selected;select();

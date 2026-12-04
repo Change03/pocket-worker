@@ -1,5 +1,6 @@
 export const strings = {
   en: {
+    bridgeMode:"Access",modeCommands:"Send commands",modeDirect:"Direct control",sharedApp:"App name on the spare phone",shareHint:"Shares buttons and short screen text from this app with the external agent. The owner approves sensitive actions.",
     mirrorTitle:"Live screen",
     mirrorWatch:"Watch live",
     mirrorStop:"Stop watching",
@@ -89,6 +90,7 @@ export const strings = {
     states: "Queued|Running|Approval pending|Needs input|Sign in again|Device locked|Stopping|Completed|Failed|Cancelled|Expired|Outcome unknown",
   },
   ko: {
+    bridgeMode:"외부 AI 권한",modeCommands:"명령 보내기",modeDirect:"직접 조작",sharedApp:"공기계에서 조작할 앱 이름",shareHint:"이 앱의 버튼과 짧은 화면 문구를 외부 AI에 공유합니다. 민감 작업은 원래 폰에서 승인합니다.",
     mirrorTitle:"실시간 화면",
     mirrorWatch:"실시간으로 보기",
     mirrorStop:"시청 종료",

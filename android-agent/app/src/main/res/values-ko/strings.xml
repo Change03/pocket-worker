@@ -330,4 +330,14 @@
     <string name="mirror_busy">이 기기에 이미 화면 공유가 연결되어 있어요.</string>
     <string name="mirror_wait_expired">다른 기기가 참여하지 않아 종료됐어요. 준비되면 공유를 다시 시작하세요.</string>
     <string name="mirror_denied">공기계에서 Android 화면 공유를 허용해야 시작할 수 있어요.</string>
+    <string name="direct_ready">%1$s 화면을 외부 AI가 직접 조작 중이에요.</string>
+    <string name="direct_missing">공기계에서 ‘%1$s’ 앱 하나를 찾을 수 없어요. 연결 키트에 적은 앱 이름을 확인하세요.</string>
+    <string name="direct_open">공유한 앱을 엽니다.</string>
+    <string name="direct_click">선택한 버튼을 누릅니다.</string>
+    <string name="direct_type">선택한 입력칸에 글을 씁니다.</string>
+    <string name="direct_scroll">앱 화면을 스크롤합니다.</string>
+    <string name="direct_back">앱에서 뒤로 갑니다.</string>
+    <string name="direct_refresh">최신 화면을 읽습니다.</string>
+    <string name="direct_done">외부 AI가 작업을 마쳤습니다.</string>
+    <string name="direct_changed">대상이 바뀌어 최신 버튼 목록을 외부 AI에 보냅니다.</string>
 </resources>

@@ -330,4 +330,14 @@
     <string name="mirror_busy">This device already has a screen sharing session.</string>
     <string name="mirror_wait_expired">The other device did not join. Start sharing again when ready.</string>
     <string name="mirror_denied">Screen sharing needs your permission on this phone.</string>
+    <string name="direct_ready">%1$s is ready for the external agent.</string>
+    <string name="direct_missing">The app “%1$s” could not be identified on this phone. Check its installed name in the connection kit.</string>
+    <string name="direct_open">Opening the shared app.</string>
+    <string name="direct_click">Tapping the selected control.</string>
+    <string name="direct_type">Entering text in the selected field.</string>
+    <string name="direct_scroll">Scrolling in the shared app.</string>
+    <string name="direct_back">Going back in the shared app.</string>
+    <string name="direct_refresh">Reading the updated screen.</string>
+    <string name="direct_done">The external agent finished the task.</string>
+    <string name="direct_changed">The control changed. Sending the latest controls to the external agent.</string>
 </resources>

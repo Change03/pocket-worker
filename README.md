@@ -77,6 +77,8 @@ The model returns one action and a short `display_status` per step. The worker i
 
 ## Using with External Cloud Agents (Pickle, Muse, Operator/dot)
 
+**Let the external agent operate the app.** Install beta 9 or later on the spare phone. On the web controller open **External AI Bridge → Direct control**, select one device and enter the installed app name (for example, Naver). Create a new token and copy its kit to Pickle, Muse or Operator/dot. The agent can tap a labeled popup, enter a search, scroll, go back and finish the job. It receives a fresh set of controls if a target changes. The worker uses zero model calls in this mode. Purchase, send, publish and delete actions still go through the personal controller. A running command-mode job can be canceled before starting a new direct job.
+
 1. On your personal web controller, pair the Android worker and start its session. Open **External AI Bridge (Pickle / Muse / dot)**. Choose a worker or all currently paired workers, choose **1 hour**, **24 hours** or **Until revoked**, and create a token.
 2. Click **Copy external AI connection kit** and give the kit and your task to the external agent in a separate browser profile. The kit opens the `/delegate` page on your relay. A URL fragment pre-fills its password field and is removed from the address bar. The page keeps the credential in memory and sends it in the Authorization header. Keep the kit private.
 3. The agent uses **Connect → Run on Spare Phone**, waits 10–15 seconds and uses **Refresh Job Status**. When `HUMAN_APPROVAL_REQUIRED` appears, review the real button label and approve or cancel on your personal controller before expiry. Only your personal controller can answer a pending question. The delegate page shows the result and timeline on refresh.
@@ -86,10 +88,11 @@ The model returns one action and a short `display_status` per step. The worker i
 | --- | --- | --- |
 | Status and timeline | Paired devices and jobs | Granted devices and this token’s jobs |
 | Create or cancel a job | Own devices | One active job per token, cancel own jobs |
+| Read current app controls and send a single action | Issue a grant for one app | Direct token, own active job only |
 | Approve, answer, pair or remove devices | Yes | HTTP 403 |
 | List, create or revoke delegate tokens | Authenticated admin web session | HTTP 403 |
 
-Delegate API routes are `GET /status`, `POST /jobs` (deviceId, requestId, goal, optional en/ko language), `GET /jobs/{id}`, and `POST /jobs/{id}/cancel`. Use the same requestId when retrying a submission. Sensitive approvals continue through the existing admin approval endpoint. The admin web API uses `GET/POST /delegates` and `DELETE /delegates/{id}` with same-origin protection for writes. The owner’s SQLite object enforces a sliding 12 requests per minute, 600 accepted requests, 10 new jobs and 40 acknowledged GPT call attempts per token per UTC day. Excess requests return 429. Cloudflare counts incoming Worker requests even when the application rejects them. There is no automatic network polling on the delegate page.
+Delegate API routes are `GET /status`, `POST /jobs` (deviceId, requestId, goal, optional en/ko language), `GET /jobs/{id}`, and `POST /jobs/{id}/cancel`. Use the same requestId when retrying a submission. Direct grants can also submit `POST /jobs/{id}/actions` with the current turn ID. A turn contains up to 32 labeled controls and eight short text excerpts. Field values and screenshots are omitted. The relay clears the view after an action, cancellation or expiration (up to 180 seconds). Sensitive approvals continue through the existing admin approval endpoint. The admin web API uses `GET/POST /delegates` and `DELETE /delegates/{id}` with same-origin protection for writes. The owner’s SQLite object enforces a sliding 12 requests per minute, 600 accepted requests, 10 new jobs and 40 acknowledged GPT call attempts per token per UTC day. Excess requests return 429. Cloudflare counts incoming Worker requests even when the application rejects them. There is no automatic network polling on the delegate page.
 
 ## Relay usage and retention
 

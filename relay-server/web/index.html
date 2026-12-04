@@ -36,6 +36,8 @@
 </div></div>
 <section id="bridge"><details id="bridge-panel"><summary data-t="bridge"></summary><p data-t="bridgeHint"></p>
 <form id="issue-delegate"><label for="bridge-device" data-t="bridgeDevice"></label><select id="bridge-device"></select>
+<label for="bridge-mode" data-t="bridgeMode"></label><select id="bridge-mode"><option value="commands" data-t="modeCommands"></option><option value="direct" data-t="modeDirect"></option></select>
+<div id="direct-grant" hidden><label for="bridge-app" data-t="sharedApp"></label><input id="bridge-app" maxlength="80" autocomplete="off"><p data-t="shareHint"></p></div>
 <label for="ttl" data-t="duration"></label><select id="ttl"><option value="1h" data-t="oneHour"></option><option value="24h" data-t="oneDay"></option><option value="manual" data-t="untilRevoked"></option></select>
 <button id="issue-key" data-t="issue"></button></form><button id="copy-kit" type="button" hidden data-t="copyKit"></button>
 <p id="bridge-notice" role="status"></p><div id="delegate-list"></div></details></section>

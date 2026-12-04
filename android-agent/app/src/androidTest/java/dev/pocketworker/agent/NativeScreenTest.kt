@@ -2,6 +2,7 @@ package dev.pocketworker.agent
 
 import android.app.UiAutomation
 import android.content.ComponentName
+import android.content.Intent
 import android.provider.Settings
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -46,6 +47,7 @@ class NativeScreenTest {
             assertEquals("",service.observe().pkg)
             assertTrue(service.selectApps(job,"Open Notebook Lab and write a draft",true).isNotEmpty())
             service.settle()
+            instrumentation.targetContext.startActivity(Intent.makeRestartActivityTask(ComponentName(instrumentation.context, FixtureActivity::class.java)))
             val before=service.observe()
             service.perform(JSONObject().put("type","LAUNCH_APP").put("package",BuildConfig.FIXTURE_TARGET),before)
             suspend fun screen():Observation = withTimeout(12_000){
@@ -67,7 +69,7 @@ class NativeScreenTest {
                 } while(fresh.fingerprint!=prior || !fresh.body.toString().contains(text))
                 fresh
             }
-            var o=settledFixture("검증 입력")
+            var o=settledFixture("시작 상태")
             service.perform(JSONObject().put("type","TYPE").put("nodeId",find(o,"description","검증 입력")).put("text","native-test"),o)
             o=settledFixture("native-test")
             val click=JSONObject().put("type","CLICK").put("nodeId",find(o,"text","검증 버튼"))

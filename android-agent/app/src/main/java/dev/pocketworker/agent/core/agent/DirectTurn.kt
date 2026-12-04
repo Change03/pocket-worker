@@ -1,0 +1,61 @@
+package dev.pocketworker.agent.core.agent
+
+import dev.pocketworker.agent.R
+import dev.pocketworker.agent.core.accessibility.Observation
+import dev.pocketworker.agent.core.accessibility.clearCenter
+import org.json.JSONArray
+import org.json.JSONObject
+
+internal class DirectTurn(private val view: Observation, private val app: String) {
+    private val controls = linkedMapOf<String, Pair<String, String>>()
+    private val text = linkedSetOf<String>()
+    private val inApp = view.pkg == app
+    private val approvalButton = Regex("승인(?:하고 계속)?|approve(?: and continue)?",RegexOption.IGNORE_CASE)
+
+    init {
+        val nodes = view.body.optJSONArray("nodes") ?: JSONArray()
+        val items = (0 until nodes.length()).map(nodes::getJSONObject)
+        val clickable = items.filter { it.optBoolean("clickable") }.map { it.getString("id") }.toSet()
+        val editors = items.filter { it.optBoolean("editable") }.map { it.getString("id") }.toSet()
+        if (inApp) for (item in items) {
+            val id = item.getString("id")
+            if (!view.clearCenter(id) || view.nodes[id]?.isEnabled==false || editors.any { id.startsWith("$it.") }) continue
+            val field = id in editors
+            val label = if (field) {
+                view.nodes[id]?.hintText?.toString().orEmpty().ifBlank { item.optString("description").takeUnless { it == item.optString("text") }.orEmpty() }.ifBlank {
+                    item.optString("resourceId").substringAfterLast('/').ifBlank { "Text field" }
+                }
+            } else item.optString("text").ifBlank { item.optString("description") }
+            if (label.isBlank() || approvalButton.matches(label.trim())) continue
+            if (field || id in clickable || clickable.any { id.startsWith("$it.") }) {
+                if (controls.size<32) controls[id]=(if (field) "field" else "tap") to label.take(80)
+            } else if (text.size<8) text.add(label.take(100))
+        }
+    }
+
+    fun packet() = JSONObject().put("turnId",view.id).put("inApp",inApp).put("text",JSONArray(text.toList()))
+        .put("controls",JSONArray(controls.map { (id, value) ->
+            JSONObject().put("id",id).put("kind",value.first).put("label",value.second)
+        }))
+
+    fun action(raw: JSONObject, localized: (Int) -> String): JSONObject {
+        val out = JSONObject()
+        val type = raw.getString("type")
+        val status = when (type) {
+            "OPEN" -> { require(!inApp); out.put("type","LAUNCH_APP").put("package",app); R.string.direct_open }
+            "CLICK", "TYPE" -> {
+                val id = raw.getString("nodeId")
+                require(inApp && controls[id]?.first == if (type=="TYPE") "field" else "tap")
+                out.put("type",type).put("nodeId",id)
+                if (type=="TYPE") out.put("text",raw.getString("text"))
+                if (type=="TYPE") R.string.direct_type else R.string.direct_click
+            }
+            "SCROLL" -> { require(inApp); out.put("type",type).put("dir",raw.getString("dir")); R.string.direct_scroll }
+            "BACK" -> { require(inApp); out.put("type",type); R.string.direct_back }
+            "REFRESH" -> { out.put("type","WAIT").put("ms",100); R.string.direct_refresh }
+            "DONE" -> { out.put("type",type).put("result",raw.getString("result")); R.string.direct_done }
+            else -> throw IllegalArgumentException("Invalid direct action")
+        }
+        return out.put("display_status",localized(status))
+    }
+}

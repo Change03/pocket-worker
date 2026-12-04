@@ -13,10 +13,11 @@ export class TestRelay extends OwnerRelay {
       if(expired)this.sql.exec("UPDATE delegates SET expires=? WHERE id=?",Date.now()-10,id);
       return json({});
     }
-    if (url.pathname === "/_test/age-approval") {
+    if (url.pathname === "/_test/age-approval" || url.pathname === "/_test/age-turn") {
       const job = JSON.parse(this.one("SELECT data FROM jobs WHERE id=?",command).data);
       const at=Date.now()+650;
-      job.pending.expiresAt=new Date(at).toISOString();
+      const interaction=url.pathname.endsWith("age-turn") ? job.directTurn : job.pending;
+      interaction.expiresAt=new Date(at).toISOString();
       this.write(job);await this.ctx.storage.setAlarm(at);
       return json({at});
     }

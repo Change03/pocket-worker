@@ -41,7 +41,8 @@ data class ApprovalBinding(val rawLabel: String?,val expiresAt: Long,val elapsed
 class Locked : Exception(tr(R.string.locked))
 fun hash(text: String) = MessageDigest.getInstance("SHA-256").digest(text.toByteArray()).joinToString("") { "%02x".format(it) }
 data class Observation(val id: String, val pkg: String, val window: Int, val body: JSONObject, val fingerprint: String, val nodes: Map<String, AccessibilityNodeInfo>,
-                       val rows: Map<String, String> = emptyMap(), val panes: List<String> = emptyList())
+                       val rows: Map<String, String> = emptyMap(), val panes: List<String> = emptyList(),
+                       val drawingOrder: Map<String,Int> = emptyMap())
 
 interface AgentDevice {
     suspend fun selectApps(commandId: String, ownerText: String, continuation: Boolean): Map<String, String>
@@ -63,8 +64,11 @@ class AgentAccessibilityService : AccessibilityService(), AgentDevice {
     private var previousApp: String? = null
     private var previousAt = 0L
     @Volatile private var lastEvent = 0L
-    private val protectedText = Regex("비밀번호|본인\\s*인증|일회용\\s*(번호|코드)|인증\\s*번호|보안\\s*키패드|보안문자|로봇이 아닙니다|captcha|one.time.password|verification code", RegexOption.IGNORE_CASE)
-    private val risky = Regex("결제|송금|이체|구매|주문|탈퇴|삭제|보내기|전송|등록|구독|신청|동의|확정|확인|제출|예약|공유|purchase|buy|pay|send|delete|transfer|confirm|submit", RegexOption.IGNORE_CASE)
+    private val protectedText = Regex("비밀번호|본인\\s*인증|일회용\\s*(번호|코드)|인증\\s*번호|보안\\s*키패드|보안문자|로봇이 아닙니다|captcha|\\bpassword\\b|passcode|one.time.(password|code)|verification code|security code|카드\\s*번호|card number", RegexOption.IGNORE_CASE)
+    private val risky = Regex("결제|송금|이체|구매|주문|탈퇴|삭제|보내기|전송|등록|구독|신청|동의|승인|허용|확정|확인|제출|예약|공유|purchase|buy|pay|send|delete|transfer|confirm|submit|approve|authorize|consent|allow|place order|checkout|withdraw|subscribe|remove account", RegexOption.IGNORE_CASE)
+    private val price = Regex("""(?:\d[\d,.]*\s*원|[₩$€£]\s*\d)""")
+    private val routineButton = Regex("""(?:검색(?:창|하기)?|닫기|광고\s*(?:닫기|건너뛰기)|건너뛰기|search|close|dismiss|skip(?: ad)?|×|✕)""", RegexOption.IGNORE_CASE)
+    private val transaction = Regex("""(?:결제|주문|송금|이체|삭제|탈퇴)\s*(?:[₩\d]|금액|확인|정보|수단|예정|하시|할까요)|받는\s*(?:사람|분|계좌)|총\s*결제|checkout|order summary|payment method|amount due|recipient|are you sure|confirm (?:payment|transfer|deletion)""", RegexOption.IGNORE_CASE)
     override fun onServiceConnected() { restrictTo(emptyMap()); current = this }
     private fun restrictTo(apps: Map<String, String>) {
         val info = serviceInfo
@@ -161,6 +165,7 @@ class AgentAccessibilityService : AccessibilityService(), AgentDevice {
         val byId = linkedMapOf<String, AccessibilityNodeInfo>()
         val nodes = JSONArray()
         val rows = mutableMapOf<String, String>()
+        val order = mutableMapOf<String,Int>()
         val panes = mutableListOf(root.className?.toString().orEmpty())
         val screen = Rect().also(root::getBoundsInScreen)
         var visited = 0
@@ -170,6 +175,7 @@ class AgentAccessibilityService : AccessibilityService(), AgentDevice {
             if (++visited > 400 || nodes.length() >= 100 || chars >= 7500 || depth > 25) { truncated = true; return }
             if (Build.VERSION.SDK_INT < 33 && !n.refresh()) { truncated = true; return }
             if (!n.isVisibleToUser) return
+            if (n.drawingOrder>0) order[path]=n.drawingOrder
             val row = if (n.collectionItemInfo != null) path else itemRoot
             n.paneTitle?.let { panes.add(it.toString()) }
             val label = n.text?.toString().orEmpty().take(180)
@@ -201,8 +207,8 @@ class AgentAccessibilityService : AccessibilityService(), AgentDevice {
         walk(root, "r", 0, null)
         body.put("package", pkg).put("window", root.windowId).put("nodes", nodes).put("truncated", truncated)
             .put("screenBounds", JSONArray(listOf(screen.left, screen.top, screen.right, screen.bottom)))
-        val fingerprint = hash(pkg + "|" + root.windowId + "|" + screen.flattenToString() + "|" + panes + "|" + nodes)
-        return Observation(observationId, pkg, root.windowId, body, fingerprint, byId, rows, panes)
+        val fingerprint = hash(pkg + "|" + root.windowId + "|" + screen.flattenToString() + "|" + panes + "|" + nodes + "|" + order)
+        return Observation(observationId, pkg, root.windowId, body, fingerprint, byId, rows, panes, order)
     }
 
     fun target(action: JSONObject, o: Observation): AccessibilityNodeInfo? {
@@ -222,13 +228,26 @@ class AgentAccessibilityService : AccessibilityService(), AgentDevice {
         if (type == "CLICK" && node != null && node.text.isNullOrBlank() && node.contentDescription.isNullOrBlank()) {
             throw ManualAction(R.string.unlabelled)
         }
-        val text = node?.let { listOfNotNull(it.text, it.contentDescription, it.viewIdResourceName).joinToString(" ") }.orEmpty()
+        val nodeId = intendedNodeId(action,o)
+        val branch = if (nodeId==null) emptyList() else o.nodes.filter { (id,n) ->
+            id==nodeId || (n.isClickable && nodeId.startsWith("$id."))
+        }.values
+        val text = branch.flatMap { listOfNotNull(it.text,it.contentDescription,it.viewIdResourceName?.substringAfterLast('/')) }.joinToString(" ")
         val items = o.body.getJSONArray("nodes")
         val labels = (0 until items.length()).map { items.getJSONObject(it) }
             .flatMap { listOf(it.optString("text"), it.optString("description")) }.filter { it.isNotBlank() }.distinct()
-        val context = labels.filter { risky.containsMatchIn(it) || it.contains("원") || it.contains("받는") || it.contains("수신") }
+        val context = labels.filter { risky.containsMatchIn(it) || price.containsMatchIn(it) || it.contains("받는") || it.contains("수신") }
+        val routine = when (type) {
+            "SCROLL" -> true
+            "CLICK" -> routineButton.matches(rawLabel(node).orEmpty().trim())
+            "TYPE" -> node != null && listOf(node.hintText,node.contentDescription,node.viewIdResourceName?.substringAfterLast('/')).any {
+                it?.contains("검색")==true || it?.contains("search",ignoreCase=true)==true
+            }
+            else -> false
+        }
+        val reviewContext = labels.any(transaction::containsMatchIn) || (context.isNotEmpty() && !routine)
         val publishing = type == "CLICK" && Regex("발행|게시|포스팅|올리기|publish|\\bpost\\b", RegexOption.IGNORE_CASE).containsMatchIn(text)
-        if (!publishing && context.isEmpty() && !risky.containsMatchIn(text) && !(type == "CLICK" && (text.isBlank() || o.pkg == "com.kakao.talk")) &&
+        if (!publishing && !reviewContext && !risky.containsMatchIn(text) && !(type == "CLICK" && (text.isBlank() || o.pkg == "com.kakao.talk")) &&
             !(type == "TYPE" && o.pkg == "com.kakao.talk")) return null
         val details = (context + labels.take(5)).distinct().joinToString(" · ").take(320)
         return (targets[o.pkg] + " · " + type + " · " + text.take(100) + "\n" + details +

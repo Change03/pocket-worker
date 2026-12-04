@@ -48,7 +48,7 @@ export default {
         const claims = await open(env,"delegate",explicit.slice(7 + delegatePrefix.length));
         headers.delete("Authorization");headers.delete("Cookie");
         headers.set("X-Delegate-Id",claims.id);
-        return await ownerRequest(env,claims.owner,request,headers,request.method==="POST" && (path==="/jobs" || path.endsWith("/cancel")));
+        return await ownerRequest(env,claims.owner,request,headers,request.method==="POST" && (path==="/jobs" || path.endsWith("/cancel") || path.endsWith("/actions")));
       }
       if (path === "/delegates" || path.startsWith("/delegates/")) {
         check(!explicit,403,"ADMIN_WEB_ONLY");

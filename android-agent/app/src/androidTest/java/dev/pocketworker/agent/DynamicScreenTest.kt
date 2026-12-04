@@ -154,6 +154,82 @@ class DynamicScreenTest {
         android.util.Log.i("PocketWorkerFixture","Moving banner: coordinate click, text and scroll completed without a replan")
     }
 
+    @Test fun directBrowserHandlesTwoTargetChangesThenClosesPopupAndSearches() = fixture { service, show ->
+        show("catalog")
+        awaitScreen(service) { it.toString().contains("9,900") }
+        val reports=mutableListOf<String>()
+        var turns=0
+        val secretText="local draft"
+        val command=JSONObject().put("type","COMMAND").put("commandId",job).put("goal","Search for an article")
+            .put("directApp","Notebook Lab").put("deadline",Instant.now().plusSeconds(90).toString())
+        lateinit var engine:AgentEngine
+        engine=AgentEngine(SecureStore(test.targetContext),command,{ raw ->
+            val f=JSONObject(raw)
+            assertEquals("REPORT",f.getString("type"))
+            reports+=f.getString("state")
+            val turn=f.optJSONObject("directTurn")
+            if (turn!=null) {
+                assertTrue(turn.getBoolean("inApp"))
+                assertFalse(turn.toString().contains(secretText))
+                val controls=turn.getJSONArray("controls")
+                val items=(0 until controls.length()).map(controls::getJSONObject)
+                fun tap(label:String)=JSONObject().put("type","CLICK").put("nodeId",items.single { it.getString("label")==label }.getString("id"))
+                val action=when (++turns) {
+                    1 -> tap("Search").also { show("rename") }
+                    2 -> tap("Open sponsor").also { show("popup") }
+                    3 -> tap("Close")
+                    4 -> JSONObject().put("type","TYPE").put("nodeId",items.single { it.getString("kind")=="field" }.getString("id")).put("text",secretText)
+                    5 -> tap("Search")
+                    6 -> {
+                        assertTrue(service.observe().body.toString().contains("Clicks 1"))
+                        JSONObject().put("type","DONE").put("result","Search completed")
+                    }
+                    else -> error("Unexpected browser turn $turns")
+                }
+                engine.receive(JSONObject().put("type","DIRECT_ACTION").put("turnId",turn.getString("turnId")).put("action",action))
+            }
+            if (f.getString("state").startsWith("PENDING")) engine.receive(JSONObject().put("type","CANCEL"))
+            engine.receive(JSONObject().put("type","ACK").put("seq",f.getInt("seq")))
+            true
+        }, {}, {service}, object:LLMProvider{
+            override suspend fun next(input:JSONObject,jpeg:String?):JSONObject = error("Direct control called a model")
+        })
+        engine.run()
+        assertEquals(reports.toString(),"DONE",reports.last())
+        assertEquals(6,turns)
+        assertFalse(reports.any { it.startsWith("PENDING") })
+        android.util.Log.i("PocketWorkerFixture","Direct browser recovered two changes, dismissed a popup, typed and searched without human input or model calls")
+    }
+
+    @Test fun directPurchaseStillRequiresTheController() = fixture { service,show ->
+        show("catalog")
+        awaitScreen(service) { it.toString().contains("구매하기") }
+        var approvals=0
+        val command=JSONObject().put("type","COMMAND").put("commandId",job).put("goal","Look at a product")
+            .put("directApp","Notebook Lab").put("deadline",Instant.now().plusSeconds(60).toString())
+        lateinit var engine:AgentEngine
+        engine=AgentEngine(SecureStore(test.targetContext),command,{ raw ->
+            val f=JSONObject(raw)
+            engine.receive(JSONObject().put("type","ACK").put("seq",f.getInt("seq")))
+            f.optJSONObject("directTurn")?.let { turn ->
+                val controls=turn.getJSONArray("controls")
+                val buy=(0 until controls.length()).map(controls::getJSONObject).single { it.getString("label")=="구매하기" }
+                engine.receive(JSONObject().put("type","DIRECT_ACTION").put("turnId",turn.getString("turnId"))
+                    .put("action",JSONObject().put("type","CLICK").put("nodeId",buy.getString("id"))))
+            }
+            if (f.getString("state")=="PENDING_APPROVAL") {
+                assertEquals("구매하기",f.getJSONObject("pending").getString("button_label"))
+                approvals++
+                engine.receive(JSONObject().put("type","CANCEL"))
+            }
+            true
+        },{},{service})
+        engine.run()
+        assertEquals(1,approvals)
+        service.selectApps(job,"Notebook Lab",false)
+        assertTrue(service.observe().body.toString().contains("Clicks 0"))
+    }
+
     @Test fun replacedDuplicatedAndCoveredTargetsReceiveNoClick() = fixture { service, show ->
         for (change in listOf("rename", "duplicate", "cover")) {
             show("")

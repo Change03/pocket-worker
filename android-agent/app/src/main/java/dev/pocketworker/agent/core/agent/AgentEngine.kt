@@ -32,6 +32,7 @@ class AgentEngine(private val store: SecureStore, private val command: JSONObjec
     private val held = mutableListOf<JSONObject>()
     @Volatile private var cancelled = false
     @Volatile private var takingAction = false
+    private val directApp = command.optString("directApp").takeIf { it.isNotBlank() }
     private val answers = ArrayDeque<String>()
 
     fun receive(message: JSONObject) {
@@ -63,21 +64,32 @@ class AgentEngine(private val store: SecureStore, private val command: JSONObjec
                 guard()
                 require(v.optString("type") != "ERROR") { v.optString("code",t(R.string.relay_error)) }
                 if (v.optString("type") == type && match(v)) result = v
-                else if (v.optString("type") in listOf("APPROVAL_DECISION","INPUT_ANSWER") && held.size < 4) held.add(v)
+                else if (v.optString("type") in listOf("APPROVAL_DECISION","INPUT_ANSWER","DIRECT_ACTION") && held.size < 4) held.add(v)
             }
             result
         }
     }
 
     private fun packet(type: String) = JSONObject().put("type",type).put("commandId",id)
-    private suspend fun report(state: String, summary: String, pending: JSONObject? = null, result: String? = null, ack: Boolean = true) {
+    private suspend fun report(state: String, summary: String, pending: JSONObject? = null, result: String? = null, ack: Boolean = true, directTurn: JSONObject? = null) {
         val seq = sequence.incrementAndGet()
         val frame = packet("REPORT").put("seq",seq).put("state",state).put("step",step).put("summary",summary.take(1000)).put("display_status",summary.take(180))
         pending?.let { frame.put("pending",it) }; result?.let { frame.put("result",it) }
+        directTurn?.let { frame.put("directTurn",it) }
         progress(frame)
         check(send(frame.toString())) { t(R.string.relay_lost) }
         log("[" + step + "/20] " + state + " · " + summary.take(120))
         if (ack) waitFor("ACK",12_000) { it.optInt("seq") == seq }
+    }
+
+    private suspend fun nextDirect(view: Observation, app: String): JSONObject {
+        val turn = DirectTurn(view,app)
+        val until = android.os.SystemClock.elapsedRealtime()+180_000
+        report("RUNNING",t(R.string.direct_ready,directApp.orEmpty()),directTurn=turn.packet())
+        val choice = waitFor("DIRECT_ACTION", (until-android.os.SystemClock.elapsedRealtime()).coerceAtLeast(1)) { it.optString("turnId")==view.id }
+        guard()
+        check(android.os.SystemClock.elapsedRealtime()<until) { t(R.string.wait_expired) }
+        return turn.action(choice.getJSONObject("action")) { t(it) }
     }
 
     private suspend fun countCall() {
@@ -161,7 +173,8 @@ class AgentEngine(private val store: SecureStore, private val command: JSONObjec
                 try {
                     step++
                     if (scopedDevice !== service) {
-                        selectedApps = service.selectApps(id, appRequest, continuation = appRequest == goal)
+                        selectedApps = service.selectApps(id, directApp ?: appRequest, continuation = directApp == null && appRequest == goal)
+                        if (directApp != null && selectedApps.size != 1) error(t(R.string.direct_missing,directApp))
                         if (selectedApps.isEmpty()) {
                             appRequest = ask(t(R.string.which_app))
                             continue
@@ -169,7 +182,7 @@ class AgentEngine(private val store: SecureStore, private val command: JSONObjec
                         scopedDevice = service
                     }
                     val launch = NamedApps.launchOnlyPackage(goal, selectedApps)
-                    if (launch != null) {
+                    if (directApp == null && launch != null) {
                         openNamedApp(service, launch, selectedApps.getValue(launch))
                         return
                     }
@@ -178,8 +191,10 @@ class AgentEngine(private val store: SecureStore, private val command: JSONObjec
                     val input = JSONObject().put("goal",command.getString("goal")).put("screen",o.body).put("ui_language",language)
                         .put("step",step).put("userAnswers",JSONArray(answers.toList()))
                     if (staleAttempts > 0) input.put("previous_action", "Target changed before execution. Choose from this observation.")
-                    val image = if (store.get("vision") == "on") service.vision(o) else null
-                    val action = model.next(input,image)
+                    val action = if (directApp != null) nextDirect(o,selectedApps.keys.single()) else {
+                        val image = if (store.get("vision") == "on") service.vision(o) else null
+                        model.next(input,image)
+                    }
                     val type = validate(action, o.body)
                     guard()
                     if (o.pkg.isEmpty() && type !in setOf("LAUNCH_APP","ASK_USER","DONE")) throw ManualAction(R.string.choose_first)
@@ -221,7 +236,14 @@ class AgentEngine(private val store: SecureStore, private val command: JSONObjec
                             }
                             guard()
                             ledger("acting"); takingAction = true
-                            service.perform(live,fresh,approval)
+                            if (directApp!=null && type=="LAUNCH_APP") {
+                                val pkg=live.getString("package")
+                                if (!service.openAndConfirm(pkg,::guard)) {
+                                    ledger("acted")
+                                    report("OUTCOME_UNKNOWN",t(R.string.app_open_unconfirmed,selectedApps.getValue(pkg)))
+                                    return
+                                }
+                            } else service.perform(live,fresh,approval)
                             staleAttempts = 0
                             ledger("acted")
                             report("RUNNING",description)
@@ -235,7 +257,9 @@ class AgentEngine(private val store: SecureStore, private val command: JSONObjec
                     previous = ""
                     repeats = 0
                     staleAttempts++
-                    if (staleAttempts == 1) {
+                    if (directApp != null) {
+                        report("RUNNING", t(R.string.direct_changed))
+                    } else if (staleAttempts == 1) {
                         report("RUNNING", t(R.string.screen_changed))
                     } else {
                         ask(t(R.string.target_keeps_changing))
@@ -251,7 +275,14 @@ class AgentEngine(private val store: SecureStore, private val command: JSONObjec
                     report("REAUTH_REQUIRED",t(R.string.need_reauth))
                     while (store.get("plan.profile") == old) { guard(); delay(2000) }
                     report("RUNNING",t(R.string.reauth_ok))
-                } catch (e: ManualAction) { ask(t(e.resource)) }
+                } catch (e: ManualAction) {
+                    if (directApp != null && e.resource in setOf(R.string.missing_item,R.string.unknown_target,
+                            R.string.unlabelled,R.string.no_target,R.string.no_field,R.string.wrong_screen)) {
+                        takingAction=false
+                        ledger("observing")
+                        report("RUNNING",t(R.string.direct_changed))
+                    } else ask(t(e.resource))
+                }
             }
             report("FAILED",t(R.string.step_limit))
         } catch (e: StaleApproval) { report("CANCELLED",t(R.string.approval_changed),ack=false) }

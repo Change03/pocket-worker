@@ -49,8 +49,22 @@ internal fun Observation.clearCenter(id: String): Boolean {
     return clearPoint(id, rect.centerX(), rect.centerY())
 }
 
+private fun Observation.drawsAbove(id: String, other: String): Boolean {
+    var index=0
+    while (index<id.length && index<other.length && id[index]==other[index]) index++
+    val parentEnd=id.lastIndexOf('.',index-1)
+    val start=parentEnd+1
+    fun sibling(path: String): Int {
+        val next=path.indexOf('.',start)
+        return drawingOrder[if (next<0) path else path.substring(0,next)] ?: 0
+    }
+    val front=sibling(id)
+    val back=sibling(other)
+    return front>0 && back>0 && front>back
+}
+
 internal fun Observation.clearPoint(id: String, x: Int, y: Int) = nodes.none { (other, node) ->
-    !other.containsNode(id) && !id.containsNode(other) && node.screenBounds().contains(x, y)
+    !other.containsNode(id) && !id.containsNode(other) && node.screenBounds().contains(x, y) && !drawsAbove(id,other)
 }
 
 internal fun Observation.primaryScrollId(): String? {
