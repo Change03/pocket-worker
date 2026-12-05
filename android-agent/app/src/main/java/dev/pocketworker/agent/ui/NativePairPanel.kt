@@ -33,10 +33,11 @@ import org.json.JSONObject
     var refresh by remember { mutableIntStateOf(0) }
     val onConnected by rememberUpdatedState(connected)
 
-    fun failure(e: Exception) {
+    fun failure(e: Exception, handle: String? = null) {
+        if (handle!=null && pending?.optString("handle")!=handle) return
         message = when {
             e is HttpFailure && e.status in setOf(404,409,410) -> {
-                api.forgetNativePair(); pending=null; tr(R.string.native_code_gone)
+                api.forgetNativePair(handle); pending=null; digits=""; tr(R.string.native_code_gone)
             }
             e is HttpFailure && e.status == 429 -> tr(R.string.native_rate_limit)
             e is IllegalArgumentException -> tr(R.string.native_code_invalid)
@@ -58,21 +59,20 @@ import org.json.JSONObject
     val invite = pending
     LaunchedEffect(invite?.optString("handle"),visible,refresh) {
         if (!visible || invite==null) return@LaunchedEffect
-        val until=invite.getLong("deadline")
+        val handle=invite.getString("handle")
         var interval=10_000L
-        while (System.currentTimeMillis()<until) {
+        while (pending?.optString("handle")==handle) {
             try {
                 if (api.finishNativePair(invite)) { pending=null; onConnected(); return@LaunchedEffect }
                 message=""; interval=10_000L
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) {
-                failure(e)
+                failure(e,handle)
                 if (pending==null) return@LaunchedEffect
                 interval = if (e is HttpFailure && e.status==429) maxOf(60_000L,e.retryAfter) else (interval*2).coerceAtMost(60_000L)
             }
-            delay(minOf(interval,(until-System.currentTimeMillis()).coerceAtLeast(1)))
+            delay(interval)
         }
-        api.forgetNativePair(); pending=null; message=tr(R.string.native_code_gone)
     }
     Panel {
         Text(tr(if(invite==null) R.string.controller_connect else R.string.native_wait_title),
@@ -93,7 +93,7 @@ import org.json.JSONObject
             Text(invite.getString("phrase"),style=MaterialTheme.typography.headlineMedium,fontFamily=FontFamily.Monospace)
             Text(tr(R.string.native_compare))
             TextButton(onClick={refresh++}){Text(tr(R.string.refresh_status))}
-            TextButton(onClick={api.forgetNativePair();pending=null;message=""}){Text(tr(R.string.native_change_code))}
+            TextButton(onClick={api.forgetNativePair(invite.getString("handle"));pending=null;digits="";message=""}){Text(tr(R.string.native_change_code))}
         }
         if(message.isNotBlank()) Text(message,color=MaterialTheme.colorScheme.error)
     }

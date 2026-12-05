@@ -13,7 +13,11 @@
     <string name="generic_error">작업을 완료하지 못했습니다.</string>
     <string name="pair_heading">기기 페어링</string>
     <string name="paired">연결한 공기계 · %1$s</string>
-    <string name="new_code">새 페어링 코드</string>
+    <string name="new_code">새 페어링 코드 받기</string>
+    <string name="pair_code_remaining">남은 시간 %1$d:%2$02d</string>
+    <string name="pair_verifying">중계 서버에서 코드를 확인하고 있어요…</string>
+    <string name="pair_retry">새 코드 발급 결과를 확인하지 못했어요. 인터넷 연결을 확인한 뒤 ‘새 페어링 코드 받기’를 다시 눌러 주세요.</string>
+    <string name="pair_update_relay">사용 중인 코드를 새로 받으려면 중계 서버를 업데이트해 주세요. 현재 코드는 만료 전까지 쓸 수 있어요.</string>
     <string name="qr_description">원래 폰에서 스캔할 페어링 QR</string>
     <string name="expired_code">페어링 코드가 만료되었습니다.</string>
     <string name="match_phrase">%1$s · 두 폰의 확인 문구 %2$s</string>
@@ -251,7 +255,7 @@
     <string name="model_unavailable">사용 가능한 모델을 찾지 못했습니다. 모델 세부 설정을 확인하세요.</string>
     <string name="text_unconfirmed">편집기에서 입력한 내용을 확인하지 못했습니다. 공기계에서 초안을 확인해 주세요.</string>
     <string name="native_code_invalid">공기계 화면의 6자리를 입력하거나 이 앱에서 공기계 QR을 스캔하세요.</string>
-    <string name="native_code_gone">만료되었거나 다른 폰이 사용 중인 코드입니다. 공기계에서 새 코드를 발급하세요.</string>
+    <string name="native_code_gone">이 코드는 사용할 수 없어요. 공기계에 지금 보이는 QR을 스캔하거나, 두 폰의 중계 주소가 같은지 확인하고 새 6자리를 입력해 주세요.</string>
     <string name="native_rate_limit">요청이 많습니다. 1분 뒤 다시 확인하세요.</string>
     <string name="native_network_error">중계 서버에 닿지 못했습니다. 두 폰의 인터넷 연결과 설정의 Relay 주소를 확인하세요.</string>
     <string name="native_code_label">공기계의 6자리 코드</string>

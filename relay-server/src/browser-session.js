@@ -60,7 +60,7 @@ export async function browserSession(registry, request, url, ip) {
   }
   await issueWebSession(registry,grant,headers);
   registry.drop(grantKey);
-  return url.pathname === "/web/callback" ? go(grant.owner.startsWith("paired-device:") ? "/#paired" : "/") : new Response(null, { status: 204, headers });
+  return url.pathname === "/web/callback" ? go(grant.onlyDevice || grant.owner.startsWith("paired-device:") ? "/#paired" : "/") : new Response(null, { status: 204, headers });
 }
 
 export async function issueWebSession(registry,grant,headers) {

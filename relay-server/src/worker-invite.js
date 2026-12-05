@@ -2,6 +2,7 @@ import qrCode from "qrcode-generator";
 import { DAY, check, digest, fields, json, open, parse, random, seal, string } from "./common.js";
 import { WEB_CLIENT, accessCookie, readCookie, sameOrigin } from "./browser-session.js";
 import { isDeviceOwner } from "./pair-login.js";
+import { pairingLifetime } from "./pair-invitation.js";
 
 export async function workerInvite(registry,request,url,raw,ip) {
   check(request.method==="POST",405,"METHOD");
@@ -17,7 +18,7 @@ export async function workerInvite(registry,request,url,raw,ip) {
     const qr=qrCode(0,"M"); qr.addData(payload,"Byte"); qr.make();
     const rows=Array.from({length:qr.getModuleCount()},(_,y)=>Array.from({length:qr.getModuleCount()},(_,x)=>qr.isDark(y,x)?"1":"0").join(""));
     await registry.put("i:"+await digest(ticket),{owner:owner.owner,expires},expires);
-    return json({payload,rows,expiresAt:new Date(expires).toISOString()},201);
+    return json({payload,rows,...pairingLifetime(expires)},201);
   }
   const data=parse(raw);
   fields(data,["ticket","verifier","name"]);

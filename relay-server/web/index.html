@@ -41,12 +41,12 @@
     <button id="issue-key" type="submit" data-t="copyPickleLink"></button>
   </form>
   <p id="bridge-notice" role="status" aria-live="polite"></p>
-  <a id="bridge-update" href="https://github.com/Change03/pocket-worker/releases/download/v0.1.0-beta.12/pocket-worker-v0.1.0-beta.12.apk" data-t="phoneDownload" hidden></a>
+  <a id="bridge-update" href="https://github.com/Change03/pocket-worker/releases/download/v0.1.0-beta.13/pocket-worker-v0.1.0-beta.13.apk" data-t="phoneDownload" hidden></a>
   <div id="kit-fallback" hidden><label for="manual-kit" data-t="copyManually"></label><textarea id="manual-kit" rows="4" readonly autocomplete="off" spellcheck="false"></textarea></div>
   <details id="bridge-panel"><summary data-t="manageKits"></summary><div id="delegate-list"></div></details>
 </div>
 <div id="registration" hidden><h3 data-t="registerWorker"></h3><p data-t="scanWorker"></p><canvas id="worker-qr" hidden role="img" aria-label="Worker registration QR"></canvas><p id="invite-expiry" role="status"></p><button id="new-invite" type="button" data-t="newQr"></button></div>
-<details id="pair"><summary data-t="pair"></summary><form id="pairform"><label for="code" data-t="pairLabel"></label><input id="code" autocapitalize="off" autocomplete="off" maxlength="120" required><button data-t="pairButton"></button></form><p id="phrase" role="status"></p></details></section>
+<details id="pair"><summary data-t="pair"></summary><form id="pairform"><label for="code" data-t="pairLabel"></label><input id="code" autocapitalize="off" autocomplete="off" maxlength="120" required><button data-t="pairButton"></button></form><a id="pair-sign-in" href="/web/login" data-t="signInWithCode" hidden></a><p id="phrase" role="status"></p></details></section>
 <section><h2 data-t="usage"></h2><p class="muted" data-t="scope"></p><div id="meters"></div><div class="metric"><span data-t="calls"></span><strong id="calls">—</strong></div><p id="reset" class="muted"></p></section>
 </div><div class="stack">
 <section><h2 data-t="command"></h2><form id="commandform"><div id="executor-choice" hidden><label for="executor" data-t="executor"></label><select id="executor"><option value="pickle" data-t="executorPickle"></option><option value="worker" data-t="executorWorker"></option></select></div><label for="goal" data-t="goal"></label><textarea id="goal" rows="3" maxlength="2000" required></textarea><button id="send" data-t="send"></button><p id="command-feedback" role="status" aria-live="polite" hidden></p></form></section>

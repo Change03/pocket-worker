@@ -13,7 +13,10 @@ import org.json.JSONObject
 import java.util.UUID
 
 class RelayApi(val store: SecureStore) {
-    companion object { private val refreshLock = Mutex() }
+    companion object {
+        private val refreshLock = Mutex()
+        private val pairLock = Mutex()
+    }
     val base: String get() = store.get("relay.base")
     fun configure(input: String) {
         val origin = runCatching { RelayAddress.origin(input) }.getOrElse { throw IllegalArgumentException(tr(R.string.bad_relay)) }
@@ -95,12 +98,14 @@ class RelayApi(val store: SecureStore) {
         val saved = store.get("relay.nativePair")
         if (saved.isEmpty()) return null
         val pending = JSONObject(saved)
-        if (pending.optString("initialOrigin",pending.getString("origin")) == base && pending.getLong("deadline") > System.currentTimeMillis()) return pending
+        if (pending.optString("initialOrigin",pending.getString("origin")) == base) return pending
         store.put("relay.nativePair","")
         return null
     }
 
-    fun forgetNativePair() = store.put("relay.nativePair","")
+    fun forgetNativePair(handle: String? = null) {
+        if (handle == null || pendingNativePair()?.optString("handle") == handle) store.put("relay.nativePair","")
+    }
 
     suspend fun startNativePair(input: String): JSONObject {
         val original = base
@@ -119,7 +124,7 @@ class RelayApi(val store: SecureStore) {
             else -> throw IllegalArgumentException(tr(R.string.native_code_invalid))
         }
         val pending = pendingNativePair()?.takeIf { it.optString("invitation") == invitation && it.optString("origin")==origin }
-            ?: JSONObject().put("origin", origin).put("initialOrigin",original).put("deadline", System.currentTimeMillis() + 300_000)
+            ?: JSONObject().put("origin", origin).put("initialOrigin",original)
                 .put("invitation", invitation).put("handle", BrowserLogin.random()).put("verifier", BrowserLogin.random())
         store.put("relay.nativePair",pending.toString())
         val body = JSONObject().put("handle",pending.getString("handle"))
@@ -128,7 +133,7 @@ class RelayApi(val store: SecureStore) {
         val response = Transport.json(origin + "/controller/pairings/native/start",body=Transport.jsonBody(body))
         check(base == original && pendingNativePair()?.optString("handle") == pending.getString("handle"))
         pending.put("phrase",response.getString("phrase")).put("name",response.getString("name"))
-            .put("deadline",java.time.Instant.parse(response.getString("expiresAt")).toEpochMilli())
+            .put("expiresAt",response.getString("expiresAt"))
         store.put("relay.nativePair",pending.toString())
         return pending
     }
@@ -149,28 +154,86 @@ class RelayApi(val store: SecureStore) {
         return true
     }
 
-    suspend fun startPair(): JSONObject {
-        val origin = base
+    fun pendingPair(): JSONObject? = store.get("relay.pair").takeIf { it.isNotEmpty() }?.let { raw ->
+        runCatching { JSONObject(raw) }.getOrNull()?.takeIf { it.optString("origin",base) == base && it.has("pairingId") }
+    }
+
+    fun isCurrentPair(pair: JSONObject): Boolean =
+        pendingPair()?.optString("pairingId") == pair.optString("pairingId")
+
+    fun forgetPair(pair: JSONObject) {
+        if (isCurrentPair(pair)) store.put("relay.pair","")
+    }
+
+    private suspend fun createPair(origin: String, keepDevice: Boolean): JSONObject {
         val proof = if (store.get("relay.worker").isEmpty()) null else try {
             access("worker",origin)
-        } catch (e: HttpFailure) { if (e.status in listOf(401,403,404)) null else throw e }
+        } catch (e: HttpFailure) { if (!keepDevice && e.status in listOf(401,403,404)) null else throw e }
+        check(!keepDevice || proof != null) { tr(R.string.need_login) }
         val body = Transport.jsonBody(JSONObject().put("name",android.os.Build.MODEL.take(80)))
-        val p = try { Transport.json(origin + "/device/pairings",proof,body) }
+        return try { Transport.json(origin + "/device/pairings",proof,body) }
         catch(e: HttpFailure) {
-            if(proof==null || e.status !in listOf(401,403)) throw e
+            if(keepDevice || proof==null || e.status !in listOf(401,403)) throw e
             Transport.json(origin + "/device/pairings",body=body)
         }
-        check(origin == base)
-        store.put("relay.pair",p.toString())
-        return p
     }
-    suspend fun pairStatus(confirm: Boolean = false): JSONObject {
+
+    suspend fun startPair(previous: JSONObject? = pendingPair(), keepDevice: Boolean = false): JSONObject = pairLock.withLock {
         val origin = base
-        val p = JSONObject(store.get("relay.pair"))
-        val result = Transport.json(origin + "/device/pairings/" + p.getString("pairingId") + if (confirm) "/confirm" else "",
-            p.getString("secret"), if (confirm) Transport.jsonBody(JSONObject()) else null)
-        if (confirm) { save("worker",origin,result); store.put("relay.pair","") }
-        return result
+        val saved = pendingPair()
+        if (saved?.optString("pairingId") != previous?.optString("pairingId")) {
+            return@withLock checkNotNull(saved) { tr(R.string.expired_code) }
+        }
+        val next = if (saved == null) createPair(origin,keepDevice) else {
+            saved.put("refreshPending",true)
+            store.put("relay.pair",saved.toString())
+            try {
+                Transport.json(origin + "/device/pairings/" + saved.getString("pairingId") + "/refresh",
+                    saved.getString("secret"),Transport.jsonBody(JSONObject()))
+            } catch (e: HttpFailure) {
+                check(origin == base && isCurrentPair(saved))
+                when {
+                    e.message == "PAIRING_CONFIRMED" -> {
+                        val peer = requestPairStatus(origin,saved,true)
+                        save("worker",origin,peer)
+                        createPair(origin,true)
+                    }
+                    e.message in setOf("PAIRING_UNAVAILABLE","PAIRING_REPLACED") -> createPair(origin,keepDevice)
+                    else -> {
+                        if (e.status in 400..499) {
+                            saved.remove("refreshPending")
+                            store.put("relay.pair",saved.toString())
+                        }
+                        throw e
+                    }
+                }
+            }
+        }
+        check(origin == base && (saved == null || isCurrentPair(saved)))
+        next.put("origin",origin)
+        store.put("relay.pair",next.toString())
+        next
+    }
+
+    private suspend fun requestPairStatus(origin: String, pair: JSONObject, confirm: Boolean): JSONObject {
+        val url = origin + "/device/pairings/" + pair.getString("pairingId") + if (confirm) "/confirm" else ""
+        return Transport.json(url,pair.getString("secret"),if (confirm) Transport.jsonBody(JSONObject()) else null)
+    }
+
+    suspend fun pairStatus(confirm: Boolean = false, pair: JSONObject = checkNotNull(pendingPair())): JSONObject {
+        val origin = base
+        if (!confirm) {
+            check(isCurrentPair(pair)) { tr(R.string.expired_code) }
+            return requestPairStatus(origin,pair,false)
+        }
+        return pairLock.withLock {
+            check(origin == base && isCurrentPair(pair) && pendingPair()?.optBoolean("refreshPending") != true) { tr(R.string.expired_code) }
+            val result = requestPairStatus(origin,pair,true)
+            check(origin == base && isCurrentPair(pair))
+            save("worker",origin,result)
+            forgetPair(pair)
+            result
+        }
     }
     suspend fun status(role: String): JSONObject {
         val origin = base
@@ -180,7 +243,7 @@ class RelayApi(val store: SecureStore) {
     }
     suspend fun claim(value: String): JSONObject {
         val input = value.trim()
-        val ticket = if (input.startsWith(base + "/#pair=")) input.substringAfter("#pair=") else input
+        val ticket = if (input.startsWith(base + "/#pair=")) input.substringAfter("#pair=") else input.replace(" ","")
         return controller("/controller/pairings/claim",JSONObject().put(if (ticket.length == 6) "code" else "ticket",ticket))
     }
     suspend fun command(device: String, goal: String, requestId: String = UUID.randomUUID().toString()): String {

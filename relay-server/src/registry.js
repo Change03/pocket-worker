@@ -1,5 +1,6 @@
 import { legacySetup, setup, setupRecord, validPassword } from "./setup.js";
 import { workerInvite } from "./worker-invite.js";
+import { pairingLifetime, refreshInvitation, startInvitation } from "./pair-invitation.js";
 import { DurableObject } from "cloudflare:workers";
 import { claimForLogin, deviceOwner, isDeviceOwner, loginPage, nativePair, waitingPage } from "./pair-login.js";
 import { Usage, addUsage } from "./usage.js";
@@ -52,10 +53,16 @@ export class Registry extends DurableObject {
   }
   drop(k) { this.sql.exec("DELETE FROM temp WHERE k=?", k); }
 
-  async put(k, value, due) {
+  async scheduleExpiry(due) {
     const a = await this.ctx.storage.getAlarm();
     if (a === null || due < a) await this.meter.setAlarm(due);
+  }
+  writeTemp(k, value, due) {
     this.sql.exec("INSERT OR REPLACE INTO temp VALUES (?,?,?)", k, JSON.stringify(value), due);
+  }
+  async put(k, value, due) {
+    await this.scheduleExpiry(due);
+    this.writeTemp(k, value, due);
   }
 
   async alarm() {
@@ -122,9 +129,6 @@ export class Registry extends DurableObject {
           if (path === "/device/pairings" && request.method === "POST") {
             fields(data, ["name"]);
             await this.limit("start:" + ip, 5);
-            let code;
-            do { code = String(crypto.getRandomValues(new Uint32Array(1))[0] % 1_000_000).padStart(6, "0"); } while (this.get("p:" + code));
-            const pairingId = code + "." + random(), secret = random(), ticket = code + "." + random();
             let bound;
             if (request.headers.has("Authorization")) {
               const peer = await open(this.auth, "worker", bearer(request));
@@ -135,10 +139,7 @@ export class Registry extends DurableObject {
                 bound = peer;
               }
             }
-            const p = { pairingId, name: string(data.name, 80), proof: await digest(secret), ticket: await digest(ticket),
-              deviceId: bound?.deviceId || crypto.randomUUID(), generation: bound?.generation || crypto.randomUUID(), bound: !!bound, boundOwner: bound?.owner, expires: Date.now() + 300_000 };
-            await this.put("p:" + code, p, p.expires);
-            return json({ pairingId, secret, code, ticket, expiresAt: new Date(p.expires).toISOString() }, 201);
+            return await startInvitation(this, string(data.name, 80), bound);
           }
           if (path === "/controller/pairings/claim" && request.method === "POST") {
             const owner = await open(this.auth, "controller", bearer(request));
@@ -156,13 +157,17 @@ export class Registry extends DurableObject {
               Object.assign(p, { owner: owner.owner, label: owner.label, phrase: random().slice(0, 8) });
               await this.put("p:" + code, p, p.expires);
             }
-            return json({ deviceId: p.deviceId, name: p.name, phrase: p.phrase });
+            return json({ deviceId: p.deviceId, name: p.name, phrase: p.phrase, ...pairingLifetime(p.expires) });
           }
           if (path.startsWith("/device/pairings/")) {
             const [, , , pairingId, op] = path.split("/"), code = pairingId.split(".")[0];
+            if (op === "refresh" && request.method === "POST") {
+              fields(data, []);
+              return await refreshInvitation(this, pairingId, bearer(request), ip);
+            }
             const p = this.get("p:" + code);
             check(p && p.pairingId === pairingId && await digest(bearer(request)) === p.proof, 404, "PAIRING_UNAVAILABLE");
-            if (!op && request.method === "GET") return json({ state: p.owner ? "CLAIMED" : "WAITING", phrase: p.phrase, owner: p.label });
+            if (!op && request.method === "GET") return json({ state: p.owner ? "CLAIMED" : "WAITING", phrase: p.phrase, owner: p.label, ...pairingLifetime(p.expires) });
             check(op === "confirm" && request.method === "POST" && p.owner, 409, "PAIRING_NOT_CLAIMED");
             const peer = { owner: p.owner, deviceId: p.deviceId, generation: p.generation };
             if (!p.confirmed) {
@@ -247,7 +252,7 @@ export class Registry extends DurableObject {
     const key = (request.headers.get("Cookie") || "").match(/(?:^|;\s*)pw_flow=([\w-]+)/)?.[1];
     const flow = this.get("f:" + key);
     if (!flow && (request.headers.get("Accept") || "").includes("text/html")) {
-      return new Response(html("<p>연결 시간이 지났습니다. 공기계에서 새 코드를 받아 다시 연결하세요.</p><p>This sign-in expired. Start again with a new worker code.</p><a href='/'>Pocket Worker</a>"), { status:410, headers:PAGE_HEADERS });
+      return new Response(html("<p>로그인 화면의 유효 시간이 지났습니다. 웹에서는 아래에서 로그인을 다시 시작하세요. 앱에서 열었다면 해당 앱에서 연결을 다시 시작하세요.</p><p>This sign-in page expired. Open a fresh sign-in below for the web controller, or restart the connection from the app that opened this page.</p><a href='/web/login'>다시 로그인 · Restart web sign-in</a>"), { status:410, headers:PAGE_HEADERS });
     }
     check(flow, 400, "OAUTH_FLOW_EXPIRED");
     if (path === "/oauth/identity" && request.method === "GET") {

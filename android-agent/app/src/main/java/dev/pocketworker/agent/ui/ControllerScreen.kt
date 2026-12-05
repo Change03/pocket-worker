@@ -100,14 +100,14 @@ private val finishedJobs = setOf("DONE","FAILED","CANCELLED","EXPIRED","OUTCOME_
     Field(tr(R.string.pair_code),code,{code=it})
     Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
         OutlinedButton(onClick={scanner.launch(ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE).setPrompt(tr(R.string.scan_prompt)).setBeepEnabled(false))}){Text(tr(R.string.scan_qr))}
-        Button(enabled=code.isNotBlank(),onClick={scope.action(::issue){val p=api.claim(code);phrase=p.getString("phrase");claimedDevice=p.getString("deviceId");claimUntil=System.currentTimeMillis()+300_000;issue(tr(R.string.verify_phrase))}}){Text(tr(R.string.pair_device))}
+        Button(enabled=code.isNotBlank(),onClick={scope.action(::issue){val p=api.claim(code);phrase=p.getString("phrase");claimedDevice=p.getString("deviceId");claimUntil=android.os.SystemClock.elapsedRealtime()+p.optLong("expiresInMs",300_000);issue(tr(R.string.verify_phrase))}}){Text(tr(R.string.pair_device))}
     }
     if(phrase.isNotEmpty())Text(tr(R.string.phrase,phrase))
     }
     }
-    LaunchedEffect(claimedDevice,visible) {
+    LaunchedEffect(claimedDevice,claimUntil,visible) {
         if(!visible || claimedDevice.isEmpty()) return@LaunchedEffect
-        while(System.currentTimeMillis()<claimUntil) {
+        while(android.os.SystemClock.elapsedRealtime()<claimUntil) {
             try { refreshDevices() } catch(e:CancellationException){throw e} catch(_:java.io.IOException){}
             if(devices.any { it.getString("deviceId")==claimedDevice }) {
                 selected=claimedDevice;claimedDevice="";phrase="";manage=false;issue(tr(R.string.pair_done));return@LaunchedEffect

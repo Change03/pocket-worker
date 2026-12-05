@@ -26,10 +26,20 @@ const node = (tag, text, cls) => { const el = document.createElement(tag); if(te
 const say = text => { $("notice").textContent = text; $("notice").hidden = !text; };
 const isIos = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 const aTicket = value => /^\d{6}(?:\.[\w-]{20,80})?$/.test(value);
-if (location.hash === "#paired") { save(sessionStorage,"pw-pair",null); history.replaceState(null,"",location.pathname); }
-const fromQR = new URLSearchParams(location.hash.slice(1)).get("pair");
-if (fromQR && aTicket(fromQR)) { save(sessionStorage,"pw-pair",fromQR); history.replaceState(null,"",location.pathname); }
 $("code").value = read(sessionStorage,"pw-pair") || "";
+function readPairLink() {
+  const paired=location.hash==="#paired";
+  const value=new URLSearchParams(location.hash.slice(1)).get("pair");
+  if (!paired && (!value || !aTicket(value))) return;
+  save(sessionStorage,"pw-pair",paired ? null : value);
+  $("code").value=paired ? "" : value;
+  $("pair").open=!paired;
+  $("pair-sign-in").hidden=true;
+  phrase="";$("phrase").textContent="";say("");
+  history.replaceState(null,"",location.pathname+location.search);
+}
+readPairLink();
+window.addEventListener("hashchange",readPairLink);
 $("connection-test").onclick=async()=>{
   const button=$("connection-test");button.disabled=true;
   try {
@@ -49,6 +59,7 @@ function translate() {
   $("lang").textContent=lang==="en"?"한국어":"English";
   $("lang").lang=lang==="en"?"ko":"en";
   $("loginlink").href="/web/login?lang="+lang;
+  $("pair-sign-in").href=$("loginlink").href;
   $("ios").hidden=!isIos || read(localStorage,"pw-ios")==="1";
   if(data)render();
 }
@@ -62,7 +73,7 @@ async function api(path, body, retry=true, method=body===undefined?"GET":"POST")
     if((await refreshing).ok)return api(path,body,false,method);
   }
   if(r.status===401){signedOut();throw Error(t("privacy"));}
-  if(!r.ok){const d=await r.json().catch(()=>({}));const error=Error(t(({PAIRING_UNAVAILABLE:"pairUnavailable",INVITE_EXPIRED:"qrExpired",INVITE_CONSUMED:"qrExpired",TRY_LATER:"slowDown",DEVICE_OFFLINE:"workerOffline",ACTIVE_TOKEN_LIMIT:"kitLimit",LINK_REVOKED:"linkGone",UPDATE_WORKER_FOR_OPERATOR:"phoneUpdate",DELEGATE_BUSY:"workerBusy",DEVICE_BUSY:"workerBusy",PICKLE_NOT_CONNECTED:"noOperator",ACCOUNT_ADMIN_REQUIRED:"ownerForKit"})[d.code] || (r.status===429?"slowDown":"error")));error.retryAfterMs=1000*(Number(r.headers.get("Retry-After"))||0);throw error;}
+  if(!r.ok){const d=await r.json().catch(()=>({}));const error=Error(t(({PAIRING_UNAVAILABLE:"pairUnavailable",INVITE_EXPIRED:"qrExpired",INVITE_CONSUMED:"qrExpired",TRY_LATER:"slowDown",DEVICE_OFFLINE:"workerOffline",ACTIVE_TOKEN_LIMIT:"kitLimit",LINK_REVOKED:"linkGone",UPDATE_WORKER_FOR_OPERATOR:"phoneUpdate",DELEGATE_BUSY:"workerBusy",DEVICE_BUSY:"workerBusy",PICKLE_NOT_CONNECTED:"noOperator",ACCOUNT_ADMIN_REQUIRED:"ownerForKit"})[d.code] || (r.status===429?"slowDown":"error")));error.code=d.code;error.retryAfterMs=1000*(Number(r.headers.get("Retry-After"))||0);throw error;}
   return r.status===204 ? null : r.json();
 }
 const run = async action => { try {await action();} catch(e){if(e.name!=="AbortError")say(navigator.onLine?e.message:t("offlineMsg"));} };
@@ -209,8 +220,24 @@ function tick(){
   $("reset").textContent=t("reset")+" · "+new Date(reset).toLocaleString(lang,{month:"short",day:"numeric",hour:"2-digit",minute:"2-digit"})+" ("+t("local")+", 00:00 UTC) · "+duration(reset-now);
   for(const [id,{p,yes,no,expiry}] of approvalControls){const remaining=Date.parse(p.expiresAt)-now;yes.disabled=no.disabled=remaining<=0||busy.has(id);expiry.textContent=t("expires")+" · "+duration(remaining);}
 }
-$("pairform").onsubmit=e=>{e.preventDefault();run(async()=>{const value=$("code").value.trim();if(!aTicket(value))throw Error(t("pairLabel"));
-  const res=await api("/controller/pairings/claim",value.length===6?{code:value}:{ticket:value});phrase=res.phrase;save(sessionStorage,"pw-pair",null);$("code").value="";await update();});};
+$("code").oninput=()=>{save(sessionStorage,"pw-pair",null);$("pair-sign-in").hidden=true;phrase="";$("phrase").textContent="";say("");};
+$("pairform").onsubmit=e=>{e.preventDefault();run(async()=>{
+  const entry=$("code").value, value=entry.trim().replace(/\s/g,"");
+  say("");$("pair-sign-in").hidden=true;phrase="";$("phrase").textContent="";
+  if(!aTicket(value))throw Error(t("pairLabel"));
+  const button=$("pairform").querySelector("button");if(button.disabled)return;button.disabled=true;
+  try {
+    const res=await api("/controller/pairings/claim",value.length===6?{code:value}:{ticket:value});
+    if($("code").value!==entry)return;
+    phrase=res.phrase;save(sessionStorage,"pw-pair",null);$("code").value="";await update();
+  } catch(error) {
+    if($("code").value!==entry)return;
+    if(error.code==="PAIRING_UNAVAILABLE"){
+      save(sessionStorage,"pw-pair",value);$("pair-sign-in").hidden=false;
+    }
+    throw error;
+  } finally {button.disabled=false;}
+});};
 $("commandform").onsubmit=e=>{e.preventDefault();if($("send").disabled)return;run(async()=>{
   const goal=$("goal").value.trim(), device=selected;if(!goal)return;
   busy.add("command");sending=true;commandError="";$("goal").blur();updateSelectedButton();

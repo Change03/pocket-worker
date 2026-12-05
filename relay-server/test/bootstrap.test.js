@@ -59,6 +59,7 @@ test("first deploy, permanent admin lock, private QR registration and two-phone 
     for(const name of ["original","other"]){
       const qr=await post("/web/worker-invites",{},{Cookie:jar});assert.equal(qr.status,201);
       const invitation=await qr.json(), link=new URL(invitation.payload), ticket=new URLSearchParams(link.hash.slice(1)).get("ticket");
+      assert.ok(invitation.expiresInMs>295000 && invitation.expiresInMs<=300000);
       assert.equal(link.searchParams.get("relay_url"),base);assert.ok(invitation.rows.every(row=>/^[01]+$/.test(row)&&row.length===invitation.rows.length));
       const width=(invitation.rows.length+8)*4, pixels=new Uint8ClampedArray(width*width*4).fill(255);
       invitation.rows.forEach((row,y)=>[...row].forEach((bit,x)=>{
@@ -90,5 +91,59 @@ test("first deploy, permanent admin lock, private QR registration and two-phone 
     assert.equal((await post("/v1/commands",{deviceId:second.deviceId},auth(native))).status,403);
     assert.equal((await fetch(base+"/v1/devices/"+second.deviceId,{method:"DELETE",headers:auth(native)})).status,403);
     assert.equal((await (await get("/v1/devices",{Cookie:jar})).json()).devices.length,2);
+  });
+  await t.test("refresh replaces a pending claim and QR, survives a lost response, and reconnects the same device",async()=>{
+    const issued=await post("/device/pairings",{name:"original"},auth(first.access_token));
+    assert.equal(issued.status,201);
+    const old=await issued.json(), oldPath="/device/pairings/"+old.pairingId;
+    const oldClaim={handle:secret(),verifier:secret()};
+    const start=(field,value,claim)=>post("/controller/pairings/native/start",{
+      [field]:value,handle:claim.handle,codeChallenge:sha(claim.verifier)
+    });
+    assert.equal((await start("ticket",old.ticket,oldClaim)).status,201);
+    assert.equal((await post(oldPath+"/refresh",{},auth(secret()))).status,404);
+    const responses=await Promise.all([1,2].map(()=>post(oldPath+"/refresh",{},auth(old.secret))));
+    assert.deepEqual(responses.map(r=>r.status),[201,201]);
+    const [fresh,replay]=await Promise.all(responses.map(r=>r.json()));
+    for(const field of ["pairingId","ticket","code","secret","expiresAt"]) assert.ok(fresh[field]===replay[field],field);
+    assert.match(fresh.code,/^\d{6}$/);
+    assert.ok(fresh.code!==old.code && fresh.ticket.startsWith(fresh.code+".") && fresh.secret!==old.secret);
+    assert.ok(fresh.expiresInMs>295000 && fresh.expiresInMs<=300000);
+    assert.equal((await get(oldPath,auth(old.secret))).status,404);
+    assert.equal((await post(oldPath+"/confirm",{},auth(old.secret))).status,404);
+    assert.equal((await post("/controller/pairings/native/finish",oldClaim)).status,410);
+    for(const field of ["code","ticket"]) assert.equal((await start(field,old[field],{handle:secret(),verifier:secret()})).status,404);
+    const path="/device/pairings/"+fresh.pairingId, claim={handle:secret(),verifier:secret()};
+    const waiting=await (await get(path,auth(fresh.secret))).json();
+    assert.equal(waiting.state,"WAITING");assert.equal(waiting.phrase,undefined);
+    const nativeStart=await start("code",fresh.code,claim);assert.equal(nativeStart.status,201);
+    const phrase=(await nativeStart.json()).phrase;
+    assert.equal((await start("ticket",fresh.ticket,claim)).status,201);
+    assert.equal((await post("/controller/pairings/native/finish",claim)).status,202);
+    assert.ok((await (await get(path,auth(fresh.secret))).json()).phrase===phrase);
+    const confirmed=await post(path+"/confirm",{},auth(fresh.secret));assert.equal(confirmed.status,200);
+    assert.equal((await confirmed.json()).deviceId,first.deviceId);
+    const connected=await post("/controller/pairings/native/finish",claim);assert.equal(connected.status,200);
+    assert.equal((await connected.json()).deviceId,first.deviceId);
+    assert.equal((await post(path+"/refresh",{},auth(fresh.secret))).status,409);
+    assert.equal((await post(oldPath+"/refresh",{},auth(old.secret))).status,410);
+    assert.equal((await get("/status",{...auth(first.access_token),"X-Pocket-Role":"worker"})).status,200);
+  });
+  await t.test("a rate-limited refresh keeps the displayed invitation usable",async()=>{
+    const issued=await post("/device/pairings",{name:"Refresh limit"},auth(first.access_token));
+    assert.equal(issued.status,201);
+    let current=await issued.json();
+    for(let attempt=0;attempt<6;attempt++) {
+      const endpoint="/device/pairings/"+current.pairingId;
+      const next=await post(endpoint+"/refresh",{},auth(current.secret));
+      if(next.status===429) {
+        assert.ok(Number(next.headers.get("Retry-After"))>0);
+        assert.equal((await (await get(endpoint,auth(current.secret))).json()).state,"WAITING");
+        return;
+      }
+      assert.equal(next.status,201);
+      current=await next.json();
+    }
+    assert.fail("The issuance budget must also cover refresh");
   });
 });

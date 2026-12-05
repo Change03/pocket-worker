@@ -1,12 +1,19 @@
 const form = document.getElementById("device-pair");
 if (form) {
+  const digits = document.getElementById("digits");
+  digits.addEventListener("input", () => {
+    digits.value=digits.value.replace(/[^0-9]/g,"").slice(0,6);
+  });
   let ticket;
   try { ticket = sessionStorage.getItem("pw-pair") || ""; } catch { ticket = ""; }
-  if (/^\d{6}\.[\w-]{20,80}$/.test(ticket)) {
-    const digits = document.getElementById("digits");
+  if (form.dataset.retry==="code") {
+    try { sessionStorage.removeItem("pw-pair"); } catch {}
+    ticket="";
+  }
+  if (/^\d{6}(?:\.[\w-]{20,80})?$/.test(ticket)) {
     digits.value = ticket.slice(0,6);
     form.addEventListener("submit", () => {
-      document.getElementById("ticket").value = digits.value === ticket.slice(0,6) ? ticket : "";
+      document.getElementById("ticket").value = ticket.length>6 && digits.value === ticket.slice(0,6) ? ticket : "";
     });
   }
 }

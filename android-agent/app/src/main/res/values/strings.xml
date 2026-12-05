@@ -13,7 +13,11 @@
     <string name="generic_error">Could not complete the request.</string>
     <string name="pair_heading">Pair a controller</string>
     <string name="paired">Paired worker · %1$s</string>
-    <string name="new_code">Create pairing code</string>
+    <string name="new_code">Get a new pairing code</string>
+    <string name="pair_code_remaining">Time left %1$d:%2$02d</string>
+    <string name="pair_verifying">Checking the code with your relay…</string>
+    <string name="pair_retry">Could not confirm the new code. Check your connection and tap Get a new pairing code to retry.</string>
+    <string name="pair_update_relay">Update your relay to refresh an active code. The current code can still be used until it expires.</string>
     <string name="qr_description">Pairing QR for the controller</string>
     <string name="expired_code">The pairing code expired.</string>
     <string name="match_phrase">%1$s · Match this phrase on both devices: %2$s</string>
@@ -251,7 +255,7 @@
     <string name="model_unavailable">No available model matched. Check your model settings.</string>
     <string name="text_unconfirmed">The editor did not confirm the requested text. Check the draft on the worker before continuing.</string>
     <string name="native_code_invalid">Enter the six digits shown on your worker, or scan its QR in this app.</string>
-    <string name="native_code_gone">This code expired or was claimed by another phone. Open a new code on the worker.</string>
+    <string name="native_code_gone">This code is unavailable. Scan the latest QR on the spare phone, or check that both phones use the same relay and enter the new six digits.</string>
     <string name="native_rate_limit">Too many attempts. Wait one minute before checking again.</string>
     <string name="native_network_error">Could not reach the relay. Check the internet connection and the relay address on both phones.</string>
     <string name="native_code_label">Six-digit worker code</string>

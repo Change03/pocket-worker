@@ -33,7 +33,7 @@ import dev.pocketworker.agent.core.llm.ChatGptPlanProvider
 import dev.pocketworker.agent.core.network.*
 import kotlinx.coroutines.delay
 import org.json.JSONObject
-import java.time.Instant
+import android.os.SystemClock
 
 private enum class WorkerPanel { ACCESS, POWER, MODEL, PAIR, SESSION, USAGE }
 
@@ -43,13 +43,13 @@ private enum class WorkerPanel { ACCESS, POWER, MODEL, PAIR, SESSION, USAGE }
     val scope = rememberCoroutineScope()
     var panel by rememberSaveable { mutableStateOf<WorkerPanel?>(null) }
     var info by remember { mutableStateOf("") }
-    var pair by remember { mutableStateOf(runCatching {
-        JSONObject(store.get("relay.pair")).takeIf { Instant.parse(it.getString("expiresAt")).toEpochMilli() > System.currentTimeMillis() }
-    }.getOrNull()) }
+    var pair by remember { mutableStateOf(api.pendingPair()) }
     var claimed by remember { mutableStateOf<JSONObject?>(null) }
     var device by remember { mutableStateOf(JSONObject(store.get("relay.worker","{}")).optString("deviceId")) }
     var busy by remember { mutableStateOf(false) }
-    var revision by remember { mutableIntStateOf(0) }
+    var verifiedPair by remember { mutableStateOf("") }
+    var validUntil by remember { mutableStateOf<Long?>(null) }
+    var clock by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
     var checkedPlan by remember { mutableIntStateOf(0) }
     var mode by remember { mutableStateOf(store.get("provider","plan")) }
     var model by remember(mode) { mutableStateOf(store.get("model."+mode)) }
@@ -71,11 +71,26 @@ private enum class WorkerPanel { ACCESS, POWER, MODEL, PAIR, SESSION, USAGE }
         if (!it) info = tr(R.string.notification_tip)
     }
     fun open(next: WorkerPanel) { info=""; panel=next }
+    fun verified(invite: JSONObject, response: JSONObject) {
+        clock=SystemClock.elapsedRealtime()
+        verifiedPair=invite.getString("pairingId")
+        validUntil=if (response.has("expiresInMs")) clock+response.getLong("expiresInMs") else null
+    }
     fun requestCode() {
-        if (busy || running) return
-        busy=true
+        if (busy) return
+        busy=true; info=""
         scope.action({info=it}) {
-            try { pair=api.startPair(); claimed=null; info="" } finally { busy=false }
+            try {
+                val next=api.startPair(pair,keepDevice=running)
+                pair=next; claimed=null; verified(next,next)
+            } catch (e: HttpFailure) {
+                info=tr(when {
+                    e.status==429 -> R.string.native_rate_limit
+                    e.message=="PAIRING_NOT_CLAIMED" -> R.string.pair_update_relay
+                    else -> R.string.native_network_error
+                })
+            } catch (e: java.io.IOException) { info=tr(R.string.pair_retry) }
+            finally { pair=api.pendingPair(); busy=false }
         }
     }
     fun pairPanel() {
@@ -83,24 +98,43 @@ private enum class WorkerPanel { ACCESS, POWER, MODEL, PAIR, SESSION, USAGE }
         if (pair==null && !paired) requestCode()
     }
     val currentPair = pair
-    LaunchedEffect(currentPair,visible,revision) {
-        if (!visible || currentPair==null) return@LaunchedEffect
-        val expires = Instant.parse(currentPair.getString("expiresAt")).toEpochMilli()
-        while (System.currentTimeMillis() < expires) {
-            if (claimed==null) {
-                try {
-                    val result = api.pairStatus()
-                    if (result.optString("state")=="CLAIMED") {
-                        claimed=result
-                        panel=WorkerPanel.PAIR
+    val inviteId=currentPair?.getString("pairingId")
+    val retryRefresh=currentPair?.optBoolean("refreshPending")==true
+    LaunchedEffect(inviteId,visible,busy,retryRefresh) {
+        if (!visible || busy || currentPair==null || retryRefresh) return@LaunchedEffect
+        var retry=10_000L
+        while (api.isCurrentPair(currentPair)) {
+            val interval=try {
+                val result=api.pairStatus(pair=currentPair)
+                if (busy || !api.isCurrentPair(currentPair)) return@LaunchedEffect
+                verified(currentPair,result)
+                val reserved=result.optString("state")=="CLAIMED"
+                if (reserved && claimed==null) { claimed=result; panel=WorkerPanel.PAIR }
+                retry=10_000L
+                val remaining=result.optLong("expiresInMs",10_000L).coerceAtLeast(250)
+                if (reserved) remaining else minOf(10_000L,remaining)
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (e: java.io.IOException) {
+                if (e is HttpFailure && e.status in setOf(404,410) && e.message=="PAIRING_UNAVAILABLE") {
+                    if (!busy && api.isCurrentPair(currentPair)) {
+                        api.forgetPair(currentPair); pair=null; claimed=null; verifiedPair=""; info=tr(R.string.expired_code)
                     }
-                } catch (e: kotlinx.coroutines.CancellationException) { throw e }
-                catch (e: HttpFailure) { if (e.status==404) break }
-                catch (_: java.io.IOException) { }
+                    return@LaunchedEffect
+                }
+                retry=(retry*2).coerceAtMost(60_000L)
+                maxOf(retry,(e as? HttpFailure)?.retryAfter ?: 0L)
             }
-            delay(minOf(10_000L,(expires-System.currentTimeMillis()).coerceAtLeast(1)))
+            delay(interval)
         }
-        pair=null; claimed=null; store.put("relay.pair",""); info=tr(R.string.expired_code)
+    }
+    LaunchedEffect(validUntil,panel,visible) {
+        val until=validUntil ?: return@LaunchedEffect
+        if (!visible || panel!=WorkerPanel.PAIR) return@LaunchedEffect
+        while (true) {
+            clock=SystemClock.elapsedRealtime()
+            if (clock>=until) break
+            delay(minOf(1_000L,until-clock))
+        }
     }
     LaunchedEffect(visible,running,step,panel,standby) {
         if(visible && running && step==null && panel==null && !standby) { delay(60_000); standby=true }
@@ -245,18 +279,20 @@ private enum class WorkerPanel { ACCESS, POWER, MODEL, PAIR, SESSION, USAGE }
                 InviteScanner(api,!running && !busy,onRegistration)
                 if(paired) Text(tr(R.string.phone_paired),color=MaterialTheme.colorScheme.primary)
                 val match=claimed
-                if(currentPair!=null && match!=null) {
+                val remaining=validUntil?.let { (it-clock).coerceAtLeast(0) }
+                val usable=currentPair!=null && verifiedPair==inviteId && !retryRefresh && (remaining==null || remaining>0)
+                if(currentPair!=null && usable && match!=null) {
                     Text(tr(R.string.pair_compare))
                     Text(match.getString("phrase"),style=MaterialTheme.typography.headlineMedium,fontFamily=FontFamily.Monospace)
                     Button(enabled=!busy,onClick={
                         busy=true
                         scope.action({info=it}) {
                             try {
-                                device=api.pairStatus(true).getString("deviceId"); pair=null;claimed=null;panel=null;info=tr(R.string.pair_done)
+                                device=api.pairStatus(true,currentPair).getString("deviceId"); pair=null;claimed=null;panel=null;info=tr(R.string.pair_done)
                             } finally {busy=false}
                         }
                     }) {Text(tr(R.string.confirm_pair))}
-                } else if(currentPair!=null) {
+                } else if(currentPair!=null && usable && !busy) {
                     Text(tr(R.string.scan_from_phone))
                     PairCode(api.base,currentPair)
                     Text(tr(R.string.pair_manual))
@@ -266,10 +302,13 @@ private enum class WorkerPanel { ACCESS, POWER, MODEL, PAIR, SESSION, USAGE }
                             activity.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText(tr(R.string.role_controller),api.base))
                             info=tr(R.string.controller_address_copied)
                         }) {Text(tr(R.string.copy_controller_address))}
-                        TextButton(onClick={revision++}){Text(tr(R.string.refresh))}
                     }
-                } else if(!busy) Text(tr(R.string.pair_manual))
-                if(currentPair==null && !running) OutlinedButton(enabled=!busy && api.base.isNotEmpty(),onClick=::requestCode){Text(tr(R.string.new_code))}
+                } else if(!busy) Text(tr(if(retryRefresh) R.string.pair_retry else if(currentPair!=null) R.string.pair_verifying else R.string.pair_manual))
+                if(usable && remaining!=null && !busy) {
+                    val seconds=(remaining+999)/1000
+                    Text(tr(R.string.pair_code_remaining,seconds/60,seconds%60))
+                }
+                OutlinedButton(enabled=!busy && api.base.isNotEmpty(),onClick=::requestCode){Text(tr(R.string.new_code))}
                 if(busy) LinearProgressIndicator(Modifier.fillMaxWidth())
             }
             WorkerPanel.SESSION -> {
