@@ -1,6 +1,7 @@
 export function directControls(send,serverNow) {
   const panel=document.getElementById("direct"), controls=document.getElementById("screen-controls");
   let rendered=null;
+  const text=(en,ko)=>document.documentElement.lang==="ko"?ko:en;
   function button(label,fn,container=controls) {
     const b=document.createElement("button");b.type="button";b.textContent=label;b.onclick=fn;container.append(b);return b;
   }
@@ -13,17 +14,15 @@ export function directControls(send,serverNow) {
     text.textContent=label;input.maxLength=max;input.rows=2;text.append(input);parent.append(text);return input;
   }
   return function render(job,app,busy,phone) {
-    panel.hidden=!app && !phone;document.getElementById("shared-app").textContent=phone?"spare phone":app||"";
+    panel.hidden=!app && !phone;document.getElementById("shared-app").textContent=phone?text("Spare phone","공기계"):app||"";
     const turn=job?.state==="RUNNING" && job.directTurn && Date.parse(job.directTurn.expiresAt)>serverNow()?job.directTurn:null;
-    let hint="Run a task to see the available controls.";
-    if(turn && phone)hint=turn.inApp?"CURRENT_SCREEN · "+turn.currentApp:"CURRENT_SCREEN · Choose an app to open";
-    else if(turn)hint=turn.inApp?"CURRENT_SCREEN · Shared app is open":"CURRENT_SCREEN · Shared app is in the background";
-    else if(job?.pendingApproval?.approvalId || job?.pendingQuestion?.questionId)hint="Respond to the current request above.";
-    else if(job?.state==="PENDING_APPROVAL")hint="Owner approval pending.";
-    else if(job && !["DONE","FAILED","CANCELLED","EXPIRED","OUTCOME_UNKNOWN"].includes(job.state))hint="Waiting for the worker. Refresh Job Status for the next screen.";
+    let hint=text("Open direct control to see the phone screen.","직접 제어를 열면 공기계 화면이 표시돼요.");
+    if(turn)hint="CURRENT_SCREEN · "+(turn.inApp ? turn.currentApp||app : text("Choose an app to open","열 앱을 선택하세요"));
+    else if(job)hint=job.display_status||text("Reading the phone screen…","공기계 화면을 읽고 있어요.");
     document.getElementById("screen-state").textContent=hint;
-    if (rendered!==(turn?.turnId||null)) {
-      controls.replaceChildren();rendered=turn?.turnId||null;
+    const key=turn?turn.turnId+document.documentElement.lang:null;
+    if (rendered!==key) {
+      controls.replaceChildren();rendered=key;
       if (turn) {
         const act=action=>send(job.commandId,turn.turnId,action);
         if(turn.inApp) {
@@ -34,30 +33,29 @@ export function directControls(send,serverNow) {
           }
           const taps=turn.controls.filter(c=>c.kind==="tap");
           if(taps.length) {
-            const box=group("Tap on phone");
+            const box=group(text("Tap on phone","누를 항목"));
             for(const c of taps) {
               const label=taps.filter(other=>other.label===c.label).length>1 ? c.label+" ("+c.id+")" : c.label;
               button(label,()=>act({type:"CLICK",nodeId:c.id}),box).dataset.nodeId=c.id;
             }
           }
           for(const c of turn.controls.filter(c=>c.kind==="field")){
-            const box=group("Enter text on phone"),input=entry(c.label,box,2000);
-            button("Type in "+c.label,()=>{if(input.value.trim())act({type:"TYPE",nodeId:c.id,text:input.value});},box);
+            const box=group(text("Enter text on phone","텍스트 입력")),input=entry(c.label,box,2000);
+            button(text("Type in "+c.label,c.label+" 입력"),()=>{if(input.value.trim())act({type:"TYPE",nodeId:c.id,text:input.value});},box);
           }
-          const nav=group("Navigate");
-          for(const dir of ["UP","DOWN","LEFT","RIGHT"])button("Scroll "+dir.toLowerCase(),()=>act({type:"SCROLL",dir}),nav);
-          button("Go back",()=>act({type:"BACK"}),nav);
-          if(phone)button("Go Home",()=>act({type:"HOME"}),nav);
-        }else if(!phone) button("Open shared app",()=>act({type:"OPEN"}));
+          const nav=group(text("Navigate","화면 이동"));
+          for(const dir of ["UP","DOWN","LEFT","RIGHT"])button(text("Scroll "+dir.toLowerCase(),({UP:"위",DOWN:"아래",LEFT:"왼쪽",RIGHT:"오른쪽"})[dir]+"로 스크롤"),()=>act({type:"SCROLL",dir}),nav);
+          button(text("Go back","뒤로"),()=>act({type:"BACK"}),nav);
+          if(phone)button(text("Go Home","홈 화면"),()=>act({type:"HOME"}),nav);
+        }else if(!phone) button(text("Open shared app","공유된 앱 열기"),()=>act({type:"OPEN"}));
         if(phone){
-          const box=group("Open another app");
+          const box=group(text("Open another app","다른 앱 열기"));
           for(const name of turn.apps||[])button(name,()=>act({type:"OPEN_APP",name}),box);
-          const input=entry("Installed app name",box,80);
-          button("Open app",()=>{if(input.value.trim())act({type:"OPEN_APP",name:input.value.trim()});},box);
+          const input=entry(text("Installed app name","설치된 앱 이름"),box,80);
+          button(text("Open app","앱 열기"),()=>{if(input.value.trim())act({type:"OPEN_APP",name:input.value.trim()});},box);
         }
-        button("Read phone screen again",()=>act({type:"REFRESH"}));
-        const finish=group("Finish task"),result=entry("Verified result",finish,500);
-        button("Finish task",()=>{if(result.value.trim())act({type:"DONE",result:result.value.trim()});},finish);
+        button(text("Read phone screen again","현재 화면 다시 읽기"),()=>act({type:"REFRESH"}));
+        button(text("Finish direct control","직접 제어 완료"),()=>act({type:"DONE",result:text("Direct control finished.","직접 제어를 마쳤어요.")}));
       }
     }
     for(const element of controls.querySelectorAll("button, textarea"))element.disabled=busy;

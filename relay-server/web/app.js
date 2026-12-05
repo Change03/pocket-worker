@@ -11,10 +11,8 @@ const read = (store, key) => { try { return store.getItem(key); } catch { return
 const save = (store, key, value) => { try { if (value == null) store.removeItem(key); else store.setItem(key,value); } catch {} };
 let lang = read(localStorage,"pw-lang") || (navigator.language.toLowerCase().startsWith("ko") ? "ko" : "en");
 let data, selected = "", socket, timer, failures = 0, refreshing, pendingStatus, offset = 0;
-let jobs = new Map(), busy = new Set(), phrase = "", enabled = false;
-let sending = false, lastCommand = null, commandError = "";
+let jobs = new Map(), busy = new Set(), enabled = false;
 const lastSeen = new Map();
-let executorDevice = "", executorLink = "";
 let activeTimer, polling = false, readGate = new AbortController(), retryAt = 0, pollErrors = 0;
 const approvalControls = new Map();
 const t = key => strings[lang][key];
@@ -26,20 +24,21 @@ const node = (tag, text, cls) => { const el = document.createElement(tag); if(te
 const say = text => { $("notice").textContent = text; $("notice").hidden = !text; };
 const isIos = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 const aTicket = value => /^\d{6}(?:\.[\w-]{20,80})?$/.test(value);
-$("code").value = read(sessionStorage,"pw-pair") || "";
+let wantsPair=new URLSearchParams(location.search).has("pair");
+const manage=new URLSearchParams(location.search).has("manage");
 function readPairLink() {
-  const paired=location.hash==="#paired";
   const value=new URLSearchParams(location.hash.slice(1)).get("pair");
-  if (!paired && (!value || !aTicket(value))) return;
-  save(sessionStorage,"pw-pair",paired ? null : value);
-  $("code").value=paired ? "" : value;
-  $("pair").open=!paired;
-  $("pair-sign-in").hidden=true;
-  phrase="";$("phrase").textContent="";say("");
-  history.replaceState(null,"",location.pathname+location.search);
+  if(location.hash==="#paired") {save(sessionStorage,"pw-pair",null);history.replaceState(null,"",location.pathname+location.search);}
+  if(value && aTicket(value)) {
+    save(sessionStorage,"pw-pair",value);wantsPair=true;
+    history.replaceState(null,"","/?pair=1");
+  }
+  const ticket=wantsPair ? read(sessionStorage,"pw-pair")||"" : "";
+  $("code").value=ticket.slice(0,6);$("pair-ticket").value=ticket.includes(".")?ticket:"";
+  if(wantsPair){$("login").hidden=false;$("desk").hidden=true;}
 }
-readPairLink();
-window.addEventListener("hashchange",readPairLink);
+readPairLink();window.addEventListener("hashchange",readPairLink);
+$("code").oninput=()=>{$("code").value=$("code").value.replace(/[^0-9]/g,"").slice(0,6);$("pair-ticket").value="";save(sessionStorage,"pw-pair",null);};
 $("connection-test").onclick=async()=>{
   const button=$("connection-test");button.disabled=true;
   try {
@@ -50,22 +49,20 @@ $("connection-test").onclick=async()=>{
   } catch {$("connection-result").textContent=t("offlineMsg");}
   finally {button.disabled=false;}
 };
-$("pair").open = !!$("code").value;
 $("dismiss").onclick = () => { save(localStorage,"pw-ios","1"); $("ios").hidden=true; };
 function translate() {
   document.documentElement.lang=lang;
   document.querySelectorAll("[data-t]").forEach(el=>el.textContent=t(el.dataset.t));
-  $("goal").placeholder=t("example");
+  $("pair-language").value=lang;
   $("lang").textContent=lang==="en"?"한국어":"English";
   $("lang").lang=lang==="en"?"ko":"en";
-  $("loginlink").href="/web/login?lang="+lang;
-  $("pair-sign-in").href=$("loginlink").href;
+  $("admin-login").href="/web/login?lang="+lang;
   $("ios").hidden=!isIos || read(localStorage,"pw-ios")==="1";
   if(data)render();
 }
 $("lang").onclick=()=>{lang=lang==="en"?"ko":"en";save(localStorage,"pw-lang",lang);say("");translate();};
 function stop() { mirror.stop(); clearTimeout(timer);clearTimeout(activeTimer);readGate.abort();readGate=new AbortController();pendingStatus=null; if(socket){const old=socket;socket=null;old.onclose=null;old.close();} }
-function signedOut() { executorDevice=executorLink="";lastCommand=null;commandError="";sending=false;register.clear();bridge.clear();stop();enabled=false;data=null;jobs.clear();$("desk").hidden=true;$("live").hidden=true;$("logout").hidden=true;$("login").hidden=false; }
+function signedOut() { register.clear();bridge.clear();stop();enabled=false;data=null;jobs.clear();$("desk").hidden=true;$("live").hidden=true;$("logout").hidden=true;$("login").hidden=false; }
 async function api(path, body, retry=true, method=body===undefined?"GET":"POST") {
   const r=await fetch(path,{method,signal:method==="GET"?readGate.signal:undefined,credentials:"same-origin",cache:"no-store",headers:body===undefined?{}:{"Content-Type":"application/json"},body:body===undefined?undefined:JSON.stringify(body)});
   if(r.status===401 && retry) {
@@ -77,7 +74,7 @@ async function api(path, body, retry=true, method=body===undefined?"GET":"POST")
   return r.status===204 ? null : r.json();
 }
 const run = async action => { try {await action();} catch(e){if(e.name!=="AbortError")say(navigator.onLine?e.message:t("offlineMsg"));} };
-$("logout").onclick=()=>run(async()=>{await api("/web/logout",{},false);save(sessionStorage,"pw-pair",null);save(sessionStorage,"pw-draft",null);phrase="";signedOut();say("");});
+$("logout").onclick=()=>run(async()=>{await api("/web/logout",{},false);save(sessionStorage,"pw-pair",null);signedOut();say("");});
 async function update() {
   if(document.hidden)return;
   if(pendingStatus)return pendingStatus;
@@ -85,6 +82,8 @@ async function update() {
   const request=(async()=>{
     const snapshot=await api("/status");
     if(gate.signal.aborted || document.hidden)return;
+    if(wantsPair){$("login").hidden=false;return;}
+    if(snapshot.direct_session || (!manage && snapshot.devices.length)){location.replace("/control");return;}
     data=snapshot;offset=Date.parse(data.server_time)-Date.now();enabled=true;
     for(const job of snapshot.jobs) merge(job);
     const listed = new Set(snapshot.jobs.map(j=>j.commandId));
@@ -126,7 +125,7 @@ function stream() {
   ws.onclose=()=>{if(ws!==socket)return;socket=null;renderLink();const delay=Math.min(120000,15000*2**Math.min(failures++,3))*(0.85+Math.random()*.3);
     schedule(delay,recover);};
 }
-async function recover(){try{await update();stream();}catch(e){if(enabled)schedule(60000,recover);throw e;}}
+async function recover(){try{await update();if(enabled)stream();}catch(e){if(enabled)schedule(60000,recover);throw e;}}
 function renderLink() {
   const live=socket?.readyState===WebSocket.OPEN;
   $("live").textContent=t(live?"live":"retry");$("live").className="chip "+(live?"ok":"warn");
@@ -137,22 +136,7 @@ function control(label, op, cls="") {
 }
 function updateSelectedButton() {
   mirror.select(selected);
-  const job = lastCommand?.device === selected ? jobs.get(lastCommand.id) : null;
-  const accepted = lastCommand?.device === selected;
-  const feedback = commandError || (sending ? t("sending") : accepted ? job?.result || job?.display_status || t("submitted") : "");
-  $("command-feedback").textContent = feedback;
-  $("command-feedback").hidden = !feedback;
-  const device=data?.devices.find(d=>d.deviceId===selected);
-  const info = device?.pickle_link;
-  const link = info ? info.id+(info.operator ? "/operator" : "/legacy") : device?.default_executor==="pickle" ? "paired" : "";
-  $("executor-choice").hidden = !link;
-  if (executorDevice!==selected || executorLink!==link) {
-    $("executor").value=device?.default_executor==="pickle"?"pickle":"worker";
-    executorDevice=selected;executorLink=link;
-  }
-  $("executor").disabled=sending;
-  $("send").disabled=!device || device.connection==="offline" || busy.has("command") ||
-    [...jobs.values()].some(j=>j.deviceId===selected && !terminal.has(j.state));
+  $("open-direct").href=selected?"/control?device="+encodeURIComponent(selected):"/control";
 }
 const register=registrationPanel(api,t,update,say);
 function render() {
@@ -160,13 +144,12 @@ function render() {
   renderLink();$("devices").replaceChildren();
   if(!data.devices.some(d=>d.deviceId===selected))selected=data.devices[0]?.deviceId || "";
   bridge.devices(data.devices,selected,data.can_manage_delegates);
-  if(!data.devices.length){$("devices").append(node("p",t("empty"),"muted"));$("pair").open=true;}
+  if(!data.devices.length){$("devices").append(node("p",t("empty"),"muted"));}
   else {
     const select=node("select");select.setAttribute("aria-label",t("select"));
     data.devices.forEach(d=>{const option=node("option",d.displayName+" · "+t(d.connection));option.value=d.deviceId;select.append(option);});
     select.value=selected;select.onchange=()=>{selected=select.value;bridge.devices(data.devices,selected,data.can_manage_delegates);renderJobs();updateSelectedButton();};$("devices").append(select);
   }
-  $("phrase").textContent=phrase?t("pending")+" · "+phrase:"";
   const meters=$("meters");meters.replaceChildren();
   for(const [key,label] of [["daily_requests","requests"],["daily_sqlite_writes","writes"]]){
     const percent=data.estimated_percent[key],box=node("div",null,"meter");
@@ -220,46 +203,6 @@ function tick(){
   $("reset").textContent=t("reset")+" · "+new Date(reset).toLocaleString(lang,{month:"short",day:"numeric",hour:"2-digit",minute:"2-digit"})+" ("+t("local")+", 00:00 UTC) · "+duration(reset-now);
   for(const [id,{p,yes,no,expiry}] of approvalControls){const remaining=Date.parse(p.expiresAt)-now;yes.disabled=no.disabled=remaining<=0||busy.has(id);expiry.textContent=t("expires")+" · "+duration(remaining);}
 }
-$("code").oninput=()=>{save(sessionStorage,"pw-pair",null);$("pair-sign-in").hidden=true;phrase="";$("phrase").textContent="";say("");};
-$("pairform").onsubmit=e=>{e.preventDefault();run(async()=>{
-  const entry=$("code").value, value=entry.trim().replace(/\s/g,"");
-  say("");$("pair-sign-in").hidden=true;phrase="";$("phrase").textContent="";
-  if(!aTicket(value))throw Error(t("pairLabel"));
-  const button=$("pairform").querySelector("button");if(button.disabled)return;button.disabled=true;
-  try {
-    const res=await api("/controller/pairings/claim",value.length===6?{code:value}:{ticket:value});
-    if($("code").value!==entry)return;
-    phrase=res.phrase;save(sessionStorage,"pw-pair",null);$("code").value="";await update();
-  } catch(error) {
-    if($("code").value!==entry)return;
-    if(error.code==="PAIRING_UNAVAILABLE"){
-      save(sessionStorage,"pw-pair",value);$("pair-sign-in").hidden=false;
-    }
-    throw error;
-  } finally {button.disabled=false;}
-});};
-$("commandform").onsubmit=e=>{e.preventDefault();if($("send").disabled)return;run(async()=>{
-  const goal=$("goal").value.trim(), device=selected;if(!goal)return;
-  busy.add("command");sending=true;commandError="";$("goal").blur();updateSelectedButton();
-  const deviceInfo=data.devices.find(item=>item.deviceId===device);
-  const executor=$("executor-choice").hidden ? "auto" : $("executor").value;
-  try{let draft=JSON.parse(read(sessionStorage,"pw-draft")||"null");
-    if(!draft || draft.deviceId!==device || draft.goal!==goal || draft.language!==lang || (draft.executor||"auto")!==executor)
-      draft={requestId:crypto.randomUUID(),goal,deviceId:device,language:lang,...(executor==="auto"?{}:{executor})};
-    save(sessionStorage,"pw-draft",JSON.stringify(draft));
-    if (executor==="pickle" && deviceInfo?.pickle_link?.operator===false) {
-      const grant=await api("/delegates/link",{deviceIds:[device],controlScope:"phone",operator:true,linkId:deviceInfo.pickle_link.id});
-      phoneLinkChanged(device,{id:grant.id,operator:grant.operator});
-    }
-    const receipt=await api("/v1/commands",draft);
-    lastCommand={id:receipt.commandId,device};sending=false;save(sessionStorage,"pw-draft",null);
-    if($("goal").value.trim()===goal)$("goal").value="";
-    updateSelectedButton();await update();
-  }catch(e){
-    if(sending)commandError=navigator.onLine?e.message:t("offlineMsg");
-    throw e;
-  }finally{sending=false;busy.delete("command");updateSelectedButton();}
-});};
 $("refresh").onclick=()=>run(update);
 document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="hidden")stop();else if(enabled)run(recover);});
 window.addEventListener("online",()=>{if(enabled)run(recover);});window.addEventListener("offline",()=>{stop();renderLink();say(t("offlineMsg"));});

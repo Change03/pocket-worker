@@ -1,5 +1,12 @@
 import { check, digest, fields, id, json, string } from "./common.js";
 
+export const sessionsPath="/v1/direct-sessions";
+export function sessionRoute(path,method) {
+  if(path===sessionsPath && ["GET","POST"].includes(method)) return {operation:method==="GET"?"devices":"open"};
+  const match=/^\/v1\/direct-sessions\/([0-9a-f-]{36})(?:\/(actions|cancel))?$/.exec(path);
+  return match && method===(match[2]?"POST":"GET") ? {operation:match[2]||"read",id:id(match[1])} : null;
+}
+
 const nodeId = value => {
   check(typeof value === "string" && /^r(?:\.\d{1,3}){0,25}$/.test(value),400,"INVALID_CONTROL");
   return value;

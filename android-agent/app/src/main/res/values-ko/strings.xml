@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="direct_local_step">소유자 확인이 필요한 동작을 실행하기 전에 직접 제어를 멈췄어요.</string>
+    <string name="direct_local_reason">직접 제어를 멈췄어요. %1$s</string>
     <string name="app_name">Pocket Worker</string>
     <string name="service_label">Pocket Worker 기기 제어</string>
     <string name="service_description">공기계 세션에서 현재 앱을 읽고 다른 앱으로 이동해 터치하거나 입력합니다. 이 폰에서 언제든 세션을 중지할 수 있습니다.</string>

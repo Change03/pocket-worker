@@ -2,7 +2,7 @@ import { legacySetup, setup, setupRecord, validPassword } from "./setup.js";
 import { workerInvite } from "./worker-invite.js";
 import { pairingLifetime, refreshInvitation, startInvitation } from "./pair-invitation.js";
 import { DurableObject } from "cloudflare:workers";
-import { claimForLogin, deviceOwner, isDeviceOwner, loginPage, nativePair, waitingPage } from "./pair-login.js";
+import { claimForLogin, deviceOwner, flowCookie as cookie, isDeviceOwner, loginPage, nativePair, waitingPage } from "./pair-login.js";
 import { Usage, addUsage } from "./usage.js";
 import { browserSession, WEB_CLIENT } from "./browser-session.js";
 import { DAY, SCOPES, Fault, bearer, bodyText, check, digest, failure, fields, id, json, open, parse, random, seal, string, unb64 } from "./common.js";
@@ -14,7 +14,6 @@ const PAGE_HEADERS = { "Content-Type": "text/html; charset=utf-8", "Cache-Contro
   "Referrer-Policy": "same-origin", "X-Content-Type-Options": "nosniff" };
 const redirect = (location, cookie) => new Response(null, { status: 302, headers: {
   Location: String(location), "Cache-Control": "no-store", ...(cookie ? { "Set-Cookie": cookie } : {}) } });
-const cookie = key => "pw_flow=" + key + "; HttpOnly; Secure; SameSite=Lax; Path=/oauth; Max-Age=600";
 const html = content => "<!doctype html><html lang=ko><meta charset=utf-8><meta name=viewport content='width=device-width, initial-scale=1'><title>Pocket Worker</title><style>*{box-sizing:border-box}html{background:#edf2ed;color:#16372f}body{font:16px/1.55 system-ui;max-width:32rem;margin:7vh auto;padding:16px}main{background:#fff;border-radius:24px;padding:clamp(20px,5vw,36px)}h1{font-size:16px;color:#406558;margin:0 0 26px}h2{font-size:28px;line-height:1.2}label,input,button{display:block}input,button{width:100%;font:inherit;border-radius:10px;padding:12px;margin:8px 0 12px}input{border:1px solid #879e90}button{background:#195d4d;color:white;border:0;font-weight:bold}details{margin-top:22px}a,summary{color:#195d4d}#phrase{display:block;font:700 30px monospace;letter-spacing:.08em}#digits{letter-spacing:.25em}p[role=alert]{color:#97351e}</style><main><h1>Pocket Worker</h1>" + content + "</main></html>";
 
 async function identity(token, expectedAudience, nonce) {
@@ -109,7 +108,7 @@ export class Registry extends DurableObject {
           const ip = request.headers.get("X-Peer") || "local";
           if (path==="/setup") return await setup(this,request,url,raw,ip);
           if (path==="/web/worker-invites" || path==="/device/register") return await workerInvite(this,request,url,raw,ip);
-          if (path.startsWith("/web/")) return await browserSession(this, request, url, ip);
+          if (path.startsWith("/web/")) return await browserSession(this, request, url, ip, raw);
           if (path === "/setup/gpt") {
             if (request.method === "GET") return new Response(html("<p>GPT 편집기에서 표시한 콜백 주소를 이 Relay에 등록합니다.</p><form method=post><label>개인 Relay 연결 키<input name=key type=password required></label><label>GPT 콜백 URL<input name=callback type=url required></label><button>콜백 등록</button></form>"),{headers:PAGE_HEADERS});
             check(request.method === "POST" && request.headers.get("Origin") === url.origin,403,"ORIGIN");
@@ -143,6 +142,7 @@ export class Registry extends DurableObject {
           }
           if (path === "/controller/pairings/claim" && request.method === "POST") {
             const owner = await open(this.auth, "controller", bearer(request));
+            check(!owner.webDirect,403,"DIRECT_SESSION_REQUIRED");
             check(owner.scopes.includes("commands.write"), 403, "SCOPE");
             await this.limit("claim:" + ip, 6);
             await this.limit("owner:" + owner.owner, 6);
@@ -276,7 +276,7 @@ export class Registry extends DurableObject {
       const p = this.get("p:" + flow.pair);
       if (!p || p.loginFlow !== key) return this.page(loginPage(cfg, flow, "code"), flow, 410);
       if (!p.confirmed) return this.page(waitingPage(p, flow.ko), flow);
-      owner = { owner: p.owner, label: p.label, ...(!isDeviceOwner(p.owner) ? {onlyDevice:p.deviceId} : {}) };
+      owner = { owner: p.owner, label: p.label, ...(flow.webDirect || !isDeviceOwner(p.owner) ? {onlyDevice:p.deviceId} : {}) };
     } else if (path === "/oauth/owner" && request.method === "POST") {
       check(request.headers.get("Origin") === url.origin, 403, "ORIGIN");
       await this.limit("owner-login:" + ip, 5);
@@ -295,7 +295,7 @@ export class Registry extends DurableObject {
     } else throw new Fault(404, "NOT_FOUND");
     const code = random();
     this.sql.exec("INSERT OR IGNORE INTO owners(id) VALUES(?)", owner.owner);
-    await this.put("c:" + await digest(code), { ...owner, client: flow.client, target: flow.target,
+    await this.put("c:" + await digest(code), { ...owner, client: flow.client, target: flow.target, ...(flow.webDirect ? {webDirect:true} : {}),
       challenge: flow.challenge, scopes: flow.scopes }, Date.now() + 90_000);
     this.drop("f:" + key);
     const target = new URL(flow.target);

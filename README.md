@@ -4,9 +4,9 @@
 
 **Control from iPhone, Android, or PC — Run on any spare Android phone.**
 
-A request such as “Open Naver” runs locally and uses zero model calls. The controller shows receipt next to the command field and reports completion when the worker confirms the requested app is in the foreground.
+In the Android controller or a Custom GPT, “Open Naver” opens the app locally with zero model calls. The worker reports completion after verifying the foreground app.
 
-Describe the goal, for example “Draft a post on this screen” or “Open Naver, then Naver Blog, and draft a post.” On beta 12, connecting Pickle makes it the default operator for that spare phone. It can open apps, enter text and publish the requested post from the first step.
+On the web, sign in with the code on the spare phone to open its current screen. Give a connected Pickle agent a goal in its own chat. It can open a blog, enter a title and body, and tap Publish.
 
 | Role | Supported platforms | Entry point |
 | --- | --- | --- |
@@ -26,7 +26,7 @@ The button becomes available to other people when this repository is public. Wit
 
 1. **Start your free relay · about two minutes.** Sign up for Cloudflare Workers Free, which does not require a payment card. Verify your email, click the badge and connect GitHub. In the setup-code field, enter a private 20-character or longer code from your password manager. Open the new `workers.dev` address, enter that code once and choose a different administrator password of at least 12 characters. A registration QR appears. Keep the Cloudflare secret saved in this deployment.
 2. **Prepare the spare phone · about one minute.** Install the signed APK on Android 10 or newer. Open **Worker → Scan controller QR** and scan the code on your own relay. The app saves the address and registers the device together. Follow the four setup cards for Accessibility, optional battery exemption, ChatGPT or an API key, and pairing. Start the worker session. [Download the latest APK](https://github.com/Change03/pocket-worker/releases)
-3. **Send your first command.** On iPhone, open the relay in Safari and choose **Share → Add to Home Screen**. An Android phone or desktop can use the same web page. To connect two Android phones entirely in the APK, open **Pair a controller** on the worker, then **Controller** on your other phone. Scan in the app or type the six digits. Confirm the matching phrase on the worker. Send “Open Naver” or give it a search. Custom GPT Actions are optional.
+3. **Open the phone controls.** Visit the relay on your iPhone, Android phone or PC and select **Sign in with device code**. Enter the code on the spare phone and confirm the matching phrase there for this pairing. A single online phone opens directly at `/control`. On iPhone choose **Share → Add to Home Screen** for later visits. Two Android phones can also pair in the APK. Natural-language commands are available in the Android controller and Custom GPT Actions.
 
 The two QR codes have different scan directions. The web registration QR goes **into the spare phone**. The worker’s QR goes **into another controller**. Each expires after five minutes. Without a camera, open **Settings**, enter the same relay address on both phones and choose **Test connection**. The app accepts a hostname with surrounding spaces or a trailing slash. The controller can also enter the six digits shown by the worker. To replace a code, open **Pair a controller → Get a new pairing code** on the spare. The six digits and QR change together, and the timer shows the time left on the relay. Enter the new code on the controller and match the phrase on both phones. Existing connections stay online.
 
@@ -77,23 +77,23 @@ The model returns one action and a short `display_status` per step. The worker i
 
 ## Using with External Cloud Agents (Pickle, Muse, Operator/dot)
 
-Install beta 12 or later over the existing APK and start the worker session. In the personal web controller, select your paired phone and open **Control your spare phone with Pickle**.
+Install the signed beta 14 APK over the existing version and start the worker session. In the administrator’s web dashboard (`/?manage=1`), select the phone and open **Control your spare phone with Pickle**.
 
-1. Tap **Copy Pickle connection link**. The default **Spare phone** connection gives Pickle ordinary app controls immediately. If you already shared a beta 11 phone link, copying it here once adopts that same URL.
-2. Send the private link to Pickle, Muse or Operator/dot once. Opening it connects the agent to the paired worker automatically. Tell the agent what to do. It can reopen the same link for later tasks. After reloading or signing back in, **Manage connections → Copy link** retrieves the same link.
-3. Tell Pickle “Open my blog and post ‘Pocket Worker success’.” It uses the current app or opens another, fills the editor and publishes. You can also send a goal from the personal controller. **Pickle · direct control** is selected for a connected phone. Pickle sees that same `TASK_GOAL` when it opens or refreshes its link. Its browser must be active to choose actions. Select **AI on the spare phone** to run a local-model job. Payments, destructive actions, device permissions and account verification still need the owner.
-4. The link has no expiration date. **Manage connections → Disconnect link** revokes it immediately and requests cancellation of its active job. Unpairing the worker also disconnects its links. Existing timed kits keep their expiry and reviewer. To switch, share the new link once. **Connection options** still offers one-hour and 24-hour kits and command-only access. Choose **One app** to share a specific app with its own reviewer. Existing one-app links retain their original scope.
+1. Choose **Copy Pickle connection link** and give that private link to the external agent once. An existing direct-control link can be reopened.
+2. Tell the agent what to do in its chat. Opening its link starts or resumes direct control of the paired phone. The page shows the foreground app, available buttons and text fields. With several eligible phones, select one first.
+3. For example, ask it to open your blog, write “Pocket Worker success”, and publish. The agent types into the editor and taps its native Publish button. An ordinary post proceeds without a Pocket Worker approval or a second command. A protected action such as confirming a transfer or authorizing account access stops that session.
+4. The administrator can revoke a reusable link from **Manage connections → Disconnect link**. One-app and timed grants keep their original device and app scope. Command-only integrations remain available through the API.
 
 | Action | Personal controller | Delegate |
 | --- | --- | --- |
 | Status and timeline | Paired devices and jobs | Granted devices and this token’s jobs |
 | Create or cancel a job | Own devices | One active job per token, cancel own jobs |
 | Read current app controls and send a single action | Share one spare phone or one app | Direct token, own active job only |
-| Approve a pending action or answer a worker question | Yes | A phone operator acts directly on ordinary controls and can answer a marked routine question. Protected requests go to the owner. A one-app reviewer can handle its own job. |
+| Protected action | Human approval in Android and Custom GPT job flows | The direct-control session ends before executing it |
 | Pair or remove devices | Yes | HTTP 403 |
 | List, create or revoke delegate tokens | Authenticated admin web session | HTTP 403 |
 
-Delegate API routes are `GET /status`, `POST /jobs` (deviceId, requestId, goal, optional en/ko language), `GET /jobs/{id}`, and `POST /jobs/{id}/cancel`. Use the same requestId when retrying a submission. Direct grants can also submit `POST /jobs/{id}/actions` with the current turn ID. A turn contains up to 32 labeled controls and eight short text excerpts. Field values and screenshots are omitted. The relay clears the view after an action, cancellation or expiration (up to 180 seconds). An owner can issue a single-app direct key with `reviewer` set to `delegate`. This key can call `POST /jobs/{id}/approve` with the current `approvalId`, `observationId` and `actionDigest`, or `POST /jobs/{id}/answer` with `questionId` and `answer`. The relay records the decision maker. One-app keys created without this option use owner review. The admin web API also accepts `POST /delegates/link` with `deviceIds` (one paired device) with `controlScope:"phone"` and `operator:true`, or `directApp` and `reviewer` for one app. Phone jobs offer `OPEN_APP` and `HOME`. The app chooser shows up to 24 eligible names and accepts another exact installed name. Android settings, credential utilities and protected screens require the owner. One reusable link is kept per owner, device, app and reviewer, with a separate phone link. Supplying `linkId` copies only that existing link. The owner can list connections with `GET /delegates` and disconnect one with `DELETE /delegates/{id}`. Writes require a same-origin admin session. The owner’s SQLite object enforces a sliding 12 requests per minute, 600 accepted requests, 10 new jobs and 40 acknowledged GPT call attempts per token per UTC day. Excess requests return 429. Cloudflare counts incoming Worker requests even when the application rejects them. There is no automatic network polling on the delegate page.
+The direct page uses `GET /v1/direct-sessions` to list eligible devices, `POST /v1/direct-sessions` to start or resume a session, and `GET /v1/direct-sessions/{id}` to read its current screen. An action uses `POST /v1/direct-sessions/{id}/actions` with its turn ID. A screen exposes up to 32 labeled controls and eight short text excerpts. The phone checks the selected control again before acting. Use `POST /v1/direct-sessions/{id}/cancel` to stop. Only the bound device and session are available. Each external token allows one active session, 12 requests per minute and 10 new sessions per UTC day. Refresh makes a bounded status check. Hidden tabs stop checking. Existing command API clients can continue to use `/jobs`. Full wire formats and limits are in [the protocol](relay-server/protocol.md).
 
 ## Relay usage and retention
 

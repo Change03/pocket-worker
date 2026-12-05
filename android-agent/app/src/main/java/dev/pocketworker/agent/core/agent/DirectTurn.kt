@@ -5,6 +5,8 @@ import dev.pocketworker.agent.R
 import dev.pocketworker.agent.core.accessibility.Observation
 import dev.pocketworker.agent.core.accessibility.clearCenter
 import dev.pocketworker.agent.core.accessibility.clickControl
+import dev.pocketworker.agent.core.accessibility.isDraftLabel
+import dev.pocketworker.agent.core.accessibility.isPublishLabel
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -19,6 +21,7 @@ internal class DirectTurn(private val view: Observation, private val app: String
         val items = (0 until nodes.length()).map(nodes::getJSONObject)
         val clickable = items.filter { it.optBoolean("clickable") }.map { it.getString("id") }.toSet()
         val editors = items.filter { it.optBoolean("editable") }.map { it.getString("id") }.toSet()
+        val candidates = linkedMapOf<String, Pair<String,String>>()
         if (inApp) for (item in items) {
             val id = item.getString("id")
             if (!view.clearCenter(id) || view.nodes[id]?.isEnabled==false || editors.any { id.startsWith("$it.") }) continue
@@ -35,9 +38,14 @@ internal class DirectTurn(private val view: Observation, private val app: String
             }
             if (label.isBlank() || approvalButton.matches(label.trim())) continue
             if (field || id in clickable) {
-                if (controls.size<32) controls[id]=(if (field) "field" else "tap") to label.take(80)
+                candidates[id]=(if (field) "field" else "tap") to label.take(80)
             } else if (text.size<8) text.add(label.take(100))
         }
+        val offered = if (candidates.size<=32) candidates.entries.toList() else candidates.entries.sortedBy {
+            val (kind,label)=it.value
+            if (kind=="field" || isDraftLabel(label) || isPublishLabel(label)) 0 else 1
+        }.take(32)
+        for ((id,control) in offered) controls[id]=control
     }
 
     fun packet() = JSONObject().put("turnId",view.id).put("inApp",inApp).put("text",JSONArray(text.toList()))

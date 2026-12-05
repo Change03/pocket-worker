@@ -1,6 +1,6 @@
 import { DAY, TERMINAL, UUID, check, fields, id, json, seal } from "./common.js";
 
-import { submitAction } from "./direct-control.js";
+import { sessionRoute, submitAction } from "./direct-control.js";
 
 const jobPath = /^\/jobs\/([^/]+)(?:\/(cancel|actions|approve|answer))?$/;
 export const prefix = "pwd1.";
@@ -84,7 +84,9 @@ export function authorization(relay,key,now,request) {
   const path=new URL(request.url).pathname;
   const item=jobPath.exec(path);
   if(item && ["approve","answer"].includes(item[2])) check((row.direct_app && row.reviewer==="delegate") || (item[2]==="answer" && row.phone_operator===1),403,"DELEGATE_REVIEW_NOT_GRANTED");
-  const permitted=(path==="/status" && request.method==="GET") || (path==="/jobs" && request.method==="POST") ||
+  const direct=sessionRoute(path,request.method);
+  if(direct) check(row.direct_app || row.phone_scope===1,403,"DIRECT_GRANT_REQUIRED");
+  const permitted=direct || (path==="/status" && request.method==="GET") || (path==="/jobs" && request.method==="POST") ||
     (item && UUID.test(item[1]) && (item[2]!=="actions" || row.direct_app || row.phone_scope===1) && request.method===(item[2]?"POST":"GET"));
   check(permitted,403,"DELEGATE_COMMANDS_ONLY");
   const hits=JSON.parse(row.hits).filter(at=>at>now-60000);
@@ -123,6 +125,8 @@ export function delegateView(job,now) {
 
 export async function serveDelegate(relay,row,req,data,now) {
   const path=new URL(req.url).pathname, method=req.method, devices=JSON.parse(row.devices);
+  const route=sessionRoute(path,method);
+  if(route) return relay.directSession(route,data,now,row);
   if(path==="/status" && method==="GET") {
     const available=[];
     for(const key of devices) {

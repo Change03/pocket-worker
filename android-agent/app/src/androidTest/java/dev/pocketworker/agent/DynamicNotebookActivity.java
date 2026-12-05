@@ -78,6 +78,14 @@ public class DynamicNotebookActivity extends Activity {
         super.onNewIntent(intent);
         String change = intent.getStringExtra("change");
         if ("editor".equals(change)) showEditor();
+        if ("long-editor".equals(change)) {
+            showEditor();
+            for (int i = 0; i < 125; i++) {
+                TextView mark = label("Section " + i);
+                mark.setImportantForAccessibility(android.view.View.IMPORTANT_FOR_ACCESSIBILITY_YES);
+                content.addView(mark, new LinearLayout.LayoutParams(-1, 2));
+            }
+        }
         if ("account".equals(change)) content.addView(label("Recovery codes"), 0);
         if ("editor-risk".equals(change)) content.addView(label("받는 사람 · 송금 금액"));
         if ("rename-publish".equals(change)) publishLabel.setText("삭제");

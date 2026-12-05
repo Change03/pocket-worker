@@ -36,6 +36,7 @@ class AgentEngine(private val store: SecureStore, private val command: JSONObjec
     private val phoneControl = command.optString("controlScope") == "phone"
     private val phoneOperator = phoneControl && command.optBoolean("operator")
     private val isDirect = phoneControl || directApp != null
+    private val directSession = isDirect && command.optBoolean("directSession")
     private val automaticApps = !isDirect && command.optString("appSelection") == "automatic"
     private val usesPhoneApps = phoneControl || automaticApps
     private val answers = ArrayDeque<String>()
@@ -235,6 +236,11 @@ class AgentEngine(private val store: SecureStore, private val command: JSONObjec
                             if (o.fingerprint != fresh.fingerprint && summary == null && service.approvalSummary(action, o) != null) throw ScreenChanged()
                             var approval: ApprovalBinding? = null
                             if (summary != null) {
+                                if (directSession) {
+                                    report("CANCELLED",t(R.string.direct_local_step))
+                                    ledger("done")
+                                    return
+                                }
                                 val rawLabel = service.buttonLabel(live,fresh)
                                 if(type=="CLICK" && (rawLabel.isNullOrBlank() || rawLabel.length>120)) throw ManualAction(R.string.unlabelled)
                                 val gate = UUID.randomUUID().toString()
@@ -299,6 +305,10 @@ class AgentEngine(private val store: SecureStore, private val command: JSONObjec
                         takingAction=false
                         ledger("observing")
                         report("RUNNING",t(R.string.direct_changed))
+                    } else if (directSession) {
+                        report("CANCELLED",t(R.string.direct_local_reason,t(e.resource)))
+                        ledger("done")
+                        return
                     } else ask(t(e.resource), operatorMayAnswer = e.resource == R.string.gesture_interrupted)
                 }
             }

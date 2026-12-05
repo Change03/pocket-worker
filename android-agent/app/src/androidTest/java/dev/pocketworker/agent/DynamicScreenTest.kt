@@ -314,10 +314,10 @@ class DynamicScreenTest {
     }
 
     @Test fun connectedOperatorCompletesAnEditorTaskFromTheFirstTurn() = fixture { service, show ->
-        show("editor")
+        show("long-editor")
         awaitScreen(service,"editor ready",::editorReady)
         val command = JSONObject().put("type","COMMAND").put("commandId",job).put("controlScope","phone")
-            .put("operator",true).put("goal","Write and post the requested note").put("deadline",Instant.now().plusSeconds(60).toString())
+            .put("operator",true).put("directSession",true).put("goal","Direct control").put("deadline",Instant.now().plusSeconds(60).toString())
         val reports = mutableListOf<String>()
         var choices = 0
         lateinit var engine: AgentEngine
@@ -331,7 +331,10 @@ class DynamicScreenTest {
                 val controls = turn.getJSONArray("controls")
                 fun id(label:String) = (0 until controls.length()).map(controls::getJSONObject).single { it.getString("label")==label }.getString("id")
                 val action = when (++choices) {
-                    1 -> JSONObject().put("type","TYPE").put("nodeId",id("제목을 입력하세요")).put("text","Operator test")
+                    1 -> {
+                        assertTrue("Long editor was fully observed",entries(service.observe().body).size>100)
+                        JSONObject().put("type","TYPE").put("nodeId",id("제목을 입력하세요")).put("text","드디어성공")
+                    }
                     2 -> JSONObject().put("type","TYPE").put("nodeId",id("본문")).put("text","Local fixture only")
                     3 -> JSONObject().put("type","CLICK").put("nodeId",id("등록"))
                     4 -> {
@@ -369,6 +372,32 @@ class DynamicScreenTest {
         val purchase = JSONObject().put("type","CLICK").put("nodeId",buy)
         assertNotNull(service.approvalSummary(purchase,updated))
         assertTrue(runCatching { service.perform(purchase,updated) }.exceptionOrNull() is ScreenChanged)
+    }
+
+    @Test fun directSessionStopsLocallyBeforePurchaseWithoutPostingAnApproval() = fixture { service, show ->
+        show("catalog")
+        awaitScreen(service,"catalog ready") { it.toString().contains("구매하기") }
+        val command=JSONObject().put("type","COMMAND").put("commandId",job).put("controlScope","phone")
+            .put("operator",true).put("directSession",true).put("goal","Direct control").put("deadline",Instant.now().plusSeconds(60).toString())
+        val states=mutableListOf<String>()
+        lateinit var engine: AgentEngine
+        engine=AgentEngine(SecureStore(test.targetContext),command,{ raw ->
+            val report=JSONObject(raw)
+            states+=report.getString("state")
+            assertFalse(report.has("pending"))
+            engine.receive(JSONObject().put("type","ACK").put("seq",report.getInt("seq")))
+            report.optJSONObject("directTurn")?.let { turn ->
+                val controls=turn.getJSONArray("controls")
+                val buy=(0 until controls.length()).map(controls::getJSONObject).single { it.getString("label")=="구매하기" }
+                engine.receive(JSONObject().put("type","DIRECT_ACTION").put("turnId",turn.getString("turnId"))
+                    .put("action",JSONObject().put("type","CLICK").put("nodeId",buy.getString("id"))))
+            }
+            true
+        },{}, { service })
+        engine.run()
+        assertEquals("CANCELLED",states.last())
+        service.selectPhoneApps(job,operator=true)
+        assertFalse(service.observe().body.toString().contains("Wrong purchase"))
     }
 
     @Test fun titleAndBodyCanBeEditedBesidePublishWhileTransactionsAreReviewed() = fixture { service, show ->

@@ -163,8 +163,12 @@ class AgentAccessibilityService : AccessibilityService(), AgentDevice {
         var visited = 0
         var chars = 0
         var truncated = false
+        val directPhone = phoneScope && phoneOperator
+        val maxVisited = if (directPhone) 900 else 400
+        val maxNodes = if (directPhone) 240 else 100
+        val maxChars = if (directPhone) 24_000 else 7500
         fun walk(n: AccessibilityNodeInfo, path: String, depth: Int, itemRoot: String?) {
-            if (++visited > 400 || nodes.length() >= 100 || chars >= 7500 || depth > 25) { truncated = true; return }
+            if (++visited > maxVisited || nodes.length() >= maxNodes || chars >= maxChars || depth > 25) { truncated = true; return }
             if (Build.VERSION.SDK_INT < 33 && !n.refresh()) { truncated = true; return }
             if (!n.isVisibleToUser) return
             if (n.drawingOrder>0) order[path]=n.drawingOrder
@@ -192,7 +196,7 @@ class AgentAccessibilityService : AccessibilityService(), AgentDevice {
             }
             val collection = n.collectionInfo != null || n.className?.toString()?.substringAfterLast('.') in setOf("RecyclerView", "ListView", "GridView")
             for (i in 0 until n.childCount) {
-                if (visited >= 400 || nodes.length() >= 100 || chars >= 7500) { truncated = true; break }
+                if (visited >= maxVisited || nodes.length() >= maxNodes || chars >= maxChars) { truncated = true; break }
                 val childPath = "$path.$i"
                 n.getChild(i)?.let { walk(it, childPath, depth + 1, if (collection) childPath else row) }
             }

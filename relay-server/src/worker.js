@@ -11,6 +11,7 @@ async function setupState(env) {
 }
 import { bearer, bodyText, check, digest, failure, fields, id, open, parse, UUID } from "./common.js";
 import { prefix as delegatePrefix } from "./delegates.js";
+import { sessionRoute } from "./direct-control.js";
 import actionSpec from "../openapi.yaml";
 import { accessCookie, readCookie, sameOrigin } from "./browser-session.js";
 export { OwnerRelay } from "./owner-relay.js";
@@ -44,11 +45,12 @@ export default {
       if(path==="/health" && request.method==="GET") return Response.json({app:"pocket-worker",version:1,setup:ready.ready?"ready":ready.canSetup?"required":"deployment_incomplete"},{headers:{"Cache-Control":"no-store"}});
       if(path==="/" && request.method==="GET") return ready.ready ? env.ASSETS.fetch(request) : new Response(null,{status:303,headers:{Location:"/setup","Cache-Control":"no-store"}});
       check(ready.ready,503,"SETUP_REQUIRED");
+      if(path==="/control" && request.method==="GET") return env.ASSETS.fetch(new Request(new URL("/delegate",request.url),request));
       if (explicit.startsWith("Bearer " + delegatePrefix)) {
         const claims = await open(env,"delegate",explicit.slice(7 + delegatePrefix.length));
         headers.delete("Authorization");headers.delete("Cookie");
         headers.set("X-Delegate-Id",claims.id);
-        const jobWrite=path==="/jobs" || /^\/jobs\/[^/]+\/(cancel|actions|approve|answer)$/.test(path);
+        const jobWrite=path==="/jobs" || /^\/jobs\/[^/]+\/(cancel|actions|approve|answer)$/.test(path) || sessionRoute(path,request.method);
         return await ownerRequest(env,claims.owner,request,headers,request.method==="POST" && jobWrite);
       }
       if (path === "/delegates" || path.startsWith("/delegates/")) {
@@ -77,7 +79,8 @@ export default {
         return env.REGISTRY.getByName("registration").fetch(new Request(request, { headers }));
       }
       if (path === "/jobs" || path.startsWith("/jobs/")) {
-        const claims=await open(env,"controller",bearer(new Request(request,{headers})));
+        const claims=await open(env,"controller",bearer(request));
+        check(!claims.webDirect,403,"DIRECT_SESSION_REQUIRED");
         if(claims.onlyDevice) headers.set("X-Scope-Device",claims.onlyDevice);
         const pieces=path.split("/");
         let dest, needed, body;
@@ -109,6 +112,18 @@ export default {
         headers.set("X-Expires", String(claims.exp));
       } else {
         claims = await open(env, "controller", bearer(request));
+        const direct=sessionRoute(path,request.method);
+        if (direct) {
+          check(!explicit && claims.client==="pocket-worker-web",403,"PERSONAL_WEB_REQUIRED");
+          check(claims.scopes.includes("devices.read") && claims.scopes.includes(request.method==="POST"?"commands.write":"commands.read"),403,"SCOPE");
+          if(claims.onlyDevice) headers.set("X-Scope-Device",claims.onlyDevice);
+          headers.delete("Authorization");headers.delete("Cookie");
+          return await ownerRequest(env,claims.owner,request,headers,request.method==="POST");
+        }
+        if (claims.webDirect) {
+          check(path==="/status" && request.method==="GET",403,"DIRECT_SESSION_REQUIRED");
+          return Response.json({direct_session:true},{headers:{"Cache-Control":"no-store"}});
+        }
         if(claims.onlyDevice) headers.set("X-Scope-Device",claims.onlyDevice);
         if(claims.client==="pocket-worker-web" && !claims.onlyDevice && !isDeviceOwner(claims.owner)) headers.set("X-Can-Register","1");
         let scope;
@@ -148,6 +163,9 @@ export default {
       headers.delete("Cookie");
       return env.OWNERS.getByName(claims.owner).fetch(new Request(request, { headers }));
     } catch (e) {
+      if(request.body && !request.bodyUsed && Number(request.headers.get("Content-Length"))<=24576){
+        try{await bodyText(request);}catch{}
+      }
       if (!(request.headers.get("Authorization") || "").startsWith("Bearer " + delegatePrefix)) {
         ctx.waitUntil(env.REGISTRY.getByName("registration").fetch("https://relay.internal/internal/count-rejected"));
       }

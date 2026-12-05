@@ -1,150 +1,136 @@
 import { directControls } from "./direct-controls.js";
 const el=id=>document.getElementById(id);
-const end=new Set(["DONE","FAILED","CANCELLED","EXPIRED","OUTCOME_UNKNOWN"]);
-let token="", devices=[], jobs=[], selected="", current, sending=false, draft=null, retryAfter=0;
-let directApp=null, phone=false, operator=false, reviewer="owner", reviewTimer;
-let authenticated=false;
-const renderDirect=directControls((jobId,turnId,action)=>run(async()=>{
-  if(current?.commandId!==jobId || current?.directTurn?.turnId!==turnId)return;
-  try { await api("/jobs/"+jobId+"/actions",{turnId,action}); }
-  catch(e){if(e.code==="REFRESH_DIRECT_SCREEN" || e.code==="TURN_ALREADY_USED"){await refresh();return;}throw e;}
-  delete current.directTurn;draw();
-  await new Promise(resolve=>setTimeout(resolve,850));
-  await refresh();
-}),()=>serverNow());
-function showDecision(job, busy){
-  clearTimeout(reviewTimer);
-  const approval=job?.state==="PENDING_APPROVAL" && job.pendingApproval;
-  const question=job?.state==="PENDING_INPUT" && job.pendingQuestion;
-  const id=(reviewer==="delegate" && approval?.approvalId) || ((reviewer==="delegate" || operator) && question?.questionId);
-  const form=el("agent-decision"), answer=el("worker-answer"), submit=el("send-review");
-  if(form.dataset.interaction!==(id||""))answer.value="";
-  form.dataset.interaction=id||"";
-  form.hidden=!id;
-  submit.disabled=true;
-  if(!id){
-    el("review-instructions").textContent="";el("review-detail").textContent="";submit.textContent="";
-    return false;
-  }
-  const pending=approval||question, remaining=Date.parse(pending.expiresAt)-serverNow();
-  el("review-instructions").textContent=remaining<=0 ? "This request expired. Refresh Job Status." :
-    approval ? "DELEGATE_APPROVAL_REQUIRED: Review this action against the requested task. Approve it here or use Cancel Job." :
-      "DELEGATE_INPUT_REQUIRED: Answer the worker’s question here using the requested task.";
-  el("review-detail").textContent=approval ? approval.summary : question.prompt;
-  el("answer-row").hidden=!question;answer.required=Boolean(question);answer.disabled=busy || !question || remaining<=0;
-  submit.textContent=approval ? "Approve " + (approval.button_label||"this action") : "Send answer";
-  submit.disabled=busy || remaining<=0;
-  if(remaining>0)reviewTimer=setTimeout(draw,remaining+1);
-  return true;
+const personal=location.pathname.replace(/\/$/,"")==="/control", base="/v1/direct-sessions";
+const terminal=new Set(["DONE","FAILED","CANCELLED","EXPIRED","OUTCOME_UNKNOWN"]);
+const words={
+  title:["Direct control","직접 제어"],connect:["Connect","연결"],device:["Spare phone","공기계"],screen:["Phone screen","공기계 화면"],
+  start:["Start direct control","직접 제어 시작"],refresh:["Refresh screen status","화면 상태 새로고침"],stop:["Stop direct control","직접 제어 중지"],
+  timeline:["Timeline","실행 기록"],manage:["Manage devices","기기 관리"],switch:["Sign in with device code","기기 코드로 로그인"],disconnect:["Disconnect","연결 끊기"],
+  choose:["Select a phone","공기계를 선택하세요"],offline:["Start the session on your spare phone, then refresh.","공기계의 세션을 시작한 뒤 새로고침하세요."],
+  closing:["Closing the waiting task and opening the current screen…","대기 중인 작업을 닫고 현재 화면을 열고 있어요."],
+  scoped:["This link has no direct controls. Open a direct-control link from your controller.","이 링크에는 직접 제어 권한이 없어요. 원래 폰에서 직접 제어 링크를 열어 주세요."],
+  busy:["Another session is using this phone.","다른 세션에서 이 공기계를 사용하고 있어요."],
+  update:["Update Pocket Worker on the spare phone and start its session.","공기계의 Pocket Worker를 업데이트하고 세션을 시작해 주세요."],
+  expired:["This connection expired or was disconnected. Reopen your connection link.","연결이 만료되었거나 해제됐어요. 연결 링크를 다시 열어 주세요."],
+  rate:["Request limit reached. Try again in a minute.","요청 한도에 도달했어요. 잠시 후 새로고침하세요."],
+  network:["Could not reach the relay. Refresh to retry.","중계 서버에 연결하지 못했어요. 새로고침으로 다시 시도하세요."]};
+let lang;try{lang=localStorage.getItem("pw-lang");}catch{}
+if(!["en","ko"].includes(lang))lang=navigator.language.toLowerCase().startsWith("ko")?"ko":"en";
+const t=key=>words[key][lang==="ko"?1:0];
+let token="",connected=false,busy=false,devices=[],selected="",app=null,phone=false,job=null,requestId="",closing=false,offset=0,retryAt=0;
+const now=()=>Date.now()+offset;
+const note=message=>{el("notice").textContent=message;};
+const active=()=>job && !terminal.has(job.state);
+const selectedDevice=()=>devices.find(d=>d.deviceId===selected);
+const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+function clear(){
+  token="";connected=false;devices=[];selected="";app=null;phone=false;job=null;requestId="";closing=false;retryAt=0;
 }
-function draw(){
-  const device=devices.find(d=>d.deviceId===selected);
-  renderDirect(current,directApp,sending,phone);
-  el("device-state").textContent=(device?.connection||"offline").toUpperCase();
-  const job=current, raw=job?.state, state=!raw?"IDLE":raw==="CANCELLED"?"CANCELED":["FAILED","EXPIRED","OUTCOME_UNKNOWN"].includes(raw)?"FAILED":
-    ["PENDING_APPROVAL","PENDING_INPUT","DONE"].includes(raw)?raw:"RUNNING";
-  el("execution-mode").textContent=!token || !devices.length?"—":phone||directApp?"DIRECT_CONTROL":"WORKER_AI";
-  const activeOperator = job && !end.has(raw) ? job.operator===true : operator;
-  el("connection-role").textContent=!token || !devices.length?"—":activeOperator?"PHONE_OPERATOR":phone?"PHONE_WITH_OWNER_REVIEW":directApp?"SHARED_APP":"COMMANDS_ONLY";
-  el("legacy-phone").hidden=!phone || operator;
-  el("task-goal").textContent=job?.goal||"—";
-  el("job-id").textContent=job?.commandId||"—";el("job-state").textContent=state;
-  el("progress").textContent=(job?.step||0)+" / 20 · "+Math.floor((job?.elapsed_ms||0)/1000)+"s";
-  el("action").textContent=job?.display_status||"—";el("result").textContent=job?.result||"—";
-  const human=el("human");human.hidden=true;human.textContent="";
-  const delegated=showDecision(job,sending);
-  if(!delegated && raw==="PENDING_APPROVAL"){
-    const p=job.pendingApproval;
-    const remaining=Math.max(0,Math.ceil((Date.parse(p.expiresAt)-serverNow())/1000));
-    human.textContent="HUMAN_APPROVAL_REQUIRED: Sensitive action detected (button: "+(p.button_label||"screen action")+"). External AI agents cannot approve this action. Ask the owner to compare this button with their goal on their personal controller. They can approve within 180 seconds or cancel. Pause until they decide, then click Refresh Job Status. Remaining at last refresh: "+remaining+"s.";
-    human.hidden=false;
-  }else if(!delegated && ["PENDING_INPUT","REAUTH_REQUIRED","DEVICE_LOCKED"].includes(raw)){
-    human.textContent="HUMAN_INPUT_REQUIRED: "+raw+". Ask the owner to check their controller or Android worker, then refresh.";human.hidden=false;
-  }
-  el("history").replaceChildren(...(job?.history||[]).map(h=>{const li=document.createElement("li");li.textContent=h.step+" / 20 · "+h.display_status;return li;}));
-  el("device").disabled=sending||!token||!devices.length;el("goal").disabled=sending||!token;
-  el("refresh").disabled=sending||!token;
-  el("run").disabled=sending||!token||!device||device.connection==="offline"||jobs.some(j=>!end.has(j.state));
-  el("cancel").disabled=sending||!job||end.has(raw)||raw==="CANCEL_REQUESTED";
-  el("key").disabled=sending;el("auth").querySelector("button").disabled=sending;
-  el("auth").hidden=authenticated || (sending && Boolean(el("key").value));el("disconnect").hidden=!authenticated;el("disconnect").disabled=sending;
-}
-let offset=0;
-const serverNow=()=>Date.now()+offset;
-function clear(){token="";authenticated=false;directApp=null;phone=false;operator=false;reviewer="owner";jobs=[];devices=[];selected="";current=null;draft=null;el("device").replaceChildren();draw();}
-function select(){current=jobs.find(j=>j.deviceId===selected);draw();}
-async function api(path,body){
-  if(Date.now()<retryAfter)throw Error("Rate limit. Try again in "+Math.ceil((retryAfter-Date.now())/1000)+" seconds.");
-  const res=await fetch(path,{method:body===undefined?"GET":"POST",credentials:"omit",cache:"no-store",referrerPolicy:"no-referrer",
-    headers:{Authorization:"Bearer "+token,...(body===undefined?{}:{"Content-Type":"application/json"})},body:body===undefined?undefined:JSON.stringify(body)});
-  const data=await res.json();
-  if(res.status===401){clear();throw Error("Token expired or revoked. Ask the owner for a new kit.");}
-  if(res.status===429 && data.code==="DELEGATE_RATE_LIMIT"){const wait=Number(res.headers.get("Retry-After"))||10;retryAfter=Date.now()+1000*wait;throw Error("Rate limit. Try again in "+wait+" seconds.");}
-  if(!res.ok){
-    const messages={UPDATE_WORKER_FOR_OPERATOR:"Update the spare phone to Pocket Worker beta 12 or later and start its session to use this Pickle connection.",UPDATE_WORKER_FOR_PHONE_CONTROL:"Update the spare phone to Pocket Worker beta 11 or later and restart its worker session.",UPDATE_WORKER_FOR_DIRECT_CONTROL:"Update Pocket Worker on the spare phone to beta 9 or later, then restart its worker session.",DIRECT_WORKER_UNAVAILABLE:"Reconnect the spare phone, then refresh.",DEVICE_BUSY:"The phone already has a job. Finish or cancel it before starting another.",DELEGATE_BUSY:"This key already has an active job. Refresh Job Status to continue it.",DELEGATE_DAILY_REQUESTS:"This key reached its daily request limit. It resets at 00:00 UTC.",DELEGATE_DAILY_JOBS:"This key reached its daily job limit. It resets at 00:00 UTC."};
-    throw Object.assign(Error(messages[data.code]||data.code||"HTTP "+res.status),{code:data.code});
+async function api(path,body,renew=true){
+  if(Date.now()<retryAt)throw Error(t("rate"));
+  const r=await fetch(path,{method:body===undefined?"GET":"POST",credentials:personal?"same-origin":"omit",cache:"no-store",referrerPolicy:"no-referrer",
+    headers:{...(!personal?{Authorization:"Bearer "+token}:{}),...(body===undefined?{}:{"Content-Type":"application/json"})},body:body===undefined?undefined:JSON.stringify(body)});
+  if(r.status===401 && personal && renew && (await fetch("/web/refresh",{method:"POST",credentials:"same-origin",cache:"no-store"})).ok)return api(path,body,false);
+  if(r.status===401){clear();if(personal)location.replace("/?pair=1");throw Error(t("expired"));}
+  const data=await r.json();
+  if(!r.ok){
+    if(r.status===429)retryAt=Date.now()+1000*(Number(r.headers.get("Retry-After"))||60);
+    const code=data.code||"";
+    const key=code==="DIRECT_GRANT_REQUIRED"?"scoped":code==="DEVICE_BUSY" || code==="DELEGATE_BUSY"?"busy":code==="DEVICE_OFFLINE" || code==="DIRECT_WORKER_UNAVAILABLE"?"offline":
+      code.startsWith("UPDATE_WORKER")?"update":r.status===429?"rate":"network";
+    throw Object.assign(Error(t(key)),{code});
   }
   return data;
 }
+async function loadDevices(){
+  const result=await api(base);
+  connected=true;devices=result.devices;app=result.directApp;phone=result.controlScope==="phone";canManage=result.can_manage===true;offset=Date.parse(result.server_time)-Date.now();
+  const requested=new URLSearchParams(location.search).get("device");
+  if(!selectedDevice())selected=devices.some(d=>d.deviceId===requested)?requested:devices.length===1?devices[0].deviceId:"";
+}
+async function readJob(){
+  if(job)job=await api(base+"/"+job.commandId);
+}
+async function nextScreen(){
+  for(const delay of [900,2000,3500]){
+    if(!active() || job.directTurn || document.hidden)return;
+    await wait(delay);
+    if(document.hidden)return;
+    await readJob();draw();
+  }
+}
+async function openSession(){
+  if(!selectedDevice() || selectedDevice().connection==="offline"){if(selected)note(t("offline"));return;}
+  requestId ||= crypto.randomUUID();
+  const payload={deviceId:selected,requestId,language:lang};
+  let result=await api(base,payload);
+  for(const delay of [800,1800,3200]){
+    if(!result.closing)break;
+    closing=true;note(t("closing"));await wait(delay);
+    if(document.hidden)return;
+    result=await api(base,payload);
+  }
+  if(result.closing)return;
+  closing=false;job=result;note("");await nextScreen();
+}
 async function refresh(){
-  const d=await api("/status");devices=d.devices;jobs=d.jobs;directApp=d.directApp||null;phone=d.controlScope==="phone";operator=phone && d.operator===true;reviewer=d.reviewer||"owner";offset=Date.parse(d.server_time)-Date.now();
-  el("device").replaceChildren(...devices.map(item=>new Option(item.displayName,item.deviceId)));
-  if(!devices.some(d=>d.deviceId===selected))selected=devices[0]?.deviceId||"";
-  el("device").value=selected;select();
+  if(active()){await readJob();return;}
+  await loadDevices();
+  if(!job && selected)await openSession();
 }
 async function run(fn){
-  if(sending)return;sending=true;el("notice").textContent="";draw();
-  try{await fn();}catch(e){el("notice").textContent=e.message;}finally{sending=false;draw();}
+  if(busy)return;
+  busy=true;note("");draw();
+  try{await fn();}catch(e){note(e instanceof TypeError?t("network"):e.message);}
+  finally{busy=false;draw();}
 }
-el("key").addEventListener("input",()=>{retryAfter=0;clear();});
+const renderControls=directControls((jobId,turnId,action)=>run(async()=>{
+  if(job?.commandId!==jobId || job?.directTurn?.turnId!==turnId)return;
+  try{await api(base+"/"+jobId+"/actions",{turnId,action});}
+  catch(e){if(["REFRESH_DIRECT_SCREEN","TURN_ALREADY_USED","CONTROL_NOT_OFFERED"].includes(e.code)){await readJob();return;}throw e;}
+  delete job.directTurn;draw();await nextScreen();
+}),now);
+function draw(){
+  document.documentElement.lang=lang;el("lang").textContent=lang==="en"?"한국어":"English";
+  for(const tag of document.querySelectorAll("[data-label]"))tag.textContent=t(tag.dataset.label);
+  el("auth").hidden=personal || connected;el("key").disabled=busy;el("auth").querySelector("button").disabled=busy;
+  el("switch").hidden=!personal;el("manage").hidden=!personal || !connected || !canManage;
+  el("disconnect").hidden=personal || !connected;
+  el("device-panel").hidden=!connected;
+  el("device").replaceChildren(...(!selected?[new Option(t("choose"),"")]:[]),...devices.map(d=>new Option(d.displayName,d.deviceId)));
+  el("device").value=selected;el("device").disabled=busy || !!active() || devices.length<=1;
+  el("device-state").textContent=(selectedDevice()?.connection||"offline").toUpperCase();
+  el("job-id").textContent=job?.commandId||"—";el("job-state").textContent=job?.state==="CANCELLED"?"CANCELED":job?.state||"IDLE";
+  el("progress").textContent=(job?.step||0)+" / 20 · "+Math.floor((job?.elapsed_ms||0)/1000)+"s";
+  el("action").textContent=job?.display_status||"—";el("result").textContent=job?.result||(job && terminal.has(job.state)?job.display_status:"")||"—";
+  el("history").replaceChildren(...(job?.history||[]).map(h=>{const item=document.createElement("li");item.textContent=h.display_status;return item;}));
+  el("start").hidden=!connected || !selected || !!active() || closing;el("start").disabled=busy || selectedDevice()?.connection==="offline";
+  el("refresh").disabled=busy || !connected;el("cancel").disabled=busy || !active() || job?.state==="CANCEL_REQUESTED";
+  renderControls(job,app,busy,phone);
+}
+let canManage=false;
 async function connect(){
-  clear();
-  const value=el("key").value.trim();
-  if(!value.startsWith("pwd1."))throw Error("Enter a delegate token from your controller.");
-  token=value;
-  try{await refresh();authenticated=true;el("key").value="";}
-  catch(error){clear();throw error;}
+  await loadDevices();
+  if(selected)await openSession();
 }
-el("auth").onsubmit=e=>{e.preventDefault();run(connect);};
-function disconnect(){
-  el("goal").value="";el("key").value="";el("notice").textContent="";retryAfter=0;clear();
-}
-el("disconnect").onclick=disconnect;
-el("device").onchange=()=>{selected=el("device").value;select();};
-el("refresh").onclick=()=>run(refresh);
-el("agent-decision").onsubmit=event=>{
-  event.preventDefault();
-  if((reviewer!=="delegate" && !operator) || sending || el("agent-decision").hidden || el("send-review").disabled)return;
-  const job=current, approval=job?.pendingApproval, pending=approval||job?.pendingQuestion;
-  if(!pending || (pending.approvalId||pending.questionId)!==el("agent-decision").dataset.interaction || Date.parse(pending.expiresAt)<=serverNow()){draw();return;}
-  const body=approval ? {approvalId:approval.approvalId,observationId:approval.observationId,actionDigest:approval.actionDigest} :
-    {questionId:pending.questionId,answer:el("worker-answer").value.trim()};
-  if(!approval && !body.answer)return;
-  run(async()=>{
-    try {
-      const updated=await api("/jobs/"+job.commandId+(approval?"/approve":"/answer"),body);
-      jobs=jobs.map(item=>item.commandId===updated.commandId?updated:item);select();
-    } catch(err){
-      if(!["STALE_INTERACTION","STALE_OBSERVATION","EXPIRED","DECISION_CONFLICT"].includes(err.code))throw err;
-      await refresh();
-    }
-  });
-};
-el("submit-job").onsubmit=e=>{e.preventDefault();if(el("run").disabled)return;run(async()=>{
-  const goal=el("goal").value.trim();if(!goal)return;
-  if(!draft||draft.goal!==goal||draft.deviceId!==selected)draft={requestId:crypto.randomUUID(),deviceId:selected,goal,language:/[가-힣]/.test(goal)?"ko":"en"};
-  await api("/jobs",draft);draft=null;el("goal").value="";await refresh();
-});};
-el("cancel").onclick=()=>run(async()=>{if(current){await api("/jobs/"+current.commandId+"/cancel",{});await refresh();}});
-function openInvite(){
-  const fragment=new URLSearchParams(location.hash.slice(1));
-  const shared=fragment.get("link"), key=shared || fragment.get("delegate_token");
-  if(key && sending){location.reload();return;}
+function enter(){
+  if(personal){
+    if(location.hash==="#paired"){try{sessionStorage.removeItem("pw-pair");}catch{}history.replaceState(null,"",location.pathname+location.search);}
+    run(connect);return;
+  }
+  const fragment=new URLSearchParams(location.hash.slice(1)), value=fragment.get("link")||fragment.get("delegate_token");
+  if(value && busy){location.reload();return;}
   if(location.hash)history.replaceState(null,"",location.pathname);
-  if(!key){draw();return;}
-  disconnect();
-  el("key").value=key;
-  if(shared || fragment.get("connect")==="1")run(connect);
+  if(!value){draw();return;}
+  clear();token=value;run(connect);
 }
-window.addEventListener("hashchange",openInvite);
-openInvite();
+el("auth").onsubmit=e=>{e.preventDefault();const value=el("key").value.trim();clear();token=value;el("key").value="";run(connect);};
+el("device").onchange=()=>{selected=el("device").value;job=null;requestId="";run(openSession);};
+el("refresh").onclick=()=>run(refresh);
+el("start").onclick=()=>{if(job && terminal.has(job.state))requestId="";run(openSession);};
+el("cancel").onclick=()=>run(async()=>{if(active()){await api(base+"/"+job.commandId+"/cancel",{});await readJob();}});
+el("disconnect").onclick=()=>{clear();note("");draw();};
+el("lang").onclick=()=>{lang=lang==="en"?"ko":"en";try{localStorage.setItem("pw-lang",lang);}catch{}draw();};
+document.addEventListener("visibilitychange",()=>{if(!document.hidden && connected)run(refresh);});
+window.addEventListener("hashchange",enter);
+enter();

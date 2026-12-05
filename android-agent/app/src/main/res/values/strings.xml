@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="direct_local_step">Direct control stopped before the action requiring owner verification.</string>
+    <string name="direct_local_reason">Direct control stopped. %1$s</string>
     <string name="app_name">Pocket Worker</string>
     <string name="service_label">Pocket Worker device control</string>
     <string name="service_description">In a worker session, Pocket Worker can read app screens, switch apps, tap controls and enter text. Stop the session on this phone at any time.</string>

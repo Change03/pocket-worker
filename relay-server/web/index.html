@@ -21,7 +21,9 @@
 <aside id="ios" hidden><span data-t="ios"></span><button id="dismiss" class="bare" data-t="dismiss"></button></aside>
 <div class="title"><div><p class="eyebrow" data-t="workspace"></p><h1 data-t="home"></h1></div><span id="live" class="chip" hidden></span></div>
 <p id="notice" role="status" aria-live="polite" hidden></p>
-<section id="login"><div class="loginmark" aria-hidden="true"><img src="/icon-192.png" alt="" width="48" height="48"></div><h2 data-t="connect"></h2><p data-t="intro"></p><a class="button" id="loginlink" href="/web/login" data-t="signin"></a> <button id="connection-test" class="bare" type="button" data-t="testAddress"></button><p id="connection-result" role="status"></p></section>
+<section id="login"><div class="loginmark" aria-hidden="true"><img src="/icon-192.png" alt="" width="48" height="48"></div><h2 data-t="connect"></h2><p data-t="codeIntro"></p>
+<form id="pairform" method="post" action="/web/pair"><label for="code" data-t="codeLabel"></label><input id="code" name="digits" inputmode="numeric" pattern="[0-9]{6}" maxlength="16" autocomplete="off" placeholder="000000" required><input type="hidden" id="pair-ticket" name="ticket"><input type="hidden" id="pair-language" name="language" value="en"><button data-t="codeLogin"></button></form>
+<button id="connection-test" class="bare" type="button" data-t="testAddress"></button><p id="connection-result" role="status"></p></section>
 <div id="desk" hidden>
 <div id="approvals" aria-live="polite"></div>
 <div class="grid"><div class="stack">
@@ -32,27 +34,25 @@
   <form id="issue-delegate" aria-labelledby="bridge-title">
     <p id="bridge-hint" class="muted"></p>
     <div id="direct-grant" hidden><label for="bridge-app" data-t="sharedApp"></label><input id="bridge-app" maxlength="80" autocomplete="off"></div>
-    <div id="reviewer-choice" hidden><label for="bridge-reviewer" data-t="reviewerLabel"></label><select id="bridge-reviewer"><option value="delegate" selected data-t="reviewerPickle"></option><option value="owner" data-t="reviewerOwner"></option></select></div>
     <details id="bridge-options"><summary data-t="kitOptions"></summary><div class="bridge-options">
-      <label for="bridge-mode" data-t="bridgeMode"></label><select id="bridge-mode"><option value="phone" selected data-t="modePhone"></option><option value="direct" data-t="modeDirect"></option><option value="commands" data-t="modeCommands"></option></select>
-      <div id="command-scope" hidden><label for="bridge-device" data-t="bridgeDevice"></label><select id="bridge-device"><option value="selected" data-t="selectedWorker"></option><option value="*" data-t="allDevices"></option></select></div>
+      <label for="bridge-mode" data-t="bridgeMode"></label><select id="bridge-mode"><option value="phone" selected data-t="modePhone"></option><option value="direct" data-t="modeDirect"></option></select>
       <label for="ttl" data-t="duration"></label><select id="ttl"><option value="manual" selected data-t="untilRevoked"></option><option value="1h" data-t="oneHour"></option><option value="24h" data-t="oneDay"></option></select>
     </div></details>
     <button id="issue-key" type="submit" data-t="copyPickleLink"></button>
   </form>
   <p id="bridge-notice" role="status" aria-live="polite"></p>
-  <a id="bridge-update" href="https://github.com/Change03/pocket-worker/releases/download/v0.1.0-beta.13/pocket-worker-v0.1.0-beta.13.apk" data-t="phoneDownload" hidden></a>
+  <a id="bridge-update" href="https://github.com/Change03/pocket-worker/releases/download/v0.1.0-beta.14/pocket-worker-v0.1.0-beta.14.apk" data-t="phoneDownload" hidden></a>
   <div id="kit-fallback" hidden><label for="manual-kit" data-t="copyManually"></label><textarea id="manual-kit" rows="4" readonly autocomplete="off" spellcheck="false"></textarea></div>
   <details id="bridge-panel"><summary data-t="manageKits"></summary><div id="delegate-list"></div></details>
 </div>
 <div id="registration" hidden><h3 data-t="registerWorker"></h3><p data-t="scanWorker"></p><canvas id="worker-qr" hidden role="img" aria-label="Worker registration QR"></canvas><p id="invite-expiry" role="status"></p><button id="new-invite" type="button" data-t="newQr"></button></div>
-<details id="pair"><summary data-t="pair"></summary><form id="pairform"><label for="code" data-t="pairLabel"></label><input id="code" autocapitalize="off" autocomplete="off" maxlength="120" required><button data-t="pairButton"></button></form><a id="pair-sign-in" href="/web/login" data-t="signInWithCode" hidden></a><p id="phrase" role="status"></p></details></section>
+<a href="/?pair=1" data-t="codeLogin"></a></section>
 <section><h2 data-t="usage"></h2><p class="muted" data-t="scope"></p><div id="meters"></div><div class="metric"><span data-t="calls"></span><strong id="calls">—</strong></div><p id="reset" class="muted"></p></section>
 </div><div class="stack">
-<section><h2 data-t="command"></h2><form id="commandform"><div id="executor-choice" hidden><label for="executor" data-t="executor"></label><select id="executor"><option value="pickle" data-t="executorPickle"></option><option value="worker" data-t="executorWorker"></option></select></div><label for="goal" data-t="goal"></label><textarea id="goal" rows="3" maxlength="2000" required></textarea><button id="send" data-t="send"></button><p id="command-feedback" role="status" aria-live="polite" hidden></p></form></section>
+<section><h2 data-t="directTitle"></h2><a class="button" id="open-direct" href="/control" data-t="openDirect"></a></section>
 <section><div class="head"><h2 data-t="mirrorTitle"></h2><button id="mirror-toggle" type="button" disabled data-t="mirrorWatch"></button></div><p id="mirror-status" class="muted" role="status" aria-live="polite" data-t="mirrorViewHint"></p><video id="mirror-video" aria-label="Live screen" data-mirror-video muted autoplay playsinline controls disablepictureinpicture hidden></video></section>
 <section><h2 data-t="timeline"></h2><div id="jobs" aria-live="polite"></div></section>
 </div></div>
 </div>
-</main><footer><span>Pocket Worker</span><a href="https://github.com/Change03/pocket-worker" data-t="source"></a></footer>
+</main><footer><span>Pocket Worker</span><a id="admin-login" href="/web/login" data-t="relayAdmin"></a><a href="https://github.com/Change03/pocket-worker" data-t="source"></a></footer>
 </body></html>

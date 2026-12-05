@@ -15,7 +15,8 @@ private val guardedContext = Regex(listOf(
 ).joinToString("|"), RegexOption.IGNORE_CASE)
 private val publishLabel = Regex("""(?:글\s*)?(?:등록|게시|발행)(?:하기)?|(?:글\s*)?올리기|publish(?: post)?|post(?: now)?""",RegexOption.IGNORE_CASE)
 private val composerSettings = listOf(
-    Regex("""공개\s*설정|전체\s*공개|이웃\s*공개|visibility|audience""",RegexOption.IGNORE_CASE),
+    Regex("""^(?:(?:글|게시글|포스트)\s*(?:작성|발행|게시)\s*설정|발행\s*설정|(?:post|publish) settings)$""",RegexOption.IGNORE_CASE),
+    Regex("""공개\s*(?:설정|범위)|전체\s*공개|이웃\s*공개|visibility|audience""",RegexOption.IGNORE_CASE),
     Regex("카테고리|category",RegexOption.IGNORE_CASE),
     Regex("""댓글\s*허용|공감\s*허용|allow comments""",RegexOption.IGNORE_CASE)
 )
@@ -24,7 +25,7 @@ internal fun isWritingField(node: AccessibilityNodeInfo): Boolean {
     if (!node.isEditable || !node.isEnabled || !node.isVisibleToUser || node.isPassword ||
         AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_TEXT !in node.actionList) return false
     val resource = node.viewIdResourceName.orEmpty().substringAfterLast('/')
-    val hints = listOfNotNull(node.hintText?.toString(), node.contentDescription?.toString()?.takeUnless { it == node.text?.toString() },
+    val hints = listOfNotNull(node.hintText?.toString(), node.labeledBy?.text?.toString(), node.contentDescription?.toString()?.takeUnless { it == node.text?.toString() },
         node.text?.toString()?.takeIf { node.isShowingHintText })
     if ((hints + resource).any(fieldRisk::containsMatchIn)) return false
     return hints.any { fieldCaption.matches(it.trim()) } ||
@@ -40,6 +41,7 @@ private fun Observation.editorChrome(): List<String> {
 }
 
 private fun String.publishCaption() = trim().replace(Regex("""\s+(?:버튼|button)$""",RegexOption.IGNORE_CASE),"")
+internal fun isPublishLabel(value: String) = publishLabel.matches(value.publishCaption())
 private fun Observation.hasComposerControls() = nodes.any { (id,n) ->
     n.isClickable && !n.isEditable && clickControl(id)?.label?.let { isDraftLabel(it) || publishLabel.matches(it.publishCaption()) } == true
 }

@@ -1,6 +1,7 @@
 import { DAY, SCOPES, check, digest, fields, json, random, seal } from "./common.js";
 import { pairingLifetime } from "./pair-invitation.js";
 
+export const flowCookie = key => "pw_flow=" + key + "; HttpOnly; Secure; SameSite=Lax; Path=/oauth; Max-Age=600";
 export const deviceOwner = id => "paired-device:" + id;
 export const isDeviceOwner = owner => owner.startsWith("paired-device:");
 
@@ -10,9 +11,9 @@ export function loginPage(cfg, flow, error = "") {
   const message = error === "key" && !cfg.OWNER_SETUP_KEY ? t("The administrator password did not match.","관리자 비밀번호를 다시 확인하세요.") : error === "key" ? t("The personal relay key did not match. To pair a phone, use the six-digit code above.", "개인 Relay 키가 맞지 않습니다. 폰을 연결하려면 위에 공기계의 6자리 코드를 입력하세요.") :
     error === "limit" ? t("Too many attempts. Try again in one minute.", "요청이 많습니다. 1분 뒤 다시 시도하세요.") :
     error ? t("Enter the latest six digits from the spare phone. Check that its relay address matches this site.", "공기계에 지금 보이는 6자리를 입력해 주세요. 공기계의 중계 주소가 현재 사이트와 같은지도 확인해 주세요.") : "";
-  const direct = "<form method=post action='/oauth/pair' id='device-pair' data-retry='"+(error==="code"?"code":"")+"'><label>"+t("Pairing code","공기계 페어링 코드")+"<input id='digits' name='digits' inputmode=numeric pattern='[0-9]{6}' maxlength=16 required autocomplete=off placeholder='000000'></label><input type=hidden name=ticket id=ticket><button>"+t("Connect device","기기 연결")+"</button></form>";
-  const personal = (cfg.OWNER_SETUP_KEY || cfg.SETUP_CODE) ? "<details"+(error==="key" || cfg.SETUP_CODE && !cfg.OWNER_SETUP_KEY ? " open" : "")+"><summary>"+(cfg.OWNER_SETUP_KEY ? t("Use a personal relay key","개인 Relay 키로 로그인") : t("Use administrator password","관리자 비밀번호로 로그인"))+"</summary><form method=post action='/oauth/owner'><label>"+(cfg.OWNER_SETUP_KEY ? t("Personal relay key","개인 Relay 연결 키") : t("Administrator password","관리자 비밀번호"))+"<input required type=password name=key autocomplete=current-password></label><button>"+t("Connect to my devices","내 기기 제어 허용")+"</button></form></details>" : "";
-  const identity = cfg.OPENAI_IDENTITY_CLIENT_ID ? "<p><a href='/oauth/identity'>"+t("Continue with ChatGPT","ChatGPT로 계속")+"</a></p>" : "";
+  const direct = "<form method=post action='"+(flow.webDirect?"/web/pair":"/oauth/pair")+"' id='device-pair' data-retry='"+(error==="code"?"code":"")+"'><label>"+t("Pairing code","공기계 페어링 코드")+"<input id='digits' name='digits' inputmode=numeric pattern='[0-9]{6}' maxlength=16 required autocomplete=off placeholder='000000'></label><input type=hidden name=ticket id=ticket><input type=hidden name=language value='"+(ko?"ko":"en")+"'><button>"+(flow.webDirect?t("Sign in with device code","기기 코드로 로그인"):t("Connect device","기기 연결"))+"</button></form>";
+  const personal = !flow.webDirect && (cfg.OWNER_SETUP_KEY || cfg.SETUP_CODE) ? "<details"+(error==="key" || cfg.SETUP_CODE && !cfg.OWNER_SETUP_KEY ? " open" : "")+"><summary>"+(cfg.OWNER_SETUP_KEY ? t("Use a personal relay key","개인 Relay 키로 로그인") : t("Use administrator password","관리자 비밀번호로 로그인"))+"</summary><form method=post action='/oauth/owner'><label>"+(cfg.OWNER_SETUP_KEY ? t("Personal relay key","개인 Relay 연결 키") : t("Administrator password","관리자 비밀번호"))+"<input required type=password name=key autocomplete=current-password></label><button>"+t("Connect to my devices","내 기기 제어 허용")+"</button></form></details>" : "";
+  const identity = !flow.webDirect && cfg.OPENAI_IDENTITY_CLIENT_ID ? "<p><a href='/oauth/identity'>"+t("Continue with ChatGPT","ChatGPT로 계속")+"</a></p>" : "";
   return "<h2>"+t("Pair your Android phone","공기계 연결")+"</h2><p>"+t("Enter the code on the worker. You will confirm the same phrase on both screens.", "공기계 화면에 뜬 코드를 입력하세요. 다음 화면에서 두 기기의 확인 문구를 비교합니다.")+"</p>"+direct+(message?"<p role=alert>"+message+"</p>":"")+personal+identity+"<script src='/pair-login.js' defer></script>";
 }
 
