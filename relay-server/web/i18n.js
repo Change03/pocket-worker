@@ -1,5 +1,6 @@
 export const strings = {
   en: {
+    phoneDownload:"Download the Android update",quickPhone:"Control your spare phone with Pickle",modePhone:"Spare phone",phoneHint:"Pickle can use the current app, go Home and open other installed apps during a task. You review sensitive actions on your personal controller.",phoneUpdate:"Update the spare phone to Pocket Worker beta 11 or later, then restart its session.",
     copyPickleLink:"Copy Pickle connection link",linkCopied:"Link copied. Share it with Pickle once and use it for future tasks.",preparingLink:"Getting your link…",
     copyLink:"Copy link",disconnectLink:"Disconnect link",linkGone:"This connection was removed. Open Manage connections to see active links.",
     sharePickleHint:"Pickle can approve actions such as publishing or deleting in this app. Share the link once and use it until you disconnect it.",
@@ -15,7 +16,7 @@ export const strings = {
     kitCopied:"Copied. Paste the kit into Pickle and tell it what to do.",issuingKit:"Preparing your connection kit…",
     directUpdate:"Update Pocket Worker on the spare phone to beta 9 or later and restart its session.",
     kitLimit:"All 16 connections are in use. Remove an unused one under Manage connections.",kitGoal:"Requested task",noKits:"No active connections.",
-    bridgeMode:"Access",modeCommands:"Send commands",modeDirect:"Direct control",sharedApp:"App name on the spare phone",shareHint:"Shares buttons and short screen text from this app with the external agent.",
+    bridgeMode:"Access",modeCommands:"Send commands",modeDirect:"One app",sharedApp:"App name on the spare phone",shareHint:"Shares buttons and short screen text from this app with the external agent.",
     mirrorTitle:"Live screen",
     mirrorWatch:"Watch live",
     mirrorStop:"Stop watching",
@@ -105,6 +106,7 @@ export const strings = {
     states: "Queued|Running|Approval pending|Needs input|Sign in again|Device locked|Stopping|Completed|Failed|Cancelled|Expired|Outcome unknown",
   },
   ko: {
+    phoneDownload:"공기계 업데이트 APK 받기",quickPhone:"피클로 공기계 제어",modePhone:"공기계 제어",phoneHint:"피클이 현재 앱에서 작업하고, 홈으로 돌아가거나 다른 앱을 열 수 있어요. 결제·발행 같은 민감한 동작은 원래 폰에서 확인해요.",phoneUpdate:"공기계를 Pocket Worker 베타 11 이상으로 업데이트한 뒤 공기계 세션을 시작하세요.",
     copyPickleLink:"피클 연결 링크 복사",linkCopied:"링크를 복사했어요. 피클에 한 번만 보내면 다음 작업에도 쓸 수 있어요.",preparingLink:"연결 링크를 가져오는 중…",
     copyLink:"링크 복사",disconnectLink:"연결 끊기",linkGone:"이미 끊긴 연결이에요. 연결 관리에서 현재 링크를 확인하세요.",
     sharePickleHint:"피클이 이 앱에서 발행·삭제도 승인할 수 있어요. 링크는 한 번만 공유하면 직접 끊을 때까지 쓸 수 있어요.",
@@ -120,7 +122,7 @@ export const strings = {
     kitCopied:"복사했어요. 피클 채팅에 붙여넣고 원하는 작업을 말하세요.",issuingKit:"연결 키트를 준비하고 있어요…",
     directUpdate:"공기계의 Pocket Worker를 베타 9 이상으로 업데이트하고 공기계 세션을 다시 시작하세요.",
     kitLimit:"연결 16개를 모두 사용 중이에요. ‘연결 관리’에서 사용하지 않는 연결을 끊으세요.",kitGoal:"요청한 작업",noKits:"사용 중인 연결이 없어요.",
-    bridgeMode:"외부 AI 권한",modeCommands:"명령 보내기",modeDirect:"직접 조작",sharedApp:"공기계에서 조작할 앱 이름",shareHint:"이 앱의 버튼과 짧은 화면 문구를 외부 AI에 공유합니다.",
+    bridgeMode:"외부 AI 권한",modeCommands:"명령 보내기",modeDirect:"앱 하나만 제어",sharedApp:"공기계에서 조작할 앱 이름",shareHint:"이 앱의 버튼과 짧은 화면 문구를 외부 AI에 공유합니다.",
     mirrorTitle:"실시간 화면",
     mirrorWatch:"실시간으로 보기",
     mirrorStop:"시청 종료",

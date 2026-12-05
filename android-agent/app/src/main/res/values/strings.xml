@@ -2,7 +2,7 @@
 <resources>
     <string name="app_name">Pocket Worker</string>
     <string name="service_label">Pocket Worker device control</string>
-    <string name="service_description">During an explicitly started session, this worker reads and operates apps named in your messages. Sensitive actions require controller approval.</string>
+    <string name="service_description">In a worker session, Pocket Worker can read app screens, switch apps, tap controls and enter text. Stop the session on this phone at any time.</string>
     <string name="role_worker">Worker</string>
     <string name="role_controller">Controller</string>
     <string name="relay_hint">Enter the same HTTPS relay address on both devices.</string>
@@ -30,10 +30,10 @@
     <string name="model_saved">Model settings saved.</string>
     <string name="save_model">Save model settings</string>
     <string name="choose_apps">Apps to control</string>
-    <string name="vision">Also send an image of the requested app screen</string>
+    <string name="vision">Also send an image of the active app to the model</string>
     <string name="access_on">Accessibility service on</string>
     <string name="access_off">Accessibility service off</string>
-    <string name="consent_details">During this session, the worker sends screen text from apps named in your messages to your model and can tap or type in them. Publishing, payments and other sensitive actions ask for approval. Stop from the Pocket Worker notification or the worker session screen.</string>
+    <string name="consent_details">The worker can read the current app, switch apps, tap and type during a task. Personal tasks send screen text to your model. A shared phone link sends available app names and labeled controls to your external agent. Review sensitive actions on your controller. Stop at any time from the notification or this app.</string>
     <string name="open_accessibility">Open accessibility settings</string>
     <string name="consent_allow">Allow this control on my worker</string>
     <string name="start_worker">Start worker session</string>
@@ -220,7 +220,7 @@
     <string name="battery_optional">Optional for long sessions</string>
     <string name="battery_allow">Allow for Pocket Worker</string>
     <string name="battery_help">Android will ask whether Pocket Worker can keep its connection while this phone is idle. You can also start a session with the default battery settings.</string>
-    <string name="access_guide">In Accessibility, open Installed apps or Downloaded apps, select Pocket Worker device control, and turn it on. This lets your worker read and operate the app named in your request.</string>
+    <string name="access_guide">In Accessibility, open Installed apps or Downloaded apps and turn on Pocket Worker device control. This lets the worker read and operate apps during a session.</string>
     <string name="access_denied_title">Seeing “Access denied”?</string>
     <string name="access_denied_help">For an APK you trust, open its App info. If Android offers More (⋮) → Allow restricted settings, confirm there. Then return to Accessibility to turn on the service. Device or work-profile policies may hide this option.</string>
     <string name="own_app_info">Open Pocket Worker app info</string>
@@ -340,4 +340,8 @@
     <string name="direct_refresh">Reading the updated screen.</string>
     <string name="direct_done">The external agent finished the task.</string>
     <string name="direct_changed">The control changed. Sending the latest controls to the external agent.</string>
+    <string name="direct_phone">spare phone</string>
+    <string name="direct_home">Returned to the Home screen.</string>
+    <string name="direct_no_apps">Install an app you want to use on the spare phone.</string>
+    <string name="direct_app_unavailable">Could not identify one available app by that name. Check the installed app name.</string>
 </resources>

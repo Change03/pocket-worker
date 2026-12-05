@@ -548,6 +548,70 @@ test("local Wrangler relay", { timeout: 150000 }, async t => {
     for(const item of [agent,restricted])await result(webAdmin("/delegates/"+item.id,"DELETE"));
   });
 
+  await t.test("a phone link crosses apps on a compatible worker while retaining owner review",async t=>{
+    const scope={deviceIds:[device],controlScope:"phone"};
+    const copy=(s=scope)=>webAdmin("/delegates/link","POST",s);
+    assert.equal((await copy({...scope,directApp:"Notes"})).status,400);
+    assert.equal((await copy({...scope,reviewer:"delegate"})).status,400);
+    const grant=await result(copy(),201);
+    assert.equal(grant.directApp,null);
+    assert.equal(grant.reviewer,"owner");
+    assert.equal((await result(copy({...scope,linkId:grant.id}))).id,grant.id);
+    const oneApp=await result(webAdmin("/delegates/link","POST",{deviceIds:[device],directApp:"First app"}),201);
+    assert.notEqual(oneApp.id,grant.id);
+    const connectWorker=async phone=>{
+      const w=new WebSocket(base.replace("http:","ws:")+"/v1/worker/socket",{headers:{
+        Authorization:"Bearer "+peer.access_token,"X-Pocket-Direct":"1",...(phone?{"X-Pocket-Phone-Control":"1"}:{})}});
+      await once(w,"open");t.after(()=>w.terminate());return w;
+    };
+    await connectWorker(false);
+    assert.equal((await result(submit(grant.token),409)).code,"UPDATE_WORKER_FOR_PHONE_CONTROL");
+    const worker=await connectWorker(true);
+    const frames=on(worker,"message",{signal:AbortSignal.timeout(18000)});
+    const take=async type=>{const {value}=await frames.next();const msg=JSON.parse(value[0]);assert.equal(msg.type,type);return msg;};
+    assert.equal((await result(webAdmin("/status"))).devices.find(d=>d.deviceId===device).supports_phone_control,true);
+    const ownerJob=await result(req("/v1/commands",token,{deviceId:device,requestId:randomUUID(),goal:"Use this screen"}),202);
+    assert.equal((await take("COMMAND")).appSelection,"automatic");
+    worker.send(JSON.stringify({type:"REPORT",commandId:ownerJob.commandId,seq:1,step:1,state:"DONE",summary:"Owner task",result:"Owner task"}));await take("ACK");
+    assert.equal((await result(req("/status",grant.token))).controlScope,"phone");
+    const {commandId}=await result(submit(grant.token),202);
+    const command=await take("COMMAND");
+    assert.equal(command.controlScope,"phone");assert.equal(command.appSelection,undefined);assert.equal(command.directApp,undefined);
+    const path="/jobs/"+commandId;
+    async function turn(step,view) {
+      const snapshot={turnId:randomUUID(),controls:[],text:[],...view};
+      worker.send(JSON.stringify({type:"REPORT",commandId,seq:step,step,state:"RUNNING",summary:"Direct controls",directTurn:snapshot}));
+      await take("ACK");return snapshot.turnId;
+    }
+    const act=(turnId,action)=>req(path+"/actions",grant.token,{turnId,action});
+    const launcher=await turn(1,{inApp:false,apps:["First app","Second app"]});
+    assert.deepEqual((await result(req(path,grant.token))).directTurn.apps,["First app","Second app"]);
+    assert.equal((await act(launcher,{type:"HOME"})).status,403);
+    await result(act(launcher,{type:"OPEN_APP",name:"First app"}),202);
+    assert.equal((await take("DIRECT_ACTION")).action.name,"First app");
+    const first=await turn(2,{inApp:true,currentApp:"First app"});
+    await result(act(first,{type:"OPEN_APP",name:"Second app"}),202);
+    assert.equal((await take("DIRECT_ACTION")).action.name,"Second app");
+    const second=await turn(3,{inApp:true,currentApp:"Second app"});
+    assert.equal((await result(req(path,grant.token))).directTurn.currentApp,"Second app");
+    assert.equal((await act(first,{type:"HOME"})).status,409);
+    await result(act(second,{type:"HOME"}),202);
+    assert.equal((await take("DIRECT_ACTION")).action.type,"HOME");
+    assert.equal((await req(path+"/approve",grant.token,{})).status,403);
+    await result(webAdmin("/delegates/"+grant.id,"DELETE"));await take("CANCEL");
+    assert.equal((await req(path,grant.token)).status,401);
+    worker.send(JSON.stringify({type:"REPORT",commandId,seq:4,step:3,state:"CANCELLED",summary:"Revoked"}));await take("ACK");
+    const legacy=await result(submit(oneApp.token),202);
+    assert.equal((await take("COMMAND")).controlScope,undefined);
+    const legacyTurn=randomUUID();
+    worker.send(JSON.stringify({type:"REPORT",commandId:legacy.commandId,seq:1,step:1,state:"RUNNING",summary:"One app",
+      directTurn:{turnId:legacyTurn,inApp:true,controls:[],text:[]}}));await take("ACK");
+    for(const action of [{type:"HOME"},{type:"OPEN_APP",name:"Second app"}])
+      assert.equal((await req("/jobs/"+legacy.commandId+"/actions",oneApp.token,{turnId:legacyTurn,action})).status,403);
+    await result(webAdmin("/delegates/"+oneApp.id,"DELETE"));await take("CANCEL");
+    await frames.return();
+  });
+
   await t.test("a private Pickle link survives repeat copies and time, and stops on disconnect or unpairing",async t=>{
     const pair=await result(req("/device/pairings",null,{name:"Link fixture"}),201);
     await result(req("/controller/pairings/claim",token,{ticket:pair.ticket}));

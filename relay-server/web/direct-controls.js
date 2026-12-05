@@ -12,11 +12,12 @@ export function directControls(send,serverNow) {
     const text=document.createElement("label"),input=document.createElement("textarea");
     text.textContent=label;input.maxLength=max;input.rows=2;text.append(input);parent.append(text);return input;
   }
-  return function render(job,app,busy) {
-    panel.hidden=!app;document.getElementById("shared-app").textContent=app||"";
+  return function render(job,app,busy,phone) {
+    panel.hidden=!app && !phone;document.getElementById("shared-app").textContent=phone?"spare phone":app||"";
     const turn=job?.state==="RUNNING" && job.directTurn && Date.parse(job.directTurn.expiresAt)>serverNow()?job.directTurn:null;
     let hint="Run a task to see the available controls.";
-    if(turn)hint=turn.inApp?"CURRENT_SCREEN · Shared app is open":"CURRENT_SCREEN · Shared app is in the background";
+    if(turn && phone)hint=turn.inApp?"CURRENT_SCREEN · "+turn.currentApp:"CURRENT_SCREEN · Choose an app to open";
+    else if(turn)hint=turn.inApp?"CURRENT_SCREEN · Shared app is open":"CURRENT_SCREEN · Shared app is in the background";
     else if(job?.pendingApproval?.approvalId || job?.pendingQuestion?.questionId)hint="Respond to the current request above.";
     else if(job?.state==="PENDING_APPROVAL")hint="Owner approval pending.";
     else if(job && !["DONE","FAILED","CANCELLED","EXPIRED","OUTCOME_UNKNOWN"].includes(job.state))hint="Waiting for the worker. Refresh Job Status for the next screen.";
@@ -46,7 +47,14 @@ export function directControls(send,serverNow) {
           const nav=group("Navigate");
           for(const dir of ["UP","DOWN","LEFT","RIGHT"])button("Scroll "+dir.toLowerCase(),()=>act({type:"SCROLL",dir}),nav);
           button("Go back",()=>act({type:"BACK"}),nav);
-        }else button("Open shared app",()=>act({type:"OPEN"}));
+          if(phone)button("Go Home",()=>act({type:"HOME"}),nav);
+        }else if(!phone) button("Open shared app",()=>act({type:"OPEN"}));
+        if(phone){
+          const box=group("Open another app");
+          for(const name of turn.apps||[])button(name,()=>act({type:"OPEN_APP",name}),box);
+          const input=entry("Installed app name",box,80);
+          button("Open app",()=>{if(input.value.trim())act({type:"OPEN_APP",name:input.value.trim()});},box);
+        }
         button("Read phone screen again",()=>act({type:"REFRESH"}));
         const finish=group("Finish task"),result=entry("Verified result",finish,500);
         button("Finish task",()=>{if(result.value.trim())act({type:"DONE",result:result.value.trim()});},finish);

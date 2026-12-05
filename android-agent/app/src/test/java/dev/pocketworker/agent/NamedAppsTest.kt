@@ -29,6 +29,15 @@ class NamedAppsTest {
         assertTrue(NamedApps.match("open Notes",twins).isEmpty())
         assertEquals(setOf("app.notes.two"),NamedApps.match("app.notes.two",twins))
     }
+    @Test fun switchingUsesOneExactInstalledName() {
+        assertEquals("com.nhn.android.blog", NamedApps.resolveExact(" 네이버 블로그 ", apps))
+        assertEquals("com.nhn.android.search", NamedApps.resolveExact("naver", apps))
+        assertNull(NamedApps.resolveExact("open Naver", apps))
+        assertNull(NamedApps.resolveExact("Notes", mapOf("one" to "Notes", "two" to "Notes")))
+        assertNull(NamedApps.resolveExact("Settings", apps))
+        assertEquals(listOf("one","two"),NamedApps.chooser(mapOf("one" to "Notes","two" to "Notes")))
+        assertTrue(NamedApps.chooser(apps).contains("Naver Blog"))
+    }
     @Test fun recognizesAnExplicitFollowUp() {
         assertEquals(setOf("com.nhn.android.search"),NamedApps.match("거기서 검색해 줘",apps,"com.nhn.android.search"))
         assertTrue(NamedApps.match("Open another app",apps,"com.nhn.android.search").isEmpty())

@@ -132,7 +132,7 @@ internal fun revalidateAction(action: JSONObject, before: Observation, now: Obse
     if (before.pkg.isEmpty() || before.pkg != now.pkg || before.window != now.window) throw ScreenChanged()
     if (before.fingerprint == now.fingerprint) return action
     if (before.panes != now.panes || before.body.optJSONArray("screenBounds")?.toString() != now.body.optJSONArray("screenBounds")?.toString()) throw ScreenChanged()
-    if (type == "SCROLL" || type == "BACK") {
+    if (type in setOf("SCROLL", "BACK", "HOME")) {
         if (type == "SCROLL") {
             val oldId = before.primaryScrollId()
             val newId = now.primaryScrollId()

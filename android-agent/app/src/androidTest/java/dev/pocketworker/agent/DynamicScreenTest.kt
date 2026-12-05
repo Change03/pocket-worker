@@ -91,6 +91,49 @@ class DynamicScreenTest {
         }
     }
 
+    @Test fun phoneLinkMovesBetweenInstalledAppsAndHome() = fixture { service, _ ->
+        val other = InstrumentationRegistry.getArguments().getString("pocketWorkerSecondFixture")
+        assumeTrue(!other.isNullOrBlank())
+        val apps = service.selectPhoneApps(job)
+        assertTrue("Second fixture installed", other in apps)
+        assertFalse("Settings excluded", "com.android.settings" in apps)
+        assertFalse("Controller excluded", test.targetContext.packageName in apps)
+        val store = SecureStore(test.targetContext)
+        val command = JSONObject().put("type","COMMAND").put("commandId",job).put("goal","Use two apps")
+            .put("controlScope","phone").put("deadline",Instant.now().plusSeconds(90).toString())
+        val seen = mutableListOf<String>()
+        lateinit var engine: AgentEngine
+        val model = object : LLMProvider {
+            override suspend fun next(input: JSONObject, jpeg: String?): JSONObject = error("Unexpected model call")
+        }
+        engine = AgentEngine(store,command,{ raw ->
+            val frame = JSONObject(raw)
+            assertEquals("REPORT",frame.getString("type"))
+            engine.receive(JSONObject().put("type","ACK").put("seq",frame.getInt("seq")))
+            val turn = frame.optJSONObject("directTurn")
+            if (turn != null) {
+                seen += turn.optString("currentApp")
+                val action = when (seen.size) {
+                    1 -> { assertEquals("Notebook Lab",seen.last()); JSONObject().put("type","OPEN_APP").put("name",apps.getValue(other!!)) }
+                    2 -> { assertEquals(apps.getValue(other!!),seen.last()); JSONObject().put("type","HOME") }
+                    3 -> {
+                        assertFalse(turn.getBoolean("inApp"))
+                        assertTrue(turn.getJSONArray("apps").toString().contains("Notebook Lab"))
+                        JSONObject().put("type","OPEN_APP").put("name","Notebook Lab")
+                    }
+                    4 -> { assertEquals("Notebook Lab",seen.last()); JSONObject().put("type","DONE").put("result","Returned to Notebook Lab") }
+                    else -> error("Unexpected turn")
+                }
+                engine.receive(JSONObject().put("type","DIRECT_ACTION").put("turnId",turn.getString("turnId")).put("action",action))
+            }
+            if (frame.optString("state") !in setOf("RUNNING","DONE")) throw AssertionError(frame.optString("summary"))
+            true
+        },{}, { service },model)
+        engine.run()
+        assertEquals(listOf("Notebook Lab",apps.getValue(other!!),"","Notebook Lab"),seen)
+        assertEquals("",service.observe().pkg)
+    }
+
     @Test fun movingBannerAndShiftedControlCompleteWithoutReplanning() = fixture { service, show ->
         var calls = 0
         var dispatches = 0

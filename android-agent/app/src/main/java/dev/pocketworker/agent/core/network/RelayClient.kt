@@ -40,7 +40,7 @@ class RelayClient(private val api: RelayApi, private val role: String = "worker"
                 val token = api.access(role,origin)
                 val messages = Channel<String>(32)
                 val ws = http.newWebSocket(Request.Builder().url(origin.replaceFirst("https://","wss://") + "/v1/" + role + "/socket")
-                    .apply { if (role=="worker") header("X-Pocket-Direct","1") }
+                    .apply { if (role=="worker") { header("X-Pocket-Direct","1"); header("X-Pocket-Phone-Control","1") } }
                     .header("Authorization","Bearer " + token).build(), object : WebSocketListener() {
                     override fun onOpen(webSocket: WebSocket, response: Response) { openedAt = SystemClock.elapsedRealtime(); log(tr(R.string.relay_connected)) }
                     override fun onMessage(webSocket: WebSocket, text: String) {

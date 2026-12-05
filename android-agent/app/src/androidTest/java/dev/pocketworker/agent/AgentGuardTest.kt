@@ -36,6 +36,48 @@ class AgentGuardTest {
         override suspend fun perform(action:JSONObject,o:Observation,approval:ApprovalBinding?) { approval?.verify(observe().fingerprint==o.fingerprint,label);touches++ }
         override suspend fun vision(o:Observation):String? = null
     }
+    @Test fun personalGoalCanUseTheForegroundAndSwitchAppsWithoutNamingThem() = runBlocking {
+        val apps = mapOf("lab.reader" to "Reader","lab.writer" to "Writer")
+        var pkg = "lab.reader"
+        val testDevice = object : AgentDevice by Screen() {
+            override suspend fun selectPhoneApps(commandId: String) = apps
+            override suspend fun selectApps(commandId: String,ownerText: String,continuation: Boolean): Map<String,String> =
+                error("The owner should not need to name an app")
+            override fun observe() = Observation(UUID.randomUUID().toString(),pkg,1,
+                JSONObject().put("allowedApps",JSONObject(apps)).put("package",pkg),pkg,emptyMap())
+            override fun approvalSummary(action: JSONObject,o: Observation): String? = null
+            override suspend fun openAndConfirm(packageName: String,checkActive: () -> Unit): Boolean {
+                checkActive(); pkg=packageName; return true
+            }
+        }
+        var calls = 0
+        val model = object : LLMProvider {
+            override suspend fun next(input: JSONObject,jpeg: String?): JSONObject {
+                val screen = input.getJSONObject("screen")
+                assertEquals("automatic",screen.getString("appSelection"))
+                return if (++calls==1) {
+                    assertEquals("lab.reader",screen.getString("package"))
+                    JSONObject().put("type","LAUNCH_APP").put("package","lab.writer").put("display_status","Open editor")
+                } else {
+                    assertEquals("lab.writer",screen.getString("package"))
+                    JSONObject().put("type","DONE").put("result","Found editor").put("display_status","Editor ready")
+                }
+            }
+        }
+        val cmd = JSONObject().put("commandId",UUID.randomUUID().toString()).put("type","COMMAND").put("goal","Find an editor")
+            .put("appSelection","automatic").put("deadline",Instant.now().plusSeconds(10).toString())
+        lateinit var engine: AgentEngine
+        val states = mutableListOf<String>()
+        engine=AgentEngine(SecureStore(InstrumentationRegistry.getInstrumentation().targetContext),cmd,{ raw ->
+            val frame=JSONObject(raw);states+=frame.getString("state")
+            engine.receive(JSONObject().put("type","ACK").put("seq",frame.getInt("seq"))); true
+        },{}, { testDevice },model)
+        engine.run()
+        assertEquals("DONE",states.last())
+        assertEquals(2,calls)
+        assertFalse("PENDING_INPUT" in states)
+    }
+
     private fun exercise(screen:Screen, goal:String = "로컬 테스트", think:(Int)->JSONObject, respond:(JSONObject,AgentEngine)->Unit):List<JSONObject> {
         val store=SecureStore(InstrumentationRegistry.getInstrumentation().targetContext)
         val id=UUID.randomUUID().toString()

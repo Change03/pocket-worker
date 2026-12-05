@@ -14,7 +14,9 @@ export function migrateDelegates(sql) {
   if (!columns.has("direct_app")) sql.exec("ALTER TABLE delegates ADD COLUMN direct_app TEXT");
   if (!columns.has("reviewer")) sql.exec("ALTER TABLE delegates ADD COLUMN reviewer TEXT NOT NULL DEFAULT 'owner' CHECK(reviewer IN ('owner','delegate'))");
   if (!columns.has("reusable")) sql.exec("ALTER TABLE delegates ADD COLUMN reusable INTEGER NOT NULL DEFAULT 0");
+  if (!columns.has("phone_scope")) sql.exec("ALTER TABLE delegates ADD COLUMN phone_scope INTEGER NOT NULL DEFAULT 0");
   sql.exec("CREATE UNIQUE INDEX IF NOT EXISTS reusable_link ON delegates(devices,direct_app,reviewer) WHERE reusable=1");
+  sql.exec("CREATE UNIQUE INDEX IF NOT EXISTS reusable_phone ON delegates(devices,reviewer) WHERE reusable=1 AND phone_scope=1");
   if (!sql.exec("PRAGMA table_info(jobs)").toArray().some(c=>c.name==="delegate_id")) {
     sql.exec("ALTER TABLE jobs ADD COLUMN delegate_id TEXT");
   }
@@ -22,14 +24,14 @@ export function migrateDelegates(sql) {
 }
 
 function metadata(row) {
-  return {id:row.id,directApp:row.direct_app??null,reviewer:row.reviewer,reusable:row.reusable===1,deviceIds:JSON.parse(row.devices),createdAt:iso(row.issued),expiresAt:row.expires===null?null:iso(row.expires)};
+  return {id:row.id,directApp:row.direct_app??null,...(row.phone_scope===1?{controlScope:"phone"}:{}),reviewer:row.reviewer,reusable:row.reusable===1,deviceIds:JSON.parse(row.devices),createdAt:iso(row.issued),expiresAt:row.expires===null?null:iso(row.expires)};
 }
 
 export async function manage(relay, method, tokenId, data, now, owner) {
   const link=tokenId==="link";
   if(link)check(method==="POST",405,"METHOD");
   if (method==="GET" && !tokenId) {
-    const tokens=relay.sql.exec("SELECT id,devices,issued,expires,direct_app,reviewer,reusable FROM delegates WHERE expires IS NULL OR expires>? ORDER BY issued DESC",now).toArray();
+    const tokens=relay.sql.exec("SELECT id,devices,issued,expires,direct_app,phone_scope,reviewer,reusable FROM delegates WHERE expires IS NULL OR expires>? ORDER BY issued DESC",now).toArray();
     return json({tokens:tokens.map(metadata)});
   }
   if (method==="DELETE" && tokenId) {
@@ -40,9 +42,11 @@ export async function manage(relay, method, tokenId, data, now, owner) {
     return json({revoked:true});
   }
   check(method==="POST" && (!tokenId || link),405,"METHOD");
-  fields(data,link?["deviceIds","directApp","reviewer","linkId"]:["duration","deviceIds","directApp","reviewer"]);
+  fields(data,link?["deviceIds","directApp","controlScope","reviewer","linkId"]:["duration","deviceIds","directApp","controlScope","reviewer"]);
+  const phone=data.controlScope==="phone";
+  check(data.controlScope===undefined || (phone && data.directApp===undefined),400,"INVALID_CONTROL_SCOPE");
   const rawApp=data.directApp===undefined?null:data.directApp;
-  check((rawApp===null && !link) || (typeof rawApp==="string" && rawApp.trim().length>0 && rawApp.length<=80 && !/[\u0000-\u001f\u007f]/u.test(rawApp)),400,"INVALID_APP");
+  check((rawApp===null && (!link || phone)) || (typeof rawApp==="string" && rawApp.trim().length>0 && rawApp.length<=80 && !/[\u0000-\u001f\u007f]/u.test(rawApp)),400,"INVALID_APP");
   const directApp=rawApp?.trim() || null;
   const duration=link?"manual":data.duration;
   check(periods.has(duration),400,"INVALID_DURATION");
@@ -50,10 +54,10 @@ export async function manage(relay, method, tokenId, data, now, owner) {
   check(reviewer==="owner" || (reviewer==="delegate" && directApp),400,"INVALID_REVIEWER");
   check(Array.isArray(data.deviceIds) && data.deviceIds.length>=1 && data.deviceIds.length<=16,400,"INVALID_DEVICES");
   const devices=[...new Set(data.deviceIds.map(id))];
-  if (directApp) check(devices.length===1,400,"SELECT_ONE_DEVICE");
+  if (directApp || phone) check(devices.length===1,400,"SELECT_ONE_DEVICE");
   for (const device of devices) check(relay.one("SELECT id FROM devices WHERE id=?",device),404,"DEVICE_NOT_FOUND");
   const deviceScope=JSON.stringify(devices);
-  const existing=link && relay.one("SELECT id FROM delegates WHERE reusable=1 AND devices=? AND direct_app=? AND reviewer=?",deviceScope,directApp,reviewer);
+  const existing=link && relay.one("SELECT id FROM delegates WHERE reusable=1 AND devices=? AND direct_app IS ? AND phone_scope=? AND reviewer=?",deviceScope,directApp,Number(phone),reviewer);
   if(link && data.linkId!==undefined)check(existing?.id===id(data.linkId),410,"LINK_REVOKED");
   const lifetime=periods.get(duration), expires=lifetime===null?null:now+lifetime;
   const key=existing?.id || crypto.randomUUID();
@@ -63,10 +67,10 @@ export async function manage(relay, method, tokenId, data, now, owner) {
   }
   const token=prefix+await seal(relay.env,"delegate",{owner,id:key},lifetime);
   if(!existing){
-    relay.sql.exec("INSERT INTO delegates(id,devices,issued,expires,direct_app,reviewer,reusable) VALUES(?,?,?,?,?,?,?)",key,deviceScope,now,expires,directApp,reviewer,Number(link));
+    relay.sql.exec("INSERT INTO delegates(id,devices,issued,expires,direct_app,reviewer,reusable,phone_scope) VALUES(?,?,?,?,?,?,?,?)",key,deviceScope,now,expires,directApp,reviewer,Number(link),Number(phone));
     if(expires!==null)await relay.ensureAlarm(expires);
   }
-  return json({id:key,token,directApp,reviewer,reusable:link,deviceIds:devices,expiresAt:expires===null?null:iso(expires)},existing?200:201);
+  return json({id:key,token,directApp,...(phone?{controlScope:"phone"}:{}),reviewer,reusable:link,deviceIds:devices,expiresAt:expires===null?null:iso(expires)},existing?200:201);
 }
 
 export function authorization(relay,key,now,request) {
@@ -76,7 +80,7 @@ export function authorization(relay,key,now,request) {
   const item=jobPath.exec(path);
   if(item && ["approve","answer"].includes(item[2])) check(row.direct_app && row.reviewer==="delegate",403,"DELEGATE_REVIEW_NOT_GRANTED");
   const permitted=(path==="/status" && request.method==="GET") || (path==="/jobs" && request.method==="POST") ||
-    (item && UUID.test(item[1]) && (item[2]!=="actions" || row.direct_app) && request.method===(item[2]?"POST":"GET"));
+    (item && UUID.test(item[1]) && (item[2]!=="actions" || row.direct_app || row.phone_scope===1) && request.method===(item[2]?"POST":"GET"));
   check(permitted,403,"DELEGATE_COMMANDS_ONLY");
   const hits=JSON.parse(row.hits).filter(at=>at>now-60000);
   check(hits.length<perMinute,429,"DELEGATE_RATE_LIMIT");
@@ -102,6 +106,7 @@ export function delegateView(job,now) {
     elapsed_ms:Math.max(0,(TERMINAL.has(job.state)?job.updated:now)-(job.started??(job.deadline-15*60_000))),display_status:job.display_status||job.summary,
     history:job.history||[],result:job.result||""};
   if (job.directApp) view.directApp=job.directApp;
+  if (job.controlScope==="phone") view.controlScope="phone";
   if (job.state==="RUNNING" && job.directTurn && Date.parse(job.directTurn.expiresAt)>now) view.directTurn=job.directTurn;
   if (job.state==="PENDING_APPROVAL" && job.pending) {
     view.pendingApproval=job.reviewer==="delegate" ? job.pending : {button_label:job.pending.button_label||"",expiresAt:job.pending.expiresAt};
@@ -122,7 +127,7 @@ export async function serveDelegate(relay,row,req,data,now) {
     }
     const recent=relay.sql.exec("SELECT * FROM jobs WHERE delegate_id=? ORDER BY active DESC,due DESC LIMIT 8",row.id).toArray()
       .map(r=>relay.expire(r,now)).filter(j=>j && devices.includes(j.deviceId)).map(j=>delegateView(j,now));
-    return json({server_time:iso(now),directApp:row.direct_app??null,reviewer:row.reviewer,devices:available,jobs:recent});
+    return json({server_time:iso(now),directApp:row.direct_app??null,...(row.phone_scope===1?{controlScope:"phone"}:{}),reviewer:row.reviewer,devices:available,jobs:recent});
   }
   if(path==="/jobs" && method==="POST") {
     check(devices.includes(data.deviceId),403,"DELEGATE_DEVICE_SCOPE");
@@ -145,7 +150,7 @@ export async function serveDelegate(relay,row,req,data,now) {
     return json(delegateView(job,now),202);
   }
   if(item[2]==="actions"){
-    check(row.direct_app && job.directApp===row.direct_app,403,"DIRECT_GRANT_REQUIRED");
+    check((row.phone_scope===1 && job.controlScope==="phone") || (row.direct_app && job.directApp===row.direct_app && !job.controlScope),403,"DIRECT_GRANT_REQUIRED");
     return submitAction(relay,job,data,now);
   }
   if(item[2]==="cancel"){fields(data,[]);await relay.cancel(job,now);}

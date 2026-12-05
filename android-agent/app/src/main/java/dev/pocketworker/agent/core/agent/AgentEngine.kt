@@ -33,6 +33,10 @@ class AgentEngine(private val store: SecureStore, private val command: JSONObjec
     @Volatile private var cancelled = false
     @Volatile private var takingAction = false
     private val directApp = command.optString("directApp").takeIf { it.isNotBlank() }
+    private val phoneControl = command.optString("controlScope") == "phone"
+    private val isDirect = phoneControl || directApp != null
+    private val automaticApps = !isDirect && command.optString("appSelection") == "automatic"
+    private val usesPhoneApps = phoneControl || automaticApps
     private val answers = ArrayDeque<String>()
 
     fun receive(message: JSONObject) {
@@ -82,10 +86,10 @@ class AgentEngine(private val store: SecureStore, private val command: JSONObjec
         if (ack) waitFor("ACK",12_000) { it.optInt("seq") == seq }
     }
 
-    private suspend fun nextDirect(view: Observation, app: String): JSONObject {
-        val turn = DirectTurn(view,app)
+    private suspend fun nextDirect(view: Observation, apps: Map<String, String>): JSONObject {
+        val turn = DirectTurn(view, if (phoneControl) null else apps.keys.single(), apps.takeIf { phoneControl })
         val until = android.os.SystemClock.elapsedRealtime()+180_000
-        report("RUNNING",t(R.string.direct_ready,directApp.orEmpty()),directTurn=turn.packet())
+        report("RUNNING",t(R.string.direct_ready,directApp ?: apps[view.pkg] ?: t(R.string.direct_phone)),directTurn=turn.packet())
         val choice = waitFor("DIRECT_ACTION", (until-android.os.SystemClock.elapsedRealtime()).coerceAtLeast(1)) { it.optString("turnId")==view.id }
         guard()
         check(android.os.SystemClock.elapsedRealtime()<until) { t(R.string.wait_expired) }
@@ -118,6 +122,7 @@ class AgentEngine(private val store: SecureStore, private val command: JSONObjec
             "CLICK" -> (keys == setOf("type","nodeId") && text("nodeId",160)) || (keys == setOf("type","x","y") && integer("x",0..32000) && integer("y",0..32000))
             "TYPE" -> keys == setOf("type","text","nodeId") && text("text",8000) && text("nodeId",160)
             "SCROLL" -> keys == setOf("type","dir") && a.optString("dir") in listOf("UP","DOWN","LEFT","RIGHT")
+            "HOME" -> usesPhoneApps && keys == setOf("type")
             "BACK" -> keys == setOf("type")
             "WAIT" -> keys == setOf("type","ms") && integer("ms",100..5000)
             "ASK_USER" -> keys == setOf("type","question") && text("question",500)
@@ -164,6 +169,7 @@ class AgentEngine(private val store: SecureStore, private val command: JSONObjec
         var selectedApps = emptyMap<String, String>()
         val goal = command.getString("goal")
         var appRequest = goal
+        var suggestedApps = emptyMap<String, String>()
         try {
             guard()
             report("RUNNING",t(R.string.agent_received))
@@ -173,31 +179,40 @@ class AgentEngine(private val store: SecureStore, private val command: JSONObjec
                 try {
                     step++
                     if (scopedDevice !== service) {
-                        selectedApps = service.selectApps(id, directApp ?: appRequest, continuation = directApp == null && appRequest == goal)
+                        selectedApps = if (usesPhoneApps) service.selectPhoneApps(id) else
+                            service.selectApps(id, directApp ?: appRequest, continuation = directApp == null && appRequest == goal)
+                        if (usesPhoneApps && selectedApps.isEmpty()) error(t(R.string.direct_no_apps))
                         if (directApp != null && selectedApps.size != 1) error(t(R.string.direct_missing,directApp))
                         if (selectedApps.isEmpty()) {
                             appRequest = ask(t(R.string.which_app))
                             continue
                         }
+                        val mentioned = if (automaticApps) NamedApps.match(goal,selectedApps) else selectedApps.keys
+                        suggestedApps = selectedApps.filterKeys { it in mentioned }
                         scopedDevice = service
                     }
-                    val launch = NamedApps.launchOnlyPackage(goal, selectedApps)
-                    if (directApp == null && launch != null) {
+                    val launch = NamedApps.launchOnlyPackage(goal, suggestedApps)
+                    if (!isDirect && launch != null) {
                         openNamedApp(service, launch, selectedApps.getValue(launch))
                         return
                     }
                     service.settle()
                     val o = service.observe()
-                    val input = JSONObject().put("goal",command.getString("goal")).put("screen",o.body).put("ui_language",language)
-                        .put("step",step).put("userAnswers",JSONArray(answers.toList()))
-                    if (staleAttempts > 0) input.put("previous_action", "Target changed before execution. Choose from this observation.")
-                    val action = if (directApp != null) nextDirect(o,selectedApps.keys.single()) else {
+                    val action = if (isDirect) nextDirect(o,selectedApps) else {
+                        if (automaticApps) {
+                            val names = suggestedApps.keys + listOf(o.pkg) + selectedApps.keys
+                            val choices = names.filter(selectedApps::containsKey).take(32).associateWith(selectedApps::getValue)
+                            o.body.put("allowedApps", JSONObject(choices)).put("appSelection","automatic")
+                        }
+                        val input = JSONObject().put("goal",goal).put("screen",o.body).put("ui_language",language)
+                            .put("step",step).put("userAnswers",JSONArray(answers.toList()))
+                        if (staleAttempts > 0) input.put("previous_action", "Target changed before execution. Choose from this observation.")
                         val image = if (store.get("vision") == "on") service.vision(o) else null
                         model.next(input,image)
                     }
                     val type = validate(action, o.body)
                     guard()
-                    if (o.pkg.isEmpty() && type !in setOf("LAUNCH_APP","ASK_USER","DONE")) throw ManualAction(R.string.choose_first)
+                    if (o.pkg.isEmpty() && type !in setOf("LAUNCH_APP","ASK_USER","DONE") && !(phoneControl && type=="WAIT")) throw ManualAction(R.string.choose_first)
                     val description = action.getString("display_status")
                     val debug = JSONObject().put("step",step).put("type",type)
                     for(key in listOf("nodeId","x","y","dir")) if(action.has(key)) debug.put(key,action.get(key))
@@ -236,7 +251,7 @@ class AgentEngine(private val store: SecureStore, private val command: JSONObjec
                             }
                             guard()
                             ledger("acting"); takingAction = true
-                            if (directApp!=null && type=="LAUNCH_APP") {
+                            if ((isDirect || automaticApps) && type=="LAUNCH_APP") {
                                 val pkg=live.getString("package")
                                 if (!service.openAndConfirm(pkg,::guard)) {
                                     ledger("acted")
@@ -257,7 +272,7 @@ class AgentEngine(private val store: SecureStore, private val command: JSONObjec
                     previous = ""
                     repeats = 0
                     staleAttempts++
-                    if (directApp != null) {
+                    if (isDirect) {
                         report("RUNNING", t(R.string.direct_changed))
                     } else if (staleAttempts == 1) {
                         report("RUNNING", t(R.string.screen_changed))
@@ -276,7 +291,7 @@ class AgentEngine(private val store: SecureStore, private val command: JSONObjec
                     while (store.get("plan.profile") == old) { guard(); delay(2000) }
                     report("RUNNING",t(R.string.reauth_ok))
                 } catch (e: ManualAction) {
-                    if (directApp != null && e.resource in setOf(R.string.missing_item,R.string.unknown_target,
+                    if (isDirect && e.resource in setOf(R.string.missing_item,R.string.unknown_target,
                             R.string.unlabelled,R.string.no_target,R.string.no_field,R.string.wrong_screen)) {
                         takingAction=false
                         ledger("observing")

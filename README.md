@@ -6,7 +6,7 @@
 
 A request such as “Open Naver” runs locally and uses zero model calls. The controller shows receipt next to the command field and reports completion when the worker confirms the requested app is in the foreground.
 
-Name the app in a message, for example “Open Naver” or “Search Naver for riverside walks and draft a blog post.” The worker resolves installed apps locally, reads the requested app and reports each step. If a name is unclear it asks in the conversation. Publishing a post requires confirmation on the controller.
+Describe the goal, for example “Draft a post on this screen” or “Open Naver, then Naver Blog, and draft a post.” On beta 11 the personal controller and the Pickle phone link can start in the current app and switch to another installed app. The controller asks before publishing.
 
 | Role | Supported platforms | Entry point |
 | --- | --- | --- |
@@ -52,7 +52,7 @@ flowchart LR
   R --> A["Pairing and OAuth registry"]
   W["Spare Android phone"] <-->|"Hibernating WSS"| O
   W <-->|"Screen tree / optional vision → one action"| L["ChatGPT plan / OpenAI API / Gemini"]
-  W <-->|"AccessibilityService"| N["Apps named in the request"]
+  W <-->|"AccessibilityService"| N["Foreground and installed apps on the spare phone"]
 ```
 
 The web app and relay share one origin. Browser credentials stay in Secure, HttpOnly cookies. The service worker caches the public app shell. Commands, profiles and approval data come from authenticated requests. The Android worker connects outbound and can run behind a home router.
@@ -77,23 +77,23 @@ The model returns one action and a short `display_status` per step. The worker i
 
 ## Using with External Cloud Agents (Pickle, Muse, Operator/dot)
 
-Start a Pocket Worker session on the spare phone with beta 9 or later. On the personal web controller, select the worker. **Direct control with Pickle** appears beneath it.
+Install beta 11 or later over the existing APK and start the worker session. In the personal web controller, select your paired phone and open **Control your spare phone with Pickle**.
 
-1. Enter the installed app name and tap **Copy Pickle connection link**. With **Pickle** selected as reviewer, it can approve actions such as publishing or deleting in this app. Choose **Me, on my phone** if you want to review those actions yourself.
+1. Tap **Copy Pickle connection link**. The default **Spare phone** mode shares the phone for a task without choosing an app.
 2. Send the private link to Pickle, Muse or Operator/dot once. Opening it connects the agent to the paired worker automatically. Tell the agent what to do. It can reopen the same link for later tasks. After reloading or signing back in, **Manage connections → Copy link** retrieves the same link.
-3. Pickle reviews the original button and action summary on its delegate page. It can approve a matching action, cancel its job or answer a worker question. The owner can still intervene.
-4. The link has no expiration date. **Manage connections → Disconnect link** revokes it immediately and requests cancellation of its active job. Unpairing the worker also disconnects its links. Existing timed kits keep their expiry and reviewer. To switch, share the new link once. **Connection options** still offers one-hour and 24-hour kits and command-only access.
+3. Ask for a result, for example “Open Naver, then open Naver Blog and draft a post titled Success.” Pickle can use the foreground app, open another installed app or go Home. The controller asks you before sensitive actions such as publishing or paying. Unlock the phone and complete any sign-in on the device.
+4. The link has no expiration date. **Manage connections → Disconnect link** revokes it immediately and requests cancellation of its active job. Unpairing the worker also disconnects its links. Existing timed kits keep their expiry and reviewer. To switch, share the new link once. **Connection options** still offers one-hour and 24-hour kits and command-only access. Choose **One app** to share a specific app with its own reviewer. Existing one-app links retain their original scope.
 
 | Action | Personal controller | Delegate |
 | --- | --- | --- |
 | Status and timeline | Paired devices and jobs | Granted devices and this token’s jobs |
 | Create or cancel a job | Own devices | One active job per token, cancel own jobs |
-| Read current app controls and send a single action | Issue a grant for one app | Direct token, own active job only |
-| Approve a pending action or answer a worker question | Yes | Own job with **Pickle** review. Other keys receive HTTP 403. |
+| Read current app controls and send a single action | Share one spare phone or one app | Direct token, own active job only |
+| Approve a pending action or answer a worker question | Yes | Own job with **Pickle** review on a one-app link. Other keys receive HTTP 403. |
 | Pair or remove devices | Yes | HTTP 403 |
 | List, create or revoke delegate tokens | Authenticated admin web session | HTTP 403 |
 
-Delegate API routes are `GET /status`, `POST /jobs` (deviceId, requestId, goal, optional en/ko language), `GET /jobs/{id}`, and `POST /jobs/{id}/cancel`. Use the same requestId when retrying a submission. Direct grants can also submit `POST /jobs/{id}/actions` with the current turn ID. A turn contains up to 32 labeled controls and eight short text excerpts. Field values and screenshots are omitted. The relay clears the view after an action, cancellation or expiration (up to 180 seconds). An owner can issue a direct key with `reviewer` set to `delegate`. This key can call `POST /jobs/{id}/approve` with the current `approvalId`, `observationId` and `actionDigest`, or `POST /jobs/{id}/answer` with `questionId` and `answer`. The relay records the decision maker. Keys created without this option use owner review. The admin web API also accepts `POST /delegates/link` with `deviceIds` (one paired device), `directApp` and `reviewer`. One reusable link is kept per owner, device, app and reviewer. Supplying `linkId` copies only that existing link. The owner can list connections with `GET /delegates` and disconnect one with `DELETE /delegates/{id}`. Writes require a same-origin admin session. The owner’s SQLite object enforces a sliding 12 requests per minute, 600 accepted requests, 10 new jobs and 40 acknowledged GPT call attempts per token per UTC day. Excess requests return 429. Cloudflare counts incoming Worker requests even when the application rejects them. There is no automatic network polling on the delegate page.
+Delegate API routes are `GET /status`, `POST /jobs` (deviceId, requestId, goal, optional en/ko language), `GET /jobs/{id}`, and `POST /jobs/{id}/cancel`. Use the same requestId when retrying a submission. Direct grants can also submit `POST /jobs/{id}/actions` with the current turn ID. A turn contains up to 32 labeled controls and eight short text excerpts. Field values and screenshots are omitted. The relay clears the view after an action, cancellation or expiration (up to 180 seconds). An owner can issue a single-app direct key with `reviewer` set to `delegate`. This key can call `POST /jobs/{id}/approve` with the current `approvalId`, `observationId` and `actionDigest`, or `POST /jobs/{id}/answer` with `questionId` and `answer`. The relay records the decision maker. Keys created without this option use owner review. The admin web API also accepts `POST /delegates/link` with `deviceIds` (one paired device) and `controlScope:"phone"`, or `directApp` and `reviewer` for one app. Phone jobs offer `OPEN_APP` and `HOME`. The app chooser shows up to 24 eligible names and accepts another exact installed name. Android settings, credential utilities and protected screens require the owner. One reusable link is kept per owner, device, app and reviewer, with a separate phone link. Supplying `linkId` copies only that existing link. The owner can list connections with `GET /delegates` and disconnect one with `DELETE /delegates/{id}`. Writes require a same-origin admin session. The owner’s SQLite object enforces a sliding 12 requests per minute, 600 accepted requests, 10 new jobs and 40 acknowledged GPT call attempts per token per UTC day. Excess requests return 429. Cloudflare counts incoming Worker requests even when the application rejects them. There is no automatic network polling on the delegate page.
 
 ## Relay usage and retention
 
@@ -130,7 +130,7 @@ Node 22.12+ is required. Tests start a local Wrangler runtime with temporary SQL
 
 ### Beta verification
 
-The local Wrangler suite covers native and web login, pairing, tenant isolation, hibernation auto-response, accounting, UTC rollover, expiration and cleanup. Android tests cover reconnect policy, rejected, duplicate and expired approvals, target changes and the step limit. A dedicated emulator exercises text entry, clicks and scrolling beside a changing banner. It also checks that covered, replaced or ambiguous targets receive no click. Mobile WebKit and Chromium tests cover pairing via a QR link and approving an actual relay job. Physical iPhone installation, end-user model inference, third-party app accounts and 24-hour endurance require device-specific testing.
+The local Wrangler suite covers native and web login, pairing, tenant isolation, hibernation auto-response, accounting, UTC rollover, expiration and cleanup. Android tests cover reconnect policy, rejected, duplicate and expired approvals, target changes and the step limit. The optional `pocketWorkerSecondFixture` instrumentation argument takes the package of an installed second test app. The manifest under `android-agent/test-fixtures/atlas` defines the offline Atlas Lab fixture used to verify native app switching and Home. A dedicated emulator exercises text entry, clicks and scrolling beside a changing banner. It also checks that covered, replaced or ambiguous targets receive no click. Mobile WebKit and Chromium tests cover pairing via a QR link and approving an actual relay job. Physical iPhone installation, end-user model inference, third-party app accounts and 24-hour endurance require device-specific testing.
 
 ## License, funding and disclaimer
 

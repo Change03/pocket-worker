@@ -41,6 +41,7 @@ paths:
                         deviceId: {type: string, format: uuid}
                         displayName: {type: string}
                         connection: {type: string, enum: [online, hibernating, offline]}
+                        supports_phone_control: {type: boolean, description: Whether this connected worker accepts direct control across installed apps.}
                         supports_direct_control: {type: boolean, description: Whether the connected Android worker accepts direct actions.}
                         last_activity_at: {type: [string, "null"], format: date-time}
                   jobs: {type: array, items: {$ref: '#/components/schemas/CommandStatus'}}
@@ -381,6 +382,7 @@ components:
       type: object
       required: [commandId, deviceId, state, step, summary, updatedAt]
       properties:
+        controlScope: {type: string, enum: [phone], description: Present for direct control across apps on one paired phone.}
         reviewer: {type: string, enum: [owner, delegate], default: owner, description: 승인 및 질문 응답을 맡은 주체. 피클에 명시적으로 위임한 직접 조작 작업에서 delegate로 표시된다.}
         goal: {type: string, maxLength: 2000}
         display_status: {type: string, maxLength: 180}

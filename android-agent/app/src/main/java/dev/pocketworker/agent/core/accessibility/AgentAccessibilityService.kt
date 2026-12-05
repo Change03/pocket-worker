@@ -46,6 +46,7 @@ data class Observation(val id: String, val pkg: String, val window: Int, val bod
 
 interface AgentDevice {
     suspend fun selectApps(commandId: String, ownerText: String, continuation: Boolean): Map<String, String>
+    suspend fun selectPhoneApps(commandId: String): Map<String, String> = emptyMap()
     suspend fun openAndConfirm(packageName: String, checkActive: () -> Unit): Boolean
     suspend fun releaseApps(commandId: String)
     fun unlocked()
@@ -60,6 +61,7 @@ interface AgentDevice {
 class AgentAccessibilityService : AccessibilityService(), AgentDevice {
     companion object { @Volatile var current: AgentAccessibilityService? = null; private set }
     @Volatile private var targets: Map<String, String> = emptyMap()
+    private var phoneScope = false
     private var scopedCommand: String? = null
     private var previousApp: String? = null
     private var previousAt = 0L
@@ -82,19 +84,31 @@ class AgentAccessibilityService : AccessibilityService(), AgentDevice {
     override suspend fun selectApps(commandId: String, ownerText: String, continuation: Boolean) = withContext(Dispatchers.Main.immediate) {
         if (serviceInfo == null) throw ManualAction(R.string.enable_service)
         val installed = NamedApps.installed(this@AgentAccessibilityService)
+        phoneScope = false
         val previous = previousApp.takeIf { continuation && SystemClock.elapsedRealtime() - previousAt < 600_000 }
         val matches = NamedApps.match(ownerText, installed, previous)
         scopedCommand = commandId
         restrictTo(installed.filterKeys { it in matches })
         targets
     }
+    override suspend fun selectPhoneApps(commandId: String) = withContext(Dispatchers.Main.immediate) {
+        if (serviceInfo == null) throw ManualAction(R.string.enable_service)
+        val installed = NamedApps.installed(this@AgentAccessibilityService, phone = true)
+        scopedCommand = commandId
+        phoneScope = true
+        restrictTo(installed)
+        targets
+    }
     override suspend fun releaseApps(commandId: String) = withContext(Dispatchers.Main.immediate) {
         if (scopedCommand == commandId) {
+            if (phoneScope) previousApp = null
+            phoneScope = false
             scopedCommand = null
             restrictTo(emptyMap())
         }
     }
     fun endSession() {
+        phoneScope = false
         scopedCommand = null
         previousApp = null
         restrictTo(emptyMap())
@@ -296,6 +310,7 @@ class AgentAccessibilityService : AccessibilityService(), AgentDevice {
             return node
         }
         when (type) {
+            "HOME" -> check(phoneScope && performGlobalAction(GLOBAL_ACTION_HOME))
             "BACK" -> check(performGlobalAction(GLOBAL_ACTION_BACK))
             "CLICK" -> {
                 val expected = buttonLabel(live, currentView) ?: changed()

@@ -1,5 +1,6 @@
 package dev.pocketworker.agent.core.agent
 
+import dev.pocketworker.agent.core.accessibility.NamedApps
 import dev.pocketworker.agent.R
 import dev.pocketworker.agent.core.accessibility.Observation
 import dev.pocketworker.agent.core.accessibility.clearCenter
@@ -7,10 +8,10 @@ import dev.pocketworker.agent.core.accessibility.clickControl
 import org.json.JSONArray
 import org.json.JSONObject
 
-internal class DirectTurn(private val view: Observation, private val app: String) {
+internal class DirectTurn(private val view: Observation, private val app: String?, private val phoneApps: Map<String, String>? = null) {
     private val controls = linkedMapOf<String, Pair<String, String>>()
     private val text = linkedSetOf<String>()
-    private val inApp = view.pkg == app
+    private val inApp = if (phoneApps == null) view.pkg == app else view.pkg in phoneApps
     private val approvalButton = Regex("승인(?:하고 계속)?|approve(?: and continue)?",RegexOption.IGNORE_CASE)
 
     init {
@@ -42,13 +43,27 @@ internal class DirectTurn(private val view: Observation, private val app: String
     fun packet() = JSONObject().put("turnId",view.id).put("inApp",inApp).put("text",JSONArray(text.toList()))
         .put("controls",JSONArray(controls.map { (id, value) ->
             JSONObject().put("id",id).put("kind",value.first).put("label",value.second)
-        }))
+        })).apply {
+            if (phoneApps != null && inApp) put("currentApp", phoneApps.getValue(view.pkg))
+            if (phoneApps != null && !inApp) put("apps", JSONArray(NamedApps.chooser(phoneApps)))
+        }
 
     fun action(raw: JSONObject, localized: (Int) -> String): JSONObject {
         val out = JSONObject()
         val type = raw.getString("type")
         val status = when (type) {
-            "OPEN" -> { require(!inApp); out.put("type","LAUNCH_APP").put("package",app); R.string.direct_open }
+            "OPEN" -> { require(phoneApps == null && !inApp); out.put("type","LAUNCH_APP").put("package",requireNotNull(app)); R.string.direct_open }
+            "OPEN_APP" -> {
+                val pkg = NamedApps.resolveExact(raw.getString("name"), requireNotNull(phoneApps))
+                if (pkg == null) {
+                    out.put("type","WAIT").put("ms",100)
+                    R.string.direct_app_unavailable
+                } else {
+                    out.put("type","LAUNCH_APP").put("package",pkg)
+                    R.string.direct_open
+                }
+            }
+            "HOME" -> { require(phoneApps != null && inApp); out.put("type",type); R.string.direct_home }
             "CLICK", "TYPE" -> {
                 val id = raw.getString("nodeId")
                 require(inApp && controls[id]?.first == if (type=="TYPE") "field" else "tap")

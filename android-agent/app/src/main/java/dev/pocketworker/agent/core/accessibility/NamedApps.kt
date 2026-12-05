@@ -15,8 +15,9 @@ internal object NamedApps {
     )
     private val continuation = Regex("""거기[서에]?|그\s*앱|이어서|방금\s*(열|쓰|사용)|\b(there|same app|that app|continue in it)\b""", RegexOption.IGNORE_CASE)
     private val particles = listOf("에서", "으로", "로", "을", "를", "에", "앱", "열어", "켜줘", "실행")
+    private val spaces = Regex("\\s+")
     private fun normalized(value: String) = Normalizer.normalize(value, Normalizer.Form.NFKC)
-        .lowercase(Locale.ROOT).replace(Regex("\\s+"), " ").trim()
+        .lowercase(Locale.ROOT).replace(spaces, " ").trim()
 
     private val englishOpen = Regex("""(?:please )?(?:open|launch|start) (.+?)(?: please)?""")
     private val koreanOpen = Regex("""(.+?)\s*(?:열어(?:\s*(?:줘|주세요|줄래요?))?|켜\s*(?:줘|주세요)|실행(?:해(?:\s*(?:줘|주세요))?)?)""")
@@ -35,15 +36,48 @@ internal object NamedApps {
         }
     }
 
-    fun installed(context: Context): Map<String, String> {
+    fun resolveExact(name: String, apps: Map<String, String>): String? {
+        val wanted = normalized(name)
+        if (wanted.isEmpty()) return null
+        return apps.keys.singleOrNull { pkg ->
+            (aliases[pkg].orEmpty() + apps.getValue(pkg) + pkg).any { normalized(it) == wanted }
+        }
+    }
+
+    fun chooser(apps: Map<String,String>): List<String> {
+        val counts = apps.flatMap { (pkg,label) -> (aliases[pkg].orEmpty() + label + pkg).map(::normalized).distinct() }
+            .groupingBy { it }.eachCount()
+        return apps.entries.sortedBy { it.value }.map { (pkg,label) ->
+            if (label.isNotBlank() && counts[normalized(label)] == 1) label else pkg
+        }.filter { it.length <= 80 }.take(24)
+    }
+
+    fun installed(context: Context, phone: Boolean = false): Map<String, String> {
         val pm = context.packageManager
         val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
         val homes = pm.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), 0)
             .map { it.activityInfo.packageName }.toSet()
+        val ordinaryBuiltIns = if (phone) listOf(
+            Intent.CATEGORY_APP_BROWSER, Intent.CATEGORY_APP_CALCULATOR, Intent.CATEGORY_APP_CALENDAR,
+            Intent.CATEGORY_APP_GALLERY, Intent.CATEGORY_APP_MAPS, Intent.CATEGORY_APP_MUSIC
+        ).flatMap { pm.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(it), 0) }
+            .map { it.activityInfo.packageName }.toSet() else emptySet()
+        val credentialLabel = Regex("authenticator|password manager|passwords|passkeys|인증서|인증 앱|비밀번호 관리자|패스워드|OTP", RegexOption.IGNORE_CASE)
+        val privateServices = setOf("android.permission.BIND_AUTOFILL_SERVICE", "android.permission.BIND_CREDENTIAL_PROVIDER_SERVICE",
+            "android.permission.BIND_INPUT_METHOD", "android.permission.BIND_ACCESSIBILITY_SERVICE", "android.permission.BIND_VPN_SERVICE")
+        val sms = if (phone) android.provider.Telephony.Sms.getDefaultSmsPackage(context) else null
         return pm.queryIntentActivities(launcher, 0).filter {
             val info = it.activityInfo
             info.exported && info.packageName != context.packageName && info.packageName !in homes &&
-                (info.applicationInfo.flags and ApplicationInfo.FLAG_SYSTEM == 0 || info.packageName in aliases)
+                (info.applicationInfo.flags and ApplicationInfo.FLAG_SYSTEM == 0 || info.packageName in aliases || info.packageName in ordinaryBuiltIns)
+        }.filter { item ->
+            if (!phone) return@filter true
+            val pkg = item.activityInfo.packageName
+            if (pkg == sms || credentialLabel.containsMatchIn(item.loadLabel(pm).toString()) || credentialLabel.containsMatchIn(pkg)) return@filter false
+            if (pkg in aliases) return@filter true
+            val info = runCatching { pm.getPackageInfo(pkg, android.content.pm.PackageManager.GET_SERVICES or android.content.pm.PackageManager.GET_RECEIVERS) }.getOrNull()
+            info != null && info.services.orEmpty().none { it.permission in privateServices } &&
+                info.receivers.orEmpty().none { it.permission == "android.permission.BIND_DEVICE_ADMIN" }
         }.associate { it.activityInfo.packageName to it.loadLabel(pm).toString().take(80) }
     }
 
