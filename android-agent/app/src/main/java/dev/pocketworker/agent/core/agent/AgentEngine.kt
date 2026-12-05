@@ -34,6 +34,7 @@ class AgentEngine(private val store: SecureStore, private val command: JSONObjec
     @Volatile private var takingAction = false
     private val directApp = command.optString("directApp").takeIf { it.isNotBlank() }
     private val phoneControl = command.optString("controlScope") == "phone"
+    private val phoneOperator = phoneControl && command.optBoolean("operator")
     private val isDirect = phoneControl || directApp != null
     private val automaticApps = !isDirect && command.optString("appSelection") == "automatic"
     private val usesPhoneApps = phoneControl || automaticApps
@@ -103,9 +104,11 @@ class AgentEngine(private val store: SecureStore, private val command: JSONObjec
         waitFor("MODEL_CALL_ACK",12_000) { it.optString("callId") == call }
     }
 
-    private suspend fun ask(text: String): String {
+    private suspend fun ask(text: String, operatorMayAnswer: Boolean = false): String {
         val q = UUID.randomUUID().toString()
-        report("PENDING_INPUT",text,JSONObject().put("questionId",q).put("prompt",text.take(500)))
+        val pending = JSONObject().put("questionId",q).put("prompt",text.take(500))
+        if (phoneOperator && operatorMayAnswer) pending.put("operatorMayAnswer",true)
+        report("PENDING_INPUT",text,pending)
         val reply = waitFor("INPUT_ANSWER",300_000) { it.optString("questionId") == q }
         answers.addLast(reply.getString("answer").take(500))
         if (answers.size > 5) answers.removeFirst()
@@ -179,7 +182,7 @@ class AgentEngine(private val store: SecureStore, private val command: JSONObjec
                 try {
                     step++
                     if (scopedDevice !== service) {
-                        selectedApps = if (usesPhoneApps) service.selectPhoneApps(id) else
+                        selectedApps = if (usesPhoneApps) service.selectPhoneApps(id,phoneOperator) else
                             service.selectApps(id, directApp ?: appRequest, continuation = directApp == null && appRequest == goal)
                         if (usesPhoneApps && selectedApps.isEmpty()) error(t(R.string.direct_no_apps))
                         if (directApp != null && selectedApps.size != 1) error(t(R.string.direct_missing,directApp))
@@ -296,7 +299,7 @@ class AgentEngine(private val store: SecureStore, private val command: JSONObjec
                         takingAction=false
                         ledger("observing")
                         report("RUNNING",t(R.string.direct_changed))
-                    } else ask(t(e.resource))
+                    } else ask(t(e.resource), operatorMayAnswer = e.resource == R.string.gesture_interrupted)
                 }
             }
             report("FAILED",t(R.string.step_limit))

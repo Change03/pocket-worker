@@ -29,6 +29,7 @@ function status(job, now) {
   if (job.state === "PENDING_APPROVAL") result.pendingApproval = job.pending;
   if (job.state === "PENDING_INPUT") result.pendingQuestion = job.pending;
   if (job.controlScope==="phone") result.controlScope="phone";
+  if (job.operator) result.operator=true;
   if (job.reviewer === "delegate") result.reviewer = "delegate";
   if (job.state === "DONE") result.result = job.result;
   if (!TERMINAL.has(job.state)) result.retryAfterSeconds = now - job.updated < 60_000 ? 15 : 60;
@@ -134,6 +135,7 @@ export class OwnerRelay extends DurableObject {
       message = {type:"COMMAND", goal:job.goal, language:job.language || "en"};
       if (job.directApp) message.directApp=job.directApp;
       if (job.controlScope==="phone") message.controlScope="phone";
+      if (job.operator) message.operator=true;
       if (!job.delegateId && ws.deserializeAttachment()?.phoneControl) message.appSelection="automatic";
     }
     if (!message && initial) message = { type: "RESUME", state: job.state };
@@ -151,17 +153,17 @@ export class OwnerRelay extends DurableObject {
     this.write(job);this.notifyControllers(job);
   }
 
-  attach(device, generation, exp, direct, phoneControl) {
+  attach(device, generation, exp, direct, phoneControl, operator) {
     check(this.one("SELECT id FROM devices WHERE id=? AND generation=?", device, generation), 403, "DEVICE_REVOKED");
     const previous = this.ctx.getWebSockets(device);
     const [client, server] = Object.values(new WebSocketPair());
     this.ctx.acceptWebSocket(server, [device]);
-    server.serializeAttachment({ device, generation, exp, direct, phoneControl:direct && phoneControl, lastActive: Date.now() });
+    server.serializeAttachment({ device, generation, exp, direct, phoneControl:direct && phoneControl, operator:direct && phoneControl && operator, lastActive: Date.now() });
     for (const old of previous) old.close(4001, "session replaced");
     const job = this.expire(this.one("SELECT * FROM jobs WHERE active=1 AND device=?", device), Date.now());
     if (isDirect(job) && job.state!=="QUEUED" && !TERMINAL.has(job.state)) {
       this.stopDirectOnDisconnect(job,Date.now());
-    } else if (isDirect(job) && (!direct || (job.controlScope==="phone" && !phoneControl)) && !TERMINAL.has(job.state)) {
+    } else if (isDirect(job) && (!direct || (job.controlScope==="phone" && !phoneControl) || (job.operator && !operator)) && !TERMINAL.has(job.state)) {
       job.pending=job.control=null;
       transition(job,"FAILED",phrase(job,"Update the worker for direct control.","직접 조작을 사용하려면 공기계 앱을 업데이트하세요."),Date.now());
       this.write(job);this.notifyControllers(job);
@@ -170,15 +172,23 @@ export class OwnerRelay extends DurableObject {
   }
 
   async create(data, now, delegate=null) {
-    fields(data, ["requestId", "deviceId", "goal", "language"]);
+    const fromController=delegate===null;
+    fields(data, fromController ? ["requestId","deviceId","goal","language","executor"] : ["requestId","deviceId","goal","language"]);
+    const executor=data.executor ?? "auto";
+    check(["auto","pickle","worker"].includes(executor),400,"INVALID_EXECUTOR");
     const language = data.language ?? "en";
     check(["en","ko"].includes(language),400,"INVALID_LANGUAGE");
     const requestId = id(data.requestId), deviceId = id(data.deviceId), goal = string(data.goal, 2000);
     const prior = this.expire(this.one("SELECT * FROM jobs WHERE request_id=?", requestId), now);
     if (prior) {
-      check((prior.delegateId ?? null)===(delegate?.id ?? null),403,"JOB_SCOPE");
+      check(fromController ? (!prior.delegateId || prior.controllerDispatch) : prior.delegateId===delegate.id,403,"JOB_SCOPE");
+      if (fromController) check((prior.requestedExecutor ?? "auto")===executor,409,"REQUEST_ID_CONFLICT");
       check(prior.deviceId === deviceId && prior.goal === goal && (prior.language || "en") === language, 409, "REQUEST_ID_CONFLICT");
       return receipt(prior);
+    }
+    if (fromController && executor!=="worker") {
+      delegate=this.one("SELECT * FROM delegates WHERE reusable=1 AND phone_scope=1 AND phone_operator=1 AND devices=?",JSON.stringify([deviceId]));
+      if (executor==="pickle") check(delegate,409,"PICKLE_NOT_CONNECTED");
     }
     if (delegate) {
       const existing=this.expire(this.one("SELECT * FROM jobs WHERE delegate_id=? AND active=1",delegate.id),now);
@@ -190,13 +200,17 @@ export class OwnerRelay extends DurableObject {
     check(worker,409,"DEVICE_OFFLINE");
     if (delegate?.direct_app) check(worker.deserializeAttachment()?.direct===true,409,"UPDATE_WORKER_FOR_DIRECT_CONTROL");
     if (delegate?.phone_scope===1) check(worker.deserializeAttachment()?.phoneControl===true,409,"UPDATE_WORKER_FOR_PHONE_CONTROL");
+    if (delegate?.phone_operator===1) check(worker.deserializeAttachment()?.operator===true,409,"UPDATE_WORKER_FOR_OPERATOR");
     const active = this.expire(this.one("SELECT * FROM jobs WHERE active=1 AND device=?", deviceId), now);
     check(!active || TERMINAL.has(active.state), 409, "DEVICE_BUSY");
     const job = { id: crypto.randomUUID(), requestId, deviceId, goal, language, started:now, delegateId:delegate?.id ?? null, directApp:delegate?.direct_app ?? null, deadline:Math.min(now + JOB_LIFETIME,delegate?.expires ?? Infinity),
       step: 0, seq: 0, history: [], decisions: [], pending: null, control: null };
     if (delegate?.direct_app && delegate.reviewer==="delegate") job.reviewer="delegate";
     if (delegate?.phone_scope===1) job.controlScope="phone";
-    transition(job, "QUEUED", phrase(job,"Waiting for the worker.","공기계 전달 대기"), now);
+    if (delegate?.phone_operator===1) job.operator=true;
+    if (fromController && delegate) job.controllerDispatch=true;
+    if (fromController && executor!=="auto") job.requestedExecutor=executor;
+    transition(job, "QUEUED", job.operator ? phrase(job,"Task sent to Pickle’s phone connection.","피클 직접 조작 연결로 작업을 보냈어요.") : phrase(job,"Waiting for the worker.","공기계 전달 대기"), now);
     if(delegate) {
       await this.ensureAlarm(due(job));
       this.ctx.storage.transactionSync(()=>{this.write(job);budget(this,delegate.id,now,"jobs",true);});
@@ -290,25 +304,31 @@ export class OwnerRelay extends DurableObject {
           return json({ ok: true });
         }
         if (path === "/v1/controller/mirror" || path === "/v1/worker/mirror") return await attachMirror(this,request,path === "/v1/worker/mirror" ? "worker" : "viewer");
-        if (path === "/v1/worker/socket") return this.attach(request.headers.get("X-Device"), request.headers.get("X-Generation"), Number(request.headers.get("X-Expires")),request.headers.get("X-Pocket-Direct")==="1",request.headers.get("X-Pocket-Phone-Control")==="1");
+        if (path === "/v1/worker/socket") return this.attach(request.headers.get("X-Device"), request.headers.get("X-Generation"), Number(request.headers.get("X-Expires")),request.headers.get("X-Pocket-Direct")==="1",request.headers.get("X-Pocket-Phone-Control")==="1",request.headers.get("X-Pocket-Operator")==="1");
         if (path === "/status") {
           const worker = request.headers.get("X-Device");
           const device = worker || scoped;
           if (worker) check(this.one("SELECT id FROM devices WHERE id=? AND generation=?", device, request.headers.get("X-Generation")),403,"DEVICE_REVOKED");
           const rows = device ? this.sql.exec("SELECT * FROM devices WHERE id=?",device) : this.sql.exec("SELECT * FROM devices ORDER BY name");
+          const canManage=request.headers.get("X-Can-Manage-Delegates")==="1";
+          const links=new Map();
+          const phoneLinks="SELECT id,devices,phone_operator FROM delegates WHERE phone_scope=1 AND reusable=1";
+          for (const row of (device ? this.sql.exec(phoneLinks+" AND devices=?",JSON.stringify([device])) : this.sql.exec(phoneLinks))) {
+            links.set(JSON.parse(row.devices)[0], {id:row.id,operator:row.phone_operator===1});
+          }
           const devices = rows.toArray().map(row => {
             const socket = this.socket(row.id);
             const attachment = socket?.deserializeAttachment();
             const last = attachment?.lastActive || row.last_active;
             return {deviceId:row.id, displayName:row.name, connection:!socket ? "offline" : last && now-last>=60000 ? "hibernating" : "online",
-              supports_direct_control:attachment?.direct===true, supports_phone_control:attachment?.phoneControl===true, last_activity_at:last ? iso(last) : null};
+              supports_direct_control:attachment?.direct===true, supports_phone_control:attachment?.phoneControl===true, supports_operator:attachment?.operator===true, default_executor:links.get(row.id)?.operator?"pickle":"worker", ...(canManage && links.has(row.id)?{pickle_link:links.get(row.id)}:{}), last_activity_at:last ? iso(last) : null};
           });
           const jobs = (device ? this.sql.exec("SELECT * FROM jobs WHERE device=? ORDER BY active DESC,due DESC LIMIT 8",device)
             : this.sql.exec("SELECT * FROM jobs ORDER BY active DESC,due DESC LIMIT 16")).toArray()
             .map(r=>this.expire(r,now)).filter(Boolean).map(j=>status(j,now));
           const usage = this.meter.snapshot(now), reset = nextReset(usage.day);
           const percent = n => Math.round(n / 100000 * 10000) / 100;
-          return json({...usage, can_register_worker:request.headers.get("X-Can-Register")==="1", can_manage_delegates:request.headers.get("X-Can-Manage-Delegates")==="1", scope:"owner", server_time:iso(now), reset_at_utc:reset, seconds_until_reset:Math.ceil((Date.parse(reset)-now)/1000),
+          return json({...usage, can_register_worker:request.headers.get("X-Can-Register")==="1", can_manage_delegates:canManage, scope:"owner", server_time:iso(now), reset_at_utc:reset, seconds_until_reset:Math.ceil((Date.parse(reset)-now)/1000),
             limits:{daily_requests:100000,daily_sqlite_writes:100000}, estimated_percent:{daily_requests:percent(usage.daily_requests),daily_sqlite_writes:percent(usage.daily_sqlite_writes)}, devices,jobs});
         }
         if (path === "/v1/controller/socket") {
@@ -404,8 +424,12 @@ export class OwnerRelay extends DurableObject {
               pending = { approvalId: id(p.approvalId), observationId: id(p.observationId), actionDigest: p.actionDigest, summary: string(p.summary, 600) };
               if (p.button_label !== undefined) pending.button_label = string(p.button_label,120);
             } else {
-              fields(p, ["questionId", "prompt"]);
+              fields(p, job.operator && peer.operator ? ["questionId","prompt","operatorMayAnswer"] : ["questionId","prompt"]);
               pending = { questionId: id(p.questionId), prompt: string(p.prompt, 500) };
+              if (p.operatorMayAnswer!==undefined) {
+                check(p.operatorMayAnswer===true && job.directInFlight && job.directStep===e.step,409,"DIRECT_ACTION_REQUIRED");
+                pending.operatorMayAnswer=true;
+              }
             }
             const interaction = pending.approvalId || pending.questionId;
             check(!job.decisions.some(x => x.id === interaction), 409, "INTERACTION_REUSED");
@@ -416,7 +440,7 @@ export class OwnerRelay extends DurableObject {
           delete job.directInFlight;
           delete job.directTurn;
           if (e.directTurn !== undefined) {
-            check(isDirect(job) && peer.direct && (job.controlScope!=="phone" || peer.phoneControl) && e.state==="RUNNING" && e.step>(job.directStep || 0),409,"DIRECT_TURN_UNAVAILABLE");
+            check(isDirect(job) && peer.direct && (job.controlScope!=="phone" || peer.phoneControl) && (!job.operator || peer.operator) && e.state==="RUNNING" && e.step>(job.directStep || 0),409,"DIRECT_TURN_UNAVAILABLE");
             const turn=readTurn(e.directTurn,now,job.deadline,job.controlScope==="phone");
             check(job.lastDirect?.turnId!==turn.turnId,409,"TURN_ALREADY_USED");
             job.directTurn=turn; job.directStep=e.step;

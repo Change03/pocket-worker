@@ -2,7 +2,7 @@ import { directControls } from "./direct-controls.js";
 const el=id=>document.getElementById(id);
 const end=new Set(["DONE","FAILED","CANCELLED","EXPIRED","OUTCOME_UNKNOWN"]);
 let token="", devices=[], jobs=[], selected="", current, sending=false, draft=null, retryAfter=0;
-let directApp=null, phone=false, reviewer="owner", reviewTimer;
+let directApp=null, phone=false, operator=false, reviewer="owner", reviewTimer;
 let authenticated=false;
 const renderDirect=directControls((jobId,turnId,action)=>run(async()=>{
   if(current?.commandId!==jobId || current?.directTurn?.turnId!==turnId)return;
@@ -16,7 +16,7 @@ function showDecision(job, busy){
   clearTimeout(reviewTimer);
   const approval=job?.state==="PENDING_APPROVAL" && job.pendingApproval;
   const question=job?.state==="PENDING_INPUT" && job.pendingQuestion;
-  const id=reviewer==="delegate" && (approval?.approvalId || question?.questionId);
+  const id=(reviewer==="delegate" && approval?.approvalId) || ((reviewer==="delegate" || operator) && question?.questionId);
   const form=el("agent-decision"), answer=el("worker-answer"), submit=el("send-review");
   if(form.dataset.interaction!==(id||""))answer.value="";
   form.dataset.interaction=id||"";
@@ -43,6 +43,11 @@ function draw(){
   el("device-state").textContent=(device?.connection||"offline").toUpperCase();
   const job=current, raw=job?.state, state=!raw?"IDLE":raw==="CANCELLED"?"CANCELED":["FAILED","EXPIRED","OUTCOME_UNKNOWN"].includes(raw)?"FAILED":
     ["PENDING_APPROVAL","PENDING_INPUT","DONE"].includes(raw)?raw:"RUNNING";
+  el("execution-mode").textContent=!token || !devices.length?"—":phone||directApp?"DIRECT_CONTROL":"WORKER_AI";
+  const activeOperator = job && !end.has(raw) ? job.operator===true : operator;
+  el("connection-role").textContent=!token || !devices.length?"—":activeOperator?"PHONE_OPERATOR":phone?"PHONE_WITH_OWNER_REVIEW":directApp?"SHARED_APP":"COMMANDS_ONLY";
+  el("legacy-phone").hidden=!phone || operator;
+  el("task-goal").textContent=job?.goal||"—";
   el("job-id").textContent=job?.commandId||"—";el("job-state").textContent=state;
   el("progress").textContent=(job?.step||0)+" / 20 · "+Math.floor((job?.elapsed_ms||0)/1000)+"s";
   el("action").textContent=job?.display_status||"—";el("result").textContent=job?.result||"—";
@@ -66,7 +71,7 @@ function draw(){
 }
 let offset=0;
 const serverNow=()=>Date.now()+offset;
-function clear(){token="";authenticated=false;directApp=null;phone=false;reviewer="owner";jobs=[];devices=[];selected="";current=null;draft=null;el("device").replaceChildren();draw();}
+function clear(){token="";authenticated=false;directApp=null;phone=false;operator=false;reviewer="owner";jobs=[];devices=[];selected="";current=null;draft=null;el("device").replaceChildren();draw();}
 function select(){current=jobs.find(j=>j.deviceId===selected);draw();}
 async function api(path,body){
   if(Date.now()<retryAfter)throw Error("Rate limit. Try again in "+Math.ceil((retryAfter-Date.now())/1000)+" seconds.");
@@ -76,13 +81,13 @@ async function api(path,body){
   if(res.status===401){clear();throw Error("Token expired or revoked. Ask the owner for a new kit.");}
   if(res.status===429 && data.code==="DELEGATE_RATE_LIMIT"){const wait=Number(res.headers.get("Retry-After"))||10;retryAfter=Date.now()+1000*wait;throw Error("Rate limit. Try again in "+wait+" seconds.");}
   if(!res.ok){
-    const messages={UPDATE_WORKER_FOR_PHONE_CONTROL:"Update the spare phone to Pocket Worker beta 11 or later and restart its worker session.",UPDATE_WORKER_FOR_DIRECT_CONTROL:"Update Pocket Worker on the spare phone to beta 9 or later, then restart its worker session.",DIRECT_WORKER_UNAVAILABLE:"Reconnect the spare phone, then refresh.",DEVICE_BUSY:"The phone already has a job. Finish or cancel it before starting another.",DELEGATE_BUSY:"This key already has an active job. Refresh Job Status to continue it.",DELEGATE_DAILY_REQUESTS:"This key reached its daily request limit. It resets at 00:00 UTC.",DELEGATE_DAILY_JOBS:"This key reached its daily job limit. It resets at 00:00 UTC."};
+    const messages={UPDATE_WORKER_FOR_OPERATOR:"Update the spare phone to Pocket Worker beta 12 or later and start its session to use this Pickle connection.",UPDATE_WORKER_FOR_PHONE_CONTROL:"Update the spare phone to Pocket Worker beta 11 or later and restart its worker session.",UPDATE_WORKER_FOR_DIRECT_CONTROL:"Update Pocket Worker on the spare phone to beta 9 or later, then restart its worker session.",DIRECT_WORKER_UNAVAILABLE:"Reconnect the spare phone, then refresh.",DEVICE_BUSY:"The phone already has a job. Finish or cancel it before starting another.",DELEGATE_BUSY:"This key already has an active job. Refresh Job Status to continue it.",DELEGATE_DAILY_REQUESTS:"This key reached its daily request limit. It resets at 00:00 UTC.",DELEGATE_DAILY_JOBS:"This key reached its daily job limit. It resets at 00:00 UTC."};
     throw Object.assign(Error(messages[data.code]||data.code||"HTTP "+res.status),{code:data.code});
   }
   return data;
 }
 async function refresh(){
-  const d=await api("/status");devices=d.devices;jobs=d.jobs;directApp=d.directApp||null;phone=d.controlScope==="phone";reviewer=d.reviewer||"owner";offset=Date.parse(d.server_time)-Date.now();
+  const d=await api("/status");devices=d.devices;jobs=d.jobs;directApp=d.directApp||null;phone=d.controlScope==="phone";operator=phone && d.operator===true;reviewer=d.reviewer||"owner";offset=Date.parse(d.server_time)-Date.now();
   el("device").replaceChildren(...devices.map(item=>new Option(item.displayName,item.deviceId)));
   if(!devices.some(d=>d.deviceId===selected))selected=devices[0]?.deviceId||"";
   el("device").value=selected;select();
@@ -109,7 +114,7 @@ el("device").onchange=()=>{selected=el("device").value;select();};
 el("refresh").onclick=()=>run(refresh);
 el("agent-decision").onsubmit=event=>{
   event.preventDefault();
-  if(reviewer!=="delegate" || sending || el("agent-decision").hidden || el("send-review").disabled)return;
+  if((reviewer!=="delegate" && !operator) || sending || el("agent-decision").hidden || el("send-review").disabled)return;
   const job=current, approval=job?.pendingApproval, pending=approval||job?.pendingQuestion;
   if(!pending || (pending.approvalId||pending.questionId)!==el("agent-decision").dataset.interaction || Date.parse(pending.expiresAt)<=serverNow()){draw();return;}
   const body=approval ? {approvalId:approval.approvalId,observationId:approval.observationId,actionDigest:approval.actionDigest} :

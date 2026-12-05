@@ -1,0 +1,87 @@
+package dev.pocketworker.agent.core.accessibility
+
+import android.view.accessibility.AccessibilityNodeInfo
+import org.json.JSONObject
+import java.util.Locale
+
+private val fieldCaption = Regex("""(?:글\s*)?(?:제목|본문|내용)(?:\s*(?:을|를)?\s*입력(?:해\s*주세요|해주세요|하세요|란|창)?[.!…]*)?|(?:(?:post|blog|article)\s+)?(?:title|body|content)(?:\s+field)?|(?:enter|add|write)\s+(?:a\s+|the\s+)?(?:title|body|content)""", RegexOption.IGNORE_CASE)
+private val fieldResource = Regex("""(?:(?:post|blog|article|se|editor|edittext|edit|input|et|text))*(?:title|body|content)(?:(?:edittext|edit|editor|input|field|text|area|view))*""")
+private val fieldRisk = Regex("""비밀번호|인증|계좌|금액|수취|받는\s*사람|수신인|카드|password|verification|recipient|amount|account|card|email|phone|주소|연락처""",RegexOption.IGNORE_CASE)
+private val guardedContext = Regex(listOf(
+    """결제\s*(?:수단|정보|비밀번호|금액)|총\s*결제|주문\s*(?:서|정보|확인)|송금\s*(?:금액|확인)|이체\s*(?:금액|확인)|수취인|받는\s*(?:사람|분|계좌)|계좌\s*번호""",
+    """탈퇴\s*(?:확인|하시)|삭제하시|삭제할까요|권한\s*(?:요청|허용)|접근\s*권한|기기\s*(?:등록|페어링)|인증\s*(?:코드|번호|요청)""",
+    """(?:payment|transfer|order|transaction)\s*(?:method|details|summary|amount)|checkout|recipient|bank account|delete account|confirm deletion|amount due""",
+    """grant access|requested permissions|permission request|authorize access|link (?:your )?account|pair (?:a |this )?device|recovery key|access token|api key"""
+).joinToString("|"), RegexOption.IGNORE_CASE)
+private val publishLabel = Regex("""(?:글\s*)?(?:등록|게시|발행)(?:하기)?|(?:글\s*)?올리기|publish(?: post)?|post(?: now)?""",RegexOption.IGNORE_CASE)
+private val composerSettings = listOf(
+    Regex("""공개\s*설정|전체\s*공개|이웃\s*공개|visibility|audience""",RegexOption.IGNORE_CASE),
+    Regex("카테고리|category",RegexOption.IGNORE_CASE),
+    Regex("""댓글\s*허용|공감\s*허용|allow comments""",RegexOption.IGNORE_CASE)
+)
+
+internal fun isWritingField(node: AccessibilityNodeInfo): Boolean {
+    if (!node.isEditable || !node.isEnabled || !node.isVisibleToUser || node.isPassword ||
+        AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_TEXT !in node.actionList) return false
+    val resource = node.viewIdResourceName.orEmpty().substringAfterLast('/')
+    val hints = listOfNotNull(node.hintText?.toString(), node.contentDescription?.toString()?.takeUnless { it == node.text?.toString() },
+        node.text?.toString()?.takeIf { node.isShowingHintText })
+    if ((hints + resource).any(fieldRisk::containsMatchIn)) return false
+    return hints.any { fieldCaption.matches(it.trim()) } ||
+        fieldResource.matches(resource.lowercase(Locale.ROOT).replace(Regex("[_.-]"),""))
+}
+
+private fun Observation.editorChrome(): List<String> {
+    val fields = nodes.filterValues { it.isEditable }.keys
+    val labels = nodes.filterKeys { key -> fields.none { key == it || key.startsWith("$it.") } }.values
+        .flatMap { listOfNotNull(it.text?.toString(),it.contentDescription?.toString()) }
+    return labels + fields.flatMap { id -> nodes.getValue(id).let { node -> listOfNotNull(node.hintText?.toString(),
+        node.contentDescription?.toString()?.takeUnless { it == node.text?.toString() },node.viewIdResourceName?.substringAfterLast('/')) } }
+}
+
+private fun String.publishCaption() = trim().replace(Regex("""\s+(?:버튼|button)$""",RegexOption.IGNORE_CASE),"")
+private fun Observation.hasComposerControls() = nodes.any { (id,n) ->
+    n.isClickable && !n.isEditable && clickControl(id)?.label?.let { isDraftLabel(it) || publishLabel.matches(it.publishCaption()) } == true
+}
+
+private val protectedOperation = Regex(listOf(
+    """결제|송금|이체|출금|입금""",
+    """결제수단|카드\s*(?:번호|등록)|계좌|금액|구매|주문\s*(?:하기|확정|내역)|예약\s*결제|정기\s*(?:결제|구독)|구독\s*(?:신청|하기)|청구""",
+    """탈퇴|삭제|초기화|연결\s*(?:허용|승인)|권한|접근\s*허용|본인\s*확인|인증|로그인|비밀\s*번호|복구\s*(?:코드|키)|보안\s*(?:설정|키)""",
+    """(?:\b(?:pay|paying|payment|checkout|buy|purchase|transfer|withdraw|subscribe|subscription|recipient|delete|erase|reset|permission|authorize|authorise|authentication|consent|approve|password|passkey|sign[ -]?in|log[ -]?in|otp|mfa|2fa)\b)""",
+    """bank account|credit card|billing|account recovery|verification|security key|place order|factory reset|pair device|access token|api key""",
+    """(?:\d[\d,.]*\s*원|[₩$€£]\s*\d)"""
+).joinToString("|"), RegexOption.IGNORE_CASE)
+private val navigationLabel = Regex("""(?:검색(?:창|하기)?|메뉴|전체\s*메뉴|홈|프로필|내\s*(?:블로그|글)|블로그(?:씨\s*질문)?|글\s*(?:쓰기|작성)|새\s*(?:글|메모)|작성|뒤로|닫기|건너뛰기|search|menu|home|profile|my (?:blog|posts)|write|compose|new (?:post|note)|back|close|skip)""",RegexOption.IGNORE_CASE)
+private val genericConsent = Regex("""(?:확인|동의|허용|승인|제출|등록|신청)(?:하기)?|(?:ok|yes|confirm|allow|accept|agree|submit|register)(?: now)?""",RegexOption.IGNORE_CASE)
+
+internal fun Observation.isDraftInput(node: AccessibilityNodeInfo): Boolean =
+    isWritingField(node) && hasComposerControls() && editorChrome().none(guardedContext::containsMatchIn)
+
+internal fun Observation.operatorNeedsOwner(action: JSONObject, label: String?): Boolean {
+    if (pkg.isEmpty()) return true
+    val chrome = editorChrome() + panes
+    if (chrome.any(guardedContext::containsMatchIn) || panes.any(protectedOperation::containsMatchIn)) return true
+    val id = intendedNodeId(action, this)
+    return when (action.getString("type")) {
+        "TYPE" -> {
+            val field = nodes[id] ?: return true
+            val hints = listOfNotNull(field.hintText, field.contentDescription?.takeUnless { it == field.text }, field.viewIdResourceName?.substringAfterLast('/'))
+            !field.isEditable || !field.isEnabled || field.isPassword ||
+                AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_TEXT !in field.actionList ||
+                hints.any { fieldRisk.containsMatchIn(it) || protectedOperation.containsMatchIn(it) } ||
+                (body.optBoolean("truncated") && !isDraftInput(field) && hints.none { navigationLabel.matches(it) })
+        }
+        "CLICK" -> {
+            val caption = label?.publishCaption().orEmpty()
+            val selected = id?.let(::clickControl)
+            if (caption.isBlank() || selected == null || protectedOperation.containsMatchIn(caption)) return true
+            if (nodes[selected.id]?.viewIdResourceName?.substringAfterLast('/')?.let(protectedOperation::containsMatchIn)==true) return true
+            if (body.optBoolean("truncated") && !navigationLabel.matches(caption) && !isDraftLabel(caption)) return true
+            genericConsent.matches(caption) && !(publishLabel.matches(caption) &&
+                (nodes.values.any(::isWritingField) || composerSettings.count { marker -> chrome.any(marker::containsMatchIn) } >= 2))
+        }
+        "BACK", "SCROLL" -> false
+        else -> true
+    }
+}

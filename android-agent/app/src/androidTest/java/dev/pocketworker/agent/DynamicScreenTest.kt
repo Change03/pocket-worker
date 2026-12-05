@@ -33,6 +33,14 @@ class DynamicScreenTest {
         val nodes = body.optJSONArray("nodes") ?: return emptyList()
         return (0 until nodes.length()).map(nodes::getJSONObject)
     }
+    private fun editorReady(body: JSONObject): Boolean {
+        val items=entries(body)
+        val names=items.map { it.optString("resourceId").substringAfterLast('/') }.toSet()
+        return names.containsAll(setOf("button1","button2","button3","custom")) &&
+            items.count { it.optBoolean("editable") }==2 && items.any { it.optString("text")=="Editor ready" } &&
+            items.any { it.optString("text")=="등록" } && items.none { it.optString("text")=="삭제" }
+    }
+
     private fun marker(body: JSONObject) = entries(body).firstOrNull { it.optString("text").startsWith("Banner ") }?.optString("text")
     private fun click(body: JSONObject) = JSONObject().put("type", "CLICK").put("nodeId",
         entries(body).first { it.optString("text") == "Search" }.getString("id"))
@@ -76,19 +84,24 @@ class DynamicScreenTest {
                     it.selectApps(job, "Search Notebook Lab", false).isNotEmpty() && it.observe().pkg == BuildConfig.FIXTURE_TARGET
                 }.getOrDefault(false) }
             }
-            val service = withTimeout(30_000) {
+            val service = withTimeoutOrNull(60_000) {
                 var bound = ready()
                 var lastBind = 0L
+                var lastLaunch = SystemClock.elapsedRealtime()
                 while (bound == null) {
-                    if (SystemClock.elapsedRealtime() - lastBind >= 6000) {
+                    val now = SystemClock.elapsedRealtime()
+                    if (AgentAccessibilityService.current == null && now - lastBind >= 10_000) {
                         bindFixtureService()
-                        lastBind = SystemClock.elapsedRealtime()
+                        lastBind = now
+                    } else if (AgentAccessibilityService.current != null && now - lastLaunch >= 3000) {
+                        show("")
+                        lastLaunch = now
                     }
                     delay(200)
                     bound = ready()
                 }
                 bound
-            }
+            } ?: error("Notebook fixture did not become the active window, service bound: "+(AgentAccessibilityService.current!=null))
             awaitScreen(service) { marker(it) != null && entries(it).any { n -> n.optString("text") == "Search" } }
             block(service, ::show)
         } finally {
@@ -111,7 +124,7 @@ class DynamicScreenTest {
         assertFalse("Controller excluded", test.targetContext.packageName in apps)
         val store = SecureStore(test.targetContext)
         val command = JSONObject().put("type","COMMAND").put("commandId",job).put("goal","Use two apps")
-            .put("controlScope","phone").put("deadline",Instant.now().plusSeconds(90).toString())
+            .put("controlScope","phone").put("operator",true).put("deadline",Instant.now().plusSeconds(90).toString())
         val seen = mutableListOf<String>()
         lateinit var engine: AgentEngine
         val model = object : LLMProvider {
@@ -300,16 +313,102 @@ class DynamicScreenTest {
         }
     }
 
+    @Test fun connectedOperatorCompletesAnEditorTaskFromTheFirstTurn() = fixture { service, show ->
+        show("editor")
+        awaitScreen(service,"editor ready",::editorReady)
+        val command = JSONObject().put("type","COMMAND").put("commandId",job).put("controlScope","phone")
+            .put("operator",true).put("goal","Write and post the requested note").put("deadline",Instant.now().plusSeconds(60).toString())
+        val reports = mutableListOf<String>()
+        var choices = 0
+        lateinit var engine: AgentEngine
+        engine = AgentEngine(SecureStore(test.targetContext),command,{ raw ->
+            val report = JSONObject(raw)
+            assertEquals("REPORT",report.getString("type"))
+            reports += report.getString("state")
+            assertTrue("Expected direct control: "+report.optString("summary"),reports.last() in setOf("RUNNING","DONE"))
+            engine.receive(JSONObject().put("type","ACK").put("seq",report.getInt("seq")))
+            report.optJSONObject("directTurn")?.let { turn ->
+                val controls = turn.getJSONArray("controls")
+                fun id(label:String) = (0 until controls.length()).map(controls::getJSONObject).single { it.getString("label")==label }.getString("id")
+                val action = when (++choices) {
+                    1 -> JSONObject().put("type","TYPE").put("nodeId",id("제목을 입력하세요")).put("text","Operator test")
+                    2 -> JSONObject().put("type","TYPE").put("nodeId",id("본문")).put("text","Local fixture only")
+                    3 -> JSONObject().put("type","CLICK").put("nodeId",id("등록"))
+                    4 -> {
+                        assertTrue(turn.getJSONArray("text").toString().contains("Published in fixture"))
+                        JSONObject().put("type","DONE").put("result","Published in fixture")
+                    }
+                    else -> error("Unexpected direct turn")
+                }
+                engine.receive(JSONObject().put("type","DIRECT_ACTION").put("turnId",turn.getString("turnId")).put("action",action))
+            }
+            true
+        },{}, { service })
+        engine.run()
+        assertEquals("DONE",reports.last())
+        assertEquals(4,choices)
+    }
+
+    @Test fun operatorCannotObserveRecoveryCodes() = fixture { service, show ->
+        show("account")
+        awaitScreen(service,"visible recovery heading") { it.toString().contains("Recovery codes") }
+        service.selectPhoneApps(job, operator = true)
+        val error = runCatching { service.observe() }.exceptionOrNull()
+        assertEquals(R.string.sensitive_screen,(error as? ManualAction)?.resource)
+    }
+
+    @Test fun operatorCanSearchBesideAnAdButCannotPurchaseWithoutOwnerReview() = fixture { service, show ->
+        service.selectPhoneApps(job, operator = true)
+        show("catalog")
+        val catalog = awaitScreen(service,"catalog ad") { it.toString().contains("9,900원") }
+        val search = click(catalog.body)
+        assertNull(service.approvalSummary(search,catalog))
+        service.perform(search,catalog)
+        val updated = awaitScreen(service,"search clicked") { it.toString().contains("Clicks 1") }
+        val buy = entries(updated.body).single { it.optString("text") == "구매하기" }.getString("id")
+        val purchase = JSONObject().put("type","CLICK").put("nodeId",buy)
+        assertNotNull(service.approvalSummary(purchase,updated))
+        assertTrue(runCatching { service.perform(purchase,updated) }.exceptionOrNull() is ScreenChanged)
+    }
+
+    @Test fun titleAndBodyCanBeEditedBesidePublishWhileTransactionsAreReviewed() = fixture { service, show ->
+        show("editor")
+        val screen = awaitScreen(service,"editor fields",::editorReady)
+        fun field(caption: String, view: Observation) = view.nodes.entries.single { it.value.hintText?.toString() == caption }.key
+        val title = field("제목을 입력하세요",screen)
+        val type = JSONObject().put("type","TYPE").put("nodeId",title).put("text","pocket worker 성공")
+        assertNull(service.approvalSummary(type,screen))
+        service.perform(type,screen)
+        val written = awaitScreen(service,"draft title") { it.toString().contains("pocket worker 성공") }
+        val body = JSONObject().put("type","TYPE").put("nodeId",field("본문",written)).put("text","초안 본문")
+        assertNull(service.approvalSummary(body,written))
+        service.perform(body,written)
+        awaitScreen(service,"draft body") { it.toString().contains("초안 본문") }
+        service.selectPhoneApps(job, operator = true)
+        val active = service.observe()
+        val publish = entries(active.body).single { it.optString("resourceId").endsWith("/button2") }.getString("id")
+        val tap = JSONObject().put("type","CLICK").put("nodeId",publish)
+        assertNull(service.approvalSummary(tap,active))
+        service.perform(tap,active)
+        awaitScreen(service,"operator button") { it.toString().contains("Published in fixture") }
+        show("editor-risk")
+        val risk = awaitScreen(service,"transfer context") { it.toString().contains("송금 금액") }
+        assertNotNull(service.approvalSummary(JSONObject(type.toString()).put("nodeId",field("제목을 입력하세요",risk)),risk))
+        assertNotNull(service.approvalSummary(tap,risk))
+        assertTrue(runCatching { service.perform(tap,risk) }.exceptionOrNull() is ScreenChanged)
+        service.releaseApps(job)
+    }
+
     @Test fun editorSavesDraftAndRequiresBoundApprovalForTheWrappedPublishButton() = fixture { service, show ->
         show("editor")
         fun wrapper(o: Observation, name: String) = entries(o.body).single { it.optString("resourceId").endsWith("/$name") }.getString("id")
         fun clickId(id: String) = JSONObject().put("type", "CLICK").put("nodeId", id)
-        val screen = awaitScreen(service, "editor") { it.toString().contains("Editor ready") }
+        val screen = awaitScreen(service, "editor", ::editorReady)
         val saveId = wrapper(screen, "button1")
         val publishId = wrapper(screen, "button2")
         assertTrue(screen.nodes.getValue(saveId).text.isNullOrBlank() && screen.nodes.getValue(publishId).contentDescription.isNullOrBlank())
         val controls = dev.pocketworker.agent.core.agent.DirectTurn(screen, screen.pkg).packet().getJSONArray("controls")
-        val offered = (0 until controls.length()).map(controls::getJSONObject).associate { it.getString("label") to it.getString("id") }
+        val offered = (0 until controls.length()).map(controls::getJSONObject).filter { it.getString("kind")=="tap" }.associate { it.getString("label") to it.getString("id") }
         assertEquals(mapOf("임시저장 버튼" to saveId, "등록" to publishId), offered)
         for (unknown in listOf("button3", "custom")) {
             val failure = runCatching { service.perform(clickId(wrapper(screen, unknown)), screen) }.exceptionOrNull()
@@ -333,15 +432,13 @@ class DynamicScreenTest {
         assertTrue(runCatching { service.perform(clickId(publishId), saved, grant) }.exceptionOrNull() is StaleApproval)
         assertNull(changed.nodes.values.find { it.text?.toString() == "Published in fixture" })
         show("editor")
-        fun ready(body: JSONObject) = entries(body).any { it.optString("text") == "Editor ready" } &&
-            entries(body).any { it.optString("text") == "등록" } && entries(body).none { it.optString("text") == "삭제" }
         val fresh = withTimeout(6_000) {
-            var current = awaitScreen(service, "restored editor", ::ready)
+            var current = awaitScreen(service, "restored editor", ::editorReady)
             var consecutive = 0
             while (consecutive < 2) {
                 delay(200)
                 val next = service.observe()
-                consecutive = if (current.fingerprint == next.fingerprint && ready(next.body)) consecutive + 1 else 0
+                consecutive = if (current.fingerprint == next.fingerprint && editorReady(next.body)) consecutive + 1 else 0
                 current = next
             }
             current

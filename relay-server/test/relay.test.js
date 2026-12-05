@@ -612,6 +612,74 @@ test("local Wrangler relay", { timeout: 150000 }, async t => {
     await frames.return();
   });
 
+  await t.test("a connected phone operator receives the first controller goal and its own controls", async t=>{
+    const scope={deviceIds:[device],controlScope:"phone"};
+    const existing=await result(webAdmin("/delegates/link","POST",scope),201);
+    assert.equal(existing.operator,false);
+    assert.equal((await req("/delegates/link",existing.token,{...scope,operator:true})).status,403);
+    const grant=await result(webAdmin("/delegates/link","POST",{...scope,operator:true,linkId:existing.id}));
+    assert.equal(grant.token,existing.token);
+    assert.equal(grant.operator,true);
+    const limited=await result(webAdmin("/delegates","POST",{duration:"1h",deviceIds:[device]}),201);
+    const openWorker=async(operator)=>{
+      const w=new WebSocket(base.replace("http:","ws:")+"/v1/worker/socket",{headers:{
+        Authorization:"Bearer "+peer.access_token,"X-Pocket-Direct":"1","X-Pocket-Phone-Control":"1",...(operator?{"X-Pocket-Operator":"1"}:{})}});
+      await once(w,"open");t.after(()=>w.terminate());return w;
+    };
+    await openWorker(false);
+    const draft={deviceId:device,requestId:randomUUID(),goal:"Open an editor and post the requested text",language:"en"};
+    assert.equal((await result(req("/v1/commands",token,draft),409)).code,"UPDATE_WORKER_FOR_OPERATOR");
+    const w=await openWorker(true), frames=on(w,"message",{signal:AbortSignal.timeout(19000)});
+    const take=async(type)=>{const msg=JSON.parse((await frames.next()).value[0]);assert.equal(msg.type,type);return msg;};
+    for (const [auth,endpoint,extra] of [[token,"/v1/commands",{executor:"worker"}],[limited.token,"/jobs",{}]]) {
+      const receipt=await result(req(endpoint,auth,{...draft,requestId:randomUUID(),...extra}),202);
+      const separate=await take("COMMAND");
+      assert.equal(separate.operator,undefined);assert.equal(separate.controlScope,undefined);
+      w.send(JSON.stringify({type:"REPORT",seq:1,step:1,commandId:receipt.commandId,state:"DONE",summary:"Done",result:"Done"}));await take("ACK");
+    }
+    const state=await result(webAdmin("/status"));
+    const paired=state.devices.find(d=>d.deviceId===device);
+    assert.deepEqual(paired.pickle_link,{id:grant.id,operator:true});assert.equal(paired.default_executor,"pickle");
+    assert.equal((await result(req("/status",grant.token))).devices[0].pickle_link,undefined);
+    const {commandId}=await result(req("/v1/commands",token,draft),202);
+    const task=await take("COMMAND");
+    assert.equal(task.commandId,commandId);assert.equal(task.operator,true);assert.equal(task.controlScope,"phone");assert.equal(task.appSelection,undefined);
+    assert.equal((await result(req("/v1/commands",token,draft),202)).commandId,commandId);
+    const path="/jobs/"+commandId;
+    assert.equal((await result(req(path,grant.token))).goal,draft.goal);
+    assert.equal((await req(path,limited.token)).status,404);
+    assert.equal((await req("/jobs",limited.token,{...draft,requestId:randomUUID(),executor:"pickle"})).status,400);
+    const report=(seq,state,extra={})=>w.send(JSON.stringify({type:"REPORT",seq,step:1,commandId,state,summary:state,...extra}));
+    w.send(JSON.stringify({type:"MODEL_CALL",commandId,callId:randomUUID()}));
+    assert.equal((await take("ERROR")).code,"DIRECT_NO_MODEL");
+    const turnId=randomUUID();
+    report(1,"RUNNING",{directTurn:{turnId,inApp:true,currentApp:"Notebook Lab",controls:[{kind:"tap",id:"r.1",label:"Write"}],text:[]}});await take("ACK");
+    await result(req(path+"/actions",grant.token,{turnId,action:{type:"CLICK",nodeId:"r.1"}}),202);await take("DIRECT_ACTION");
+    const q={questionId:randomUUID(),prompt:"The gesture stopped. Read the screen again?",operatorMayAnswer:true};
+    report(2,"PENDING_INPUT",{pending:q});await take("ACK");
+    assert.equal((await result(req(path,grant.token))).pendingQuestion.questionId,q.questionId);
+    await result(req(path+"/answer",grant.token,{questionId:q.questionId,answer:"Read the screen again"}),202);await take("INPUT_ANSWER");
+    await result(req(path+"/answer",grant.token,{questionId:q.questionId,answer:"Read the screen again"}),202);
+    const privateQuestion={questionId:randomUUID(),prompt:"Finish device verification"};
+    report(3,"PENDING_INPUT",{pending:privateQuestion});await take("ACK");
+    assert.equal((await result(req(path,grant.token))).pendingQuestion,undefined);
+    assert.equal((await req(path+"/answer",grant.token,{questionId:privateQuestion.questionId,answer:"continue"})).status,403);
+    await result(req("/v1/commands/"+commandId+"/questions/"+privateQuestion.questionId,token,{answer:"Finished locally"}),202);await take("INPUT_ANSWER");
+    const proof={approvalId:randomUUID(),observationId:randomUUID(),actionDigest:"d".repeat(64)};
+    report(4,"PENDING_APPROVAL",{pending:{...proof,summary:"Review transfer",button_label:"Transfer"}});await take("ACK");
+    assert.equal((await result(req(path,grant.token))).pendingApproval.approvalId,undefined);
+    assert.equal((await req(path+"/approve",grant.token,proof)).status,403);
+    await result(webAdmin("/delegates/"+grant.id,"DELETE"));await take("CANCEL");
+    assert.equal((await req(path,existing.token)).status,401);
+    report(5,"CANCELLED");await take("ACK");
+    assert.equal((await result(req("/v1/commands",token,draft),202)).commandId,commandId);
+    assert.equal((await result(req("/v1/commands",token,{...draft,requestId:randomUUID(),executor:"pickle"}),409)).code,"PICKLE_NOT_CONNECTED");
+    const own=await result(req("/v1/commands",token,{...draft,requestId:randomUUID(),executor:"worker"}),202);
+    assert.equal((await take("COMMAND")).appSelection,"automatic");
+    w.send(JSON.stringify({type:"REPORT",seq:1,step:1,commandId:own.commandId,state:"DONE",summary:"Done",result:"Done"}));await take("ACK");
+    await result(webAdmin("/delegates/"+limited.id,"DELETE"));await frames.return();
+  });
+
   await t.test("a private Pickle link survives repeat copies and time, and stops on disconnect or unpairing",async t=>{
     const pair=await result(req("/device/pairings",null,{name:"Link fixture"}),201);
     await result(req("/controller/pairings/claim",token,{ticket:pair.ticket}));

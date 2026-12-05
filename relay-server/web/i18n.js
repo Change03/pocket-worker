@@ -1,6 +1,9 @@
 export const strings = {
   en: {
-    phoneDownload:"Download the Android update",quickPhone:"Control your spare phone with Pickle",modePhone:"Spare phone",phoneHint:"Pickle can use the current app, go Home and open other installed apps during a task. You review sensitive actions on your personal controller.",phoneUpdate:"Update the spare phone to Pocket Worker beta 11 or later, then restart its session.",
+    executor:"Who controls the phone?",executorPickle:"Pickle · direct control",executorWorker:"AI on the spare phone",noOperator:"Reconnect Pickle from your personal controller.",workerBusy:"The phone has an active task. Finish or cancel it first.",
+    phoneConnected:"Pickle is the default operator for this phone. Tell it your goal. This button copies the existing link.",
+    phoneLegacy:"This existing phone link uses personal review. Connect it once with the button below to make Pickle the default operator. Your private URL stays the same.",
+    phoneDownload:"Download the Android update",quickPhone:"Control your spare phone with Pickle",modePhone:"Spare phone",phoneHint:"Connecting makes Pickle the default operator. It can switch apps, type, and publish during your task. Payments, account security and device permissions stay with you.",phoneUpdate:"Update the spare phone to Pocket Worker beta 12 or later, then restart its session.",
     copyPickleLink:"Copy Pickle connection link",linkCopied:"Link copied. Share it with Pickle once and use it for future tasks.",preparingLink:"Getting your link…",
     copyLink:"Copy link",disconnectLink:"Disconnect link",linkGone:"This connection was removed. Open Manage connections to see active links.",
     sharePickleHint:"Pickle can approve actions such as publishing or deleting in this app. Share the link once and use it until you disconnect it.",
@@ -106,7 +109,10 @@ export const strings = {
     states: "Queued|Running|Approval pending|Needs input|Sign in again|Device locked|Stopping|Completed|Failed|Cancelled|Expired|Outcome unknown",
   },
   ko: {
-    phoneDownload:"공기계 업데이트 APK 받기",quickPhone:"피클로 공기계 제어",modePhone:"공기계 제어",phoneHint:"피클이 현재 앱에서 작업하고, 홈으로 돌아가거나 다른 앱을 열 수 있어요. 결제·발행 같은 민감한 동작은 원래 폰에서 확인해요.",phoneUpdate:"공기계를 Pocket Worker 베타 11 이상으로 업데이트한 뒤 공기계 세션을 시작하세요.",
+    executor:"공기계를 조작할 AI",executorPickle:"피클 · 직접 조작",executorWorker:"공기계 AI",noOperator:"원래 폰 컨트롤러에서 피클 연결을 다시 열어 주세요.",workerBusy:"진행 중인 작업을 완료하거나 취소한 뒤 다시 보내세요.",
+    phoneConnected:"피클이 이 공기계의 기본 조작자예요. 피클에 원하는 작업만 말하세요. 아래 버튼은 기존 링크를 복사해요.",
+    phoneLegacy:"이 링크는 기존 소유자 승인 방식이에요. 아래 버튼을 한 번 누르면 같은 주소로 피클을 기본 조작자로 연결해요.",
+    phoneDownload:"공기계 업데이트 APK 받기",quickPhone:"피클로 공기계 제어",modePhone:"공기계 제어",phoneHint:"연결하면 피클이 기본 조작자가 돼요. 앱 전환, 입력, 글 발행까지 직접 진행해요. 결제·계정 보안·기기 권한은 소유자가 확인해요.",phoneUpdate:"공기계를 Pocket Worker 베타 12 이상으로 업데이트한 뒤 공기계 세션을 시작하세요.",
     copyPickleLink:"피클 연결 링크 복사",linkCopied:"링크를 복사했어요. 피클에 한 번만 보내면 다음 작업에도 쓸 수 있어요.",preparingLink:"연결 링크를 가져오는 중…",
     copyLink:"링크 복사",disconnectLink:"연결 끊기",linkGone:"이미 끊긴 연결이에요. 연결 관리에서 현재 링크를 확인하세요.",
     sharePickleHint:"피클이 이 앱에서 발행·삭제도 승인할 수 있어요. 링크는 한 번만 공유하면 직접 끊을 때까지 쓸 수 있어요.",

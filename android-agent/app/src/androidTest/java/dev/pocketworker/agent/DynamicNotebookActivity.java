@@ -78,6 +78,8 @@ public class DynamicNotebookActivity extends Activity {
         super.onNewIntent(intent);
         String change = intent.getStringExtra("change");
         if ("editor".equals(change)) showEditor();
+        if ("account".equals(change)) content.addView(label("Recovery codes"), 0);
+        if ("editor-risk".equals(change)) content.addView(label("받는 사람 · 송금 금액"));
         if ("rename-publish".equals(change)) publishLabel.setText("삭제");
         if ("shift".equals(change)) content.addView(label("Weather"), 0);
         if ("rename".equals(change)) search.setText("Open sponsor");
@@ -135,6 +137,13 @@ public class DynamicNotebookActivity extends Activity {
         content.addView(more);
         editorButton(more, android.R.id.button3, "", null, "Wrong icon");
         editorButton(more, android.R.id.custom, "저장", "등록", "Wrong ambiguous action");
+        for (String caption : new String[] {"제목을 입력하세요", "본문"}) {
+            EditText field = new EditText(this);
+            field.setHint(caption);
+            field.setSingleLine(true);
+            field.setShowSoftInputOnFocus(false);
+            content.addView(field);
+        }
         status.setText("Editor ready");
         content.addView(status);
     }

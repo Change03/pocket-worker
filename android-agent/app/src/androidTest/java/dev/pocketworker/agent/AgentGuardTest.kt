@@ -40,7 +40,10 @@ class AgentGuardTest {
         val apps = mapOf("lab.reader" to "Reader","lab.writer" to "Writer")
         var pkg = "lab.reader"
         val testDevice = object : AgentDevice by Screen() {
-            override suspend fun selectPhoneApps(commandId: String) = apps
+            override suspend fun selectPhoneApps(commandId: String, operator: Boolean): Map<String,String> {
+                assertFalse(operator)
+                return apps
+            }
             override suspend fun selectApps(commandId: String,ownerText: String,continuation: Boolean): Map<String,String> =
                 error("The owner should not need to name an app")
             override fun observe() = Observation(UUID.randomUUID().toString(),pkg,1,

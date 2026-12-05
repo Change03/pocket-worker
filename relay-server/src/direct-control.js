@@ -57,7 +57,7 @@ export async function submitAction(relay,job,data,now) {
   if (action.nodeId) check(turn.controls.some(c=>c.id===action.nodeId && c.kind===(action.type==="TYPE"?"field":"tap")),409,"CONTROL_NOT_OFFERED");
   const ws=relay.socket(job.deviceId);
   const capabilities=ws?.deserializeAttachment();
-  check(capabilities?.direct===true && (!phone || capabilities.phoneControl===true),409,"DIRECT_WORKER_UNAVAILABLE");
+  check(capabilities?.direct===true && (!phone || capabilities.phoneControl===true) && (!job.operator || capabilities.operator===true),409,"DIRECT_WORKER_UNAVAILABLE");
   job.lastDirect={turnId,hash:actionHash};
   if (job.reviewer==="delegate") job.lastDirect.canRequestApproval=turn.inApp && ["CLICK","TYPE","SCROLL","BACK"].includes(action.type);
   job.directInFlight=true;

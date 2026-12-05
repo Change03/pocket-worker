@@ -5,9 +5,10 @@
 </head><body><main>
 <h1>Pocket Worker · Delegate</h1>
 <section aria-live="polite" aria-label="Job status">
-<dl><dt>DEVICE_STATUS</dt><dd id="device-state">OFFLINE</dd><dt>JOB_ID</dt><dd id="job-id">—</dd>
+<dl><dt>EXECUTION_MODE</dt><dd id="execution-mode">—</dd><dt>CONNECTION_ROLE</dt><dd id="connection-role">—</dd><dt>TASK_GOAL</dt><dd id="task-goal">—</dd><dt>DEVICE_STATUS</dt><dd id="device-state">OFFLINE</dd><dt>JOB_ID</dt><dd id="job-id">—</dd>
 <dt>JOB_STATUS</dt><dd id="job-state">IDLE</dd><dt>STEP_PROGRESS</dt><dd id="progress">0 / 20 · 0s</dd>
 <dt>CURRENT_ACTION</dt><dd id="action">—</dd><dt>FINAL_RESULT</dt><dd><pre id="result">—</pre></dd></dl>
+<p id="legacy-phone" hidden>This phone link uses the original owner review. Its owner can reconnect it once from the personal controller to use the phone operator role on beta 12.</p>
 <p id="human" role="status" hidden></p>
 <form id="agent-decision" aria-labelledby="review-instructions" hidden>
 <p id="review-instructions"></p><pre id="review-detail"></pre>
@@ -16,7 +17,7 @@
 <p id="notice" role="status"></p>
 <section id="direct" aria-label="Direct Android controls" hidden>
 <h2>Control <span id="shared-app"></span></h2>
-<p>Enter the owner’s task below and press Run on Spare Phone. Choose a control on the current screen that matches the task. For a regular blog post, use the writing menu. For phone control, use Go Home or Open another app to switch apps during the task. Follow the review instructions above for sensitive actions. Reopen the shared link to reconnect.</p>
+<p>You control the paired phone directly. If a job is active, continue TASK_GOAL using the controls below. For a new task, enter the request the owner already gave you and press Run on Spare Phone once the previous job has finished. Use the current screen from the first step. Reopen this link for the next task.</p>
 <p id="screen-state" aria-live="polite"></p>
 <div id="screen-controls"></div>
 </section>

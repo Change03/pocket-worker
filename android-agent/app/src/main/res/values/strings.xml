@@ -33,7 +33,7 @@
     <string name="vision">Also send an image of the active app to the model</string>
     <string name="access_on">Accessibility service on</string>
     <string name="access_off">Accessibility service off</string>
-    <string name="consent_details">The worker can read the current app, switch apps, tap and type during a task. Personal tasks send screen text to your model. A shared phone link sends available app names and labeled controls to your external agent. Review sensitive actions on your controller. Stop at any time from the notification or this app.</string>
+    <string name="consent_details">A Pickle phone connection lets its holder switch apps, tap, type and finish ordinary tasks such as posting. It shares app names and labeled controls. Payments, account security and device permissions require the owner. Personal worker-AI tasks send screen text to your model. Stop from the notification or this app.</string>
     <string name="open_accessibility">Open accessibility settings</string>
     <string name="consent_allow">Allow this control on my worker</string>
     <string name="start_worker">Start worker session</string>

@@ -33,7 +33,7 @@
     <string name="vision">현재 앱의 화면 이미지도 모델에 보내기</string>
     <string name="access_on">접근성 서비스 켜짐</string>
     <string name="access_off">접근성 서비스 꺼짐</string>
-    <string name="consent_details">작업 중에 현재 앱을 읽고 다른 앱으로 이동해 터치하거나 입력합니다. 개인 명령은 화면 문구를 선택한 모델에 보내요. 공기계 링크를 공유하면 앱 이름과 화면의 버튼·입력칸을 피클에 보여줘요. 민감한 동작은 원래 폰에서 확인하고, 공기계 알림이나 이 앱에서 언제든 중지할 수 있어요.</string>
+    <string name="consent_details">피클 공기계 링크를 연결하면 링크를 가진 피클이 앱 이름과 조작 항목을 보고, 앱 전환부터 글 입력·발행까지 직접 진행해요. 결제·계정 보안·기기 권한은 소유자가 확인해요. 공기계 AI에 맡긴 작업은 화면 문구를 선택한 모델에 보내요. 알림이나 이 앱에서 언제든 멈출 수 있어요.</string>
     <string name="open_accessibility">접근성 설정 열기</string>
     <string name="consent_allow">이 공기계에서 위 범위의 제어 허용</string>
     <string name="start_worker">공기계 세션 시작</string>
@@ -330,7 +330,7 @@
     <string name="mirror_busy">이 기기에 이미 화면 공유가 연결되어 있어요.</string>
     <string name="mirror_wait_expired">다른 기기가 참여하지 않아 종료됐어요. 준비되면 공유를 다시 시작하세요.</string>
     <string name="mirror_denied">공기계에서 Android 화면 공유를 허용해야 시작할 수 있어요.</string>
-    <string name="direct_ready">%1$s 화면을 외부 AI가 직접 조작 중이에요.</string>
+    <string name="direct_ready">%1$s 화면이 준비됐어요. 외부 AI의 다음 조작을 기다려요.</string>
     <string name="direct_missing">공기계에서 ‘%1$s’ 앱 하나를 찾을 수 없어요. 연결 키트에 적은 앱 이름을 확인하세요.</string>
     <string name="direct_open">공유한 앱을 엽니다.</string>
     <string name="direct_click">선택한 버튼을 누릅니다.</string>

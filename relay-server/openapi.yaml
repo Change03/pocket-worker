@@ -41,6 +41,8 @@ paths:
                         deviceId: {type: string, format: uuid}
                         displayName: {type: string}
                         connection: {type: string, enum: [online, hibernating, offline]}
+                        default_executor: {type: string, enum: [pickle, worker], description: Default executor for goals submitted to this device.}
+                        supports_operator: {type: boolean, description: Connected worker supports the phone operator role.}
                         supports_phone_control: {type: boolean, description: Whether this connected worker accepts direct control across installed apps.}
                         supports_direct_control: {type: boolean, description: Whether the connected Android worker accepts direct actions.}
                         last_activity_at: {type: [string, "null"], format: date-time}
@@ -111,6 +113,7 @@ paths:
                 deviceId:
                   type: string
                   format: uuid
+                executor: {type: string, enum: [auto, pickle, worker], default: auto, description: Auto sends the goal to the connected Pickle operator when present. Pickle requires an existing operator connection.}
                 language: {type: string, enum: [en, ko], default: en, description: Use the user's preferred language for status and approvals.}
                 requestId:
                   type: string
@@ -382,6 +385,7 @@ components:
       type: object
       required: [commandId, deviceId, state, step, summary, updatedAt]
       properties:
+        operator: {type: boolean, description: Pickle directly handles ordinary app interactions for this phone job.}
         controlScope: {type: string, enum: [phone], description: Present for direct control across apps on one paired phone.}
         reviewer: {type: string, enum: [owner, delegate], default: owner, description: 승인 및 질문 응답을 맡은 주체. 피클에 명시적으로 위임한 직접 조작 작업에서 delegate로 표시된다.}
         goal: {type: string, maxLength: 2000}

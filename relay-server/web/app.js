@@ -14,6 +14,7 @@ let data, selected = "", socket, timer, failures = 0, refreshing, pendingStatus,
 let jobs = new Map(), busy = new Set(), phrase = "", enabled = false;
 let sending = false, lastCommand = null, commandError = "";
 const lastSeen = new Map();
+let executorDevice = "", executorLink = "";
 let activeTimer, polling = false, readGate = new AbortController(), retryAt = 0, pollErrors = 0;
 const approvalControls = new Map();
 const t = key => strings[lang][key];
@@ -53,7 +54,7 @@ function translate() {
 }
 $("lang").onclick=()=>{lang=lang==="en"?"ko":"en";save(localStorage,"pw-lang",lang);say("");translate();};
 function stop() { mirror.stop(); clearTimeout(timer);clearTimeout(activeTimer);readGate.abort();readGate=new AbortController();pendingStatus=null; if(socket){const old=socket;socket=null;old.onclose=null;old.close();} }
-function signedOut() { lastCommand=null;commandError="";sending=false;register.clear();bridge.clear();stop();enabled=false;data=null;jobs.clear();$("desk").hidden=true;$("live").hidden=true;$("logout").hidden=true;$("login").hidden=false; }
+function signedOut() { executorDevice=executorLink="";lastCommand=null;commandError="";sending=false;register.clear();bridge.clear();stop();enabled=false;data=null;jobs.clear();$("desk").hidden=true;$("live").hidden=true;$("logout").hidden=true;$("login").hidden=false; }
 async function api(path, body, retry=true, method=body===undefined?"GET":"POST") {
   const r=await fetch(path,{method,signal:method==="GET"?readGate.signal:undefined,credentials:"same-origin",cache:"no-store",headers:body===undefined?{}:{"Content-Type":"application/json"},body:body===undefined?undefined:JSON.stringify(body)});
   if(r.status===401 && retry) {
@@ -61,7 +62,7 @@ async function api(path, body, retry=true, method=body===undefined?"GET":"POST")
     if((await refreshing).ok)return api(path,body,false,method);
   }
   if(r.status===401){signedOut();throw Error(t("privacy"));}
-  if(!r.ok){const d=await r.json().catch(()=>({}));const error=Error(t(({PAIRING_UNAVAILABLE:"pairUnavailable",INVITE_EXPIRED:"qrExpired",INVITE_CONSUMED:"qrExpired",TRY_LATER:"slowDown",DEVICE_OFFLINE:"workerOffline",ACTIVE_TOKEN_LIMIT:"kitLimit",LINK_REVOKED:"linkGone",ACCOUNT_ADMIN_REQUIRED:"ownerForKit"})[d.code] || (r.status===429?"slowDown":"error")));error.retryAfterMs=1000*(Number(r.headers.get("Retry-After"))||0);throw error;}
+  if(!r.ok){const d=await r.json().catch(()=>({}));const error=Error(t(({PAIRING_UNAVAILABLE:"pairUnavailable",INVITE_EXPIRED:"qrExpired",INVITE_CONSUMED:"qrExpired",TRY_LATER:"slowDown",DEVICE_OFFLINE:"workerOffline",ACTIVE_TOKEN_LIMIT:"kitLimit",LINK_REVOKED:"linkGone",UPDATE_WORKER_FOR_OPERATOR:"phoneUpdate",DELEGATE_BUSY:"workerBusy",DEVICE_BUSY:"workerBusy",PICKLE_NOT_CONNECTED:"noOperator",ACCOUNT_ADMIN_REQUIRED:"ownerForKit"})[d.code] || (r.status===429?"slowDown":"error")));error.retryAfterMs=1000*(Number(r.headers.get("Retry-After"))||0);throw error;}
   return r.status===204 ? null : r.json();
 }
 const run = async action => { try {await action();} catch(e){if(e.name!=="AbortError")say(navigator.onLine?e.message:t("offlineMsg"));} };
@@ -131,6 +132,14 @@ function updateSelectedButton() {
   $("command-feedback").textContent = feedback;
   $("command-feedback").hidden = !feedback;
   const device=data?.devices.find(d=>d.deviceId===selected);
+  const info = device?.pickle_link;
+  const link = info ? info.id+(info.operator ? "/operator" : "/legacy") : device?.default_executor==="pickle" ? "paired" : "";
+  $("executor-choice").hidden = !link;
+  if (executorDevice!==selected || executorLink!==link) {
+    $("executor").value=device?.default_executor==="pickle"?"pickle":"worker";
+    executorDevice=selected;executorLink=link;
+  }
+  $("executor").disabled=sending;
   $("send").disabled=!device || device.connection==="offline" || busy.has("command") ||
     [...jobs.values()].some(j=>j.deviceId===selected && !terminal.has(j.state));
 }
@@ -205,8 +214,16 @@ $("pairform").onsubmit=e=>{e.preventDefault();run(async()=>{const value=$("code"
 $("commandform").onsubmit=e=>{e.preventDefault();if($("send").disabled)return;run(async()=>{
   const goal=$("goal").value.trim(), device=selected;if(!goal)return;
   busy.add("command");sending=true;commandError="";$("goal").blur();updateSelectedButton();
-  try{let draft=JSON.parse(read(sessionStorage,"pw-draft")||"null");if(!draft || draft.deviceId!==selected || draft.goal!==goal || draft.language!==lang)draft={requestId:crypto.randomUUID(),goal,deviceId:selected,language:lang};
+  const deviceInfo=data.devices.find(item=>item.deviceId===device);
+  const executor=$("executor-choice").hidden ? "auto" : $("executor").value;
+  try{let draft=JSON.parse(read(sessionStorage,"pw-draft")||"null");
+    if(!draft || draft.deviceId!==device || draft.goal!==goal || draft.language!==lang || (draft.executor||"auto")!==executor)
+      draft={requestId:crypto.randomUUID(),goal,deviceId:device,language:lang,...(executor==="auto"?{}:{executor})};
     save(sessionStorage,"pw-draft",JSON.stringify(draft));
+    if (executor==="pickle" && deviceInfo?.pickle_link?.operator===false) {
+      const grant=await api("/delegates/link",{deviceIds:[device],controlScope:"phone",operator:true,linkId:deviceInfo.pickle_link.id});
+      phoneLinkChanged(device,{id:grant.id,operator:grant.operator});
+    }
     const receipt=await api("/v1/commands",draft);
     lastCommand={id:receipt.commandId,device};sending=false;save(sessionStorage,"pw-draft",null);
     if($("goal").value.trim()===goal)$("goal").value="";
@@ -220,7 +237,14 @@ $("refresh").onclick=()=>run(update);
 document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="hidden")stop();else if(enabled)run(recover);});
 window.addEventListener("online",()=>{if(enabled)run(recover);});window.addEventListener("offline",()=>{stop();renderLink();say(t("offlineMsg"));});
 setInterval(tick,1000);
-const bridge=mountBridge({api,t,run});
+function phoneLinkChanged(id,link) {
+  const device=data?.devices.find(d=>d.deviceId===id);
+  if (!device) return;
+  device.pickle_link=link;
+  device.default_executor=link?.operator ? "pickle" : "worker";
+  updateSelectedButton();
+}
+const bridge=mountBridge({api,t,run,onPhoneLink:phoneLinkChanged});
 translate();
 run(async()=>{try{await update();stream();}catch(e){if(e.message!==t("privacy"))throw e;}});
 if("serviceWorker" in navigator)navigator.serviceWorker.register("/sw.js").catch(()=>{});

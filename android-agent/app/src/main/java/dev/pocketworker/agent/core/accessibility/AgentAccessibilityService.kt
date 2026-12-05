@@ -5,6 +5,7 @@ import dev.pocketworker.agent.tr
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
 import android.app.KeyguardManager
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Path
 import android.graphics.Point
@@ -46,7 +47,7 @@ data class Observation(val id: String, val pkg: String, val window: Int, val bod
 
 interface AgentDevice {
     suspend fun selectApps(commandId: String, ownerText: String, continuation: Boolean): Map<String, String>
-    suspend fun selectPhoneApps(commandId: String): Map<String, String> = emptyMap()
+    suspend fun selectPhoneApps(commandId: String, operator: Boolean = false): Map<String, String> = emptyMap()
     suspend fun openAndConfirm(packageName: String, checkActive: () -> Unit): Boolean
     suspend fun releaseApps(commandId: String)
     fun unlocked()
@@ -62,11 +63,13 @@ class AgentAccessibilityService : AccessibilityService(), AgentDevice {
     companion object { @Volatile var current: AgentAccessibilityService? = null; private set }
     @Volatile private var targets: Map<String, String> = emptyMap()
     private var phoneScope = false
+    private var phoneOperator = false
     private var scopedCommand: String? = null
     private var previousApp: String? = null
     private var previousAt = 0L
     @Volatile private var lastEvent = 0L
     private val protectedText = Regex("비밀번호|본인\\s*인증|일회용\\s*(번호|코드)|인증\\s*번호|보안\\s*키패드|보안문자|로봇이 아닙니다|captcha|\\bpassword\\b|passcode|one.time.(password|code)|verification code|security code|카드\\s*번호|card number", RegexOption.IGNORE_CASE)
+    private val privateControls = Regex("""Delegate Access Token|External AI Bridge|피클 연결 링크 복사|Copy Pickle connection link|관리자 비밀번호|administrator password|복구 코드|recovery codes?|access token|api key|기기 페어링 코드|pairing code|pwd1\.[A-Za-z0-9_-]{12,}""", RegexOption.IGNORE_CASE)
     private val risky = Regex("결제|송금|이체|구매|주문|탈퇴|삭제|보내기|전송|등록|구독|신청|동의|승인|허용|확정|확인|제출|예약|공유|purchase|buy|pay|send|delete|transfer|confirm|submit|approve|authorize|consent|allow|place order|checkout|withdraw|subscribe|remove account", RegexOption.IGNORE_CASE)
     private val price = Regex("""(?:\d[\d,.]*\s*원|[₩$€£]\s*\d)""")
     private val routineButton = Regex("""(?:검색(?:창|하기)?|닫기|광고\s*(?:닫기|건너뛰기)|건너뛰기|search|close|dismiss|skip(?: ad)?|×|✕)""", RegexOption.IGNORE_CASE)
@@ -84,6 +87,7 @@ class AgentAccessibilityService : AccessibilityService(), AgentDevice {
     override suspend fun selectApps(commandId: String, ownerText: String, continuation: Boolean) = withContext(Dispatchers.Main.immediate) {
         if (serviceInfo == null) throw ManualAction(R.string.enable_service)
         val installed = NamedApps.installed(this@AgentAccessibilityService)
+        phoneOperator = false
         phoneScope = false
         val previous = previousApp.takeIf { continuation && SystemClock.elapsedRealtime() - previousAt < 600_000 }
         val matches = NamedApps.match(ownerText, installed, previous)
@@ -91,10 +95,11 @@ class AgentAccessibilityService : AccessibilityService(), AgentDevice {
         restrictTo(installed.filterKeys { it in matches })
         targets
     }
-    override suspend fun selectPhoneApps(commandId: String) = withContext(Dispatchers.Main.immediate) {
+    override suspend fun selectPhoneApps(commandId: String, operator: Boolean) = withContext(Dispatchers.Main.immediate) {
         if (serviceInfo == null) throw ManualAction(R.string.enable_service)
         val installed = NamedApps.installed(this@AgentAccessibilityService, phone = true)
         scopedCommand = commandId
+        phoneOperator = operator
         phoneScope = true
         restrictTo(installed)
         targets
@@ -102,12 +107,14 @@ class AgentAccessibilityService : AccessibilityService(), AgentDevice {
     override suspend fun releaseApps(commandId: String) = withContext(Dispatchers.Main.immediate) {
         if (scopedCommand == commandId) {
             if (phoneScope) previousApp = null
+            phoneOperator = false
             phoneScope = false
             scopedCommand = null
             restrictTo(emptyMap())
         }
     }
     fun endSession() {
+        phoneOperator = false
         phoneScope = false
         scopedCommand = null
         previousApp = null
@@ -166,7 +173,8 @@ class AgentAccessibilityService : AccessibilityService(), AgentDevice {
             val label = n.text?.toString().orEmpty().take(180)
             val desc = n.contentDescription?.toString().orEmpty().take(120)
             val rid = n.viewIdResourceName.orEmpty().takeLast(96)
-            if (n.isPassword || protectedText.containsMatchIn(label + " " + desc + " " + rid))
+            val metadata = listOf(label, desc, rid, n.hintText?.toString().orEmpty(), n.paneTitle?.toString().orEmpty()).joinToString(" ")
+            if (n.isPassword || protectedText.containsMatchIn(metadata) || (phoneScope && privateControls.containsMatchIn(metadata)))
                 throw ManualAction(R.string.sensitive_screen)
             val rect = Rect().also(n::getBoundsInScreen)
             if (!rect.isEmpty && (label.isNotBlank() || desc.isNotBlank() || n.isClickable || n.isEditable || n.isScrollable)) {
@@ -212,6 +220,9 @@ class AgentAccessibilityService : AccessibilityService(), AgentDevice {
         val click = if (type == "CLICK") {
             selected?.let(o::clickControl) ?: throw ManualAction(R.string.unlabelled)
         } else null
+        val operatorReview = phoneScope && phoneOperator && o.pkg in targets
+        if (operatorReview && !o.operatorNeedsOwner(action, click?.label)) return null
+        if (!operatorReview && type == "TYPE" && node != null && o.isDraftInput(node)) return null
         val targetId = click?.id ?: selected
         val branch = if (targetId == null) emptyList() else o.nodes.filter { (id,n) ->
             id == targetId || (n.isClickable && targetId.startsWith("$id.")) || (click != null && id.startsWith("$targetId."))
@@ -231,7 +242,7 @@ class AgentAccessibilityService : AccessibilityService(), AgentDevice {
         }
         val reviewContext = labels.any(transaction::containsMatchIn) || (context.isNotEmpty() && !routine)
         val publishing = type == "CLICK" && Regex("발행|게시|포스팅|올리기|publish|\\bpost\\b", RegexOption.IGNORE_CASE).containsMatchIn(text)
-        if (!publishing && !reviewContext && !risky.containsMatchIn(text) && !(type == "CLICK" && (text.isBlank() || o.pkg == "com.kakao.talk")) &&
+        if (!operatorReview && !publishing && !reviewContext && !risky.containsMatchIn(text) && !(type == "CLICK" && (text.isBlank() || o.pkg == "com.kakao.talk")) &&
             !(type == "TYPE" && o.pkg == "com.kakao.talk")) return null
         val details = (context + labels.take(5)).distinct().joinToString(" · ").take(320)
         return (targets[o.pkg] + " · " + type + " · " + text.take(100) + "\n" + details +
@@ -310,7 +321,22 @@ class AgentAccessibilityService : AccessibilityService(), AgentDevice {
             return node
         }
         when (type) {
-            "HOME" -> check(phoneScope && performGlobalAction(GLOBAL_ACTION_HOME))
+            "HOME" -> {
+                check(phoneScope)
+                val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+                val homes = packageManager.queryIntentActivities(launcher, 0).map { it.activityInfo.packageName }.toSet()
+                check(performGlobalAction(GLOBAL_ACTION_HOME))
+                val reached = kotlinx.coroutines.withTimeoutOrNull(5000) {
+                    while (true) {
+                        unlocked()
+                        if (Build.VERSION.SDK_INT >= 33) clearCache()
+                        if (foregroundPackage() in homes) break
+                        delay(100)
+                    }
+                    true
+                }
+                if (reached != true) throw ScreenChanged("Home screen not confirmed")
+            }
             "BACK" -> check(performGlobalAction(GLOBAL_ACTION_BACK))
             "CLICK" -> {
                 val expected = buttonLabel(live, currentView) ?: changed()
