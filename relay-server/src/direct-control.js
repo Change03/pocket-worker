@@ -81,13 +81,13 @@ export async function submitAction(relay,job,data,now) {
   check(capabilities?.direct===true && (!phone || capabilities.phoneControl===true) && (!job.operator || capabilities.operator===true),409,"DIRECT_WORKER_UNAVAILABLE");
   job.lastDirect={turnId,hash:actionHash,...(action.type==="TYPE_BODY"?{bodyInput:true}:{})};
   if (job.reviewer==="delegate") job.lastDirect.canRequestApproval=turn.inApp && ["CLICK","TYPE","SCROLL","BACK"].includes(action.type);
+  if (action.type!=="REFRESH") delete job.checkLastAction;
   job.directInFlight=true;
   delete job.directTurn;
   relay.write(job);
   try { ws.send(JSON.stringify({type:"DIRECT_ACTION",commandId:job.id,turnId,action})); }
   catch {
-    delete job.lastDirect;
-    relay.stopDirectOnDisconnect(job,Date.now());
+    relay.disconnectDirect(job,Date.now(),capabilities.resumeDirect);
     ws.close(1011,"delivery interrupted");check(false,409,"DIRECT_DELIVERY_INTERRUPTED");
   }
   return receipt();

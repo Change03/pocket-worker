@@ -18,12 +18,15 @@ export function directControls(send,serverNow,readPreview) {
     locked=busy;
     panel.hidden=!app && !phone;document.getElementById("shared-app").textContent=phone?text("Spare phone","공기계"):app||"";
     const turn=job?.state==="RUNNING" && job.directTurn && Date.parse(job.directTurn.expiresAt)>serverNow()?job.directTurn:null;
-    if (pendingBody && (job?.commandId!==pendingBody.job || job.state!=="RUNNING" ||
-      turn && turn.turnId!==pendingBody.turn && turn.retryBodyTurnId!==pendingBody.turn)) pendingBody=null;
+    if (pendingBody && (job?.commandId!==pendingBody.job || !["RUNNING","DEVICE_LOCKED"].includes(job.state) || job.check_last_action ||
+      turn && (!turn.bodyInput || turn.currentApp!==pendingBody.app || turn.turnId!==pendingBody.turn &&
+        turn.retryBodyTurnId!==pendingBody.turn && turn.replacesTurnId!==pendingBody.turn))) pendingBody=null;
+    if (turn && pendingBody) pendingBody.turn=turn.turnId;
     let hint=text("Open direct control to see the phone screen.","직접 제어를 열면 공기계 화면이 표시돼요.");
     if(turn)hint="CURRENT_SCREEN · "+(turn.inApp ? turn.currentApp||app : text("Choose an app to open","열 앱을 선택하세요"));
     else if(job)hint=job.display_status||text("Reading the phone screen…","공기계 화면을 읽고 있어요.");
     if(job?.state==="DEVICE_LOCKED") hint+=" "+text("Wake and unlock the spare phone, then refresh its status.", "공기계 화면을 켜고 잠금을 해제한 뒤 상태를 새로고침하세요.");
+    if (job?.check_last_action) hint+=" "+text("Check the phone before repeating the last action. Its outcome is unknown.","직전 입력이나 클릭의 결과를 확인할 수 없어요. 다시 보내기 전에 공기계 화면을 확인하세요.");
     document.getElementById("screen-state").textContent=hint;
     const key=turn?turn.turnId+document.documentElement.lang:null;
     if (rendered!==key) {
@@ -32,19 +35,21 @@ export function directControls(send,serverNow,readPreview) {
       if (turn) {
         const act=action=>send(job.commandId,turn.turnId,action);
         if(turn.inApp) {
-          let selectedPoint=null, pickBody=Boolean(turn.retryBodyTurnId), needsPoint=false, bodyHint=null;
+          let selectedPoint=null, pickBody=Boolean(turn.retryBodyTurnId), needsPoint=false, bodyHint=null, submitBody=null;
           if(turn.pointer && readPreview) {
             const box=group(text("Tap the phone screen","화면에서 직접 누르기"));
             const hint=document.createElement("p"), img=document.createElement("img");
             hint.setAttribute("role","status");box.append(hint);
             img.className="touch-preview";img.alt=text("Current app on the spare phone","공기계에 열린 앱 화면");
-            let preview=null, url=null, fetching=false, generation=0;
+            const picture=document.createElement("div"), mark=document.createElement("span");
+            picture.className="touch-picture";mark.className="touch-mark";mark.hidden=true;mark.setAttribute("aria-hidden","true");
+            let preview=null, url=null, fetching=false, generation=0, submitHere=null;
             const instructions=()=>{hint.textContent=pickBody
               ? (preview ? text("Click the first line in the picture, then type the post body below.","그림에서 본문 첫 줄을 누른 뒤 아래에서 본문을 입력하세요.")
                 : text("Use Choose post body position on this page to click the line yourself.","이 페이지에서 ‘본문 위치 선택’을 열고 그림 속 첫 줄을 직접 누르세요."))
               : text("Click an app control in the picture.","그림에서 누를 항목을 선택하세요.");};
             const reset=()=>{
-              generation++;preview=null;selectedPoint=null;
+              generation++;preview=null;selectedPoint=null;mark.hidden=true;if(submitHere)submitHere.hidden=true;
               if(needsPoint && bodyHint)bodyHint.textContent=text("Choose the body line in the current picture.","현재 화면에서 본문을 넣을 줄을 선택하세요.");
               if(url)URL.revokeObjectURL(url);url=null;img.hidden=true;img.removeAttribute("src");
             };
@@ -64,8 +69,9 @@ export function directControls(send,serverNow,readPreview) {
             };
             button(text("View current phone screen","현재 공기계 화면 보기"),load,box);
             if(turn.bodyInput)button(text("Choose post body position","본문 위치 선택"),()=>{pickBody=true;needsPoint=true;instructions();if(!preview)load();},box);
-            button(text("Tap an app control","화면 항목 누르기"),()=>{pickBody=false;needsPoint=false;selectedPoint=null;instructions();if(!preview)load();},box);
-            img.hidden=true;img.draggable=false;box.append(img);
+            button(text("Tap an app control","화면 항목 누르기"),()=>{pickBody=false;needsPoint=false;selectedPoint=null;mark.hidden=true;if(submitHere)submitHere.hidden=true;instructions();if(!preview)load();},box);
+            img.hidden=true;img.draggable=false;picture.append(img,mark);box.append(picture);
+            if(turn.bodyInput){submitHere=button(text("Type body at selected position","선택한 위치에 본문 입력"),()=>submitBody?.(),box);submitHere.hidden=true;}
             img.onclick=e=>{
               if(!preview||document.hidden||locked||rendered!==key)return;
               const rect=img.getBoundingClientRect();
@@ -73,7 +79,8 @@ export function directControls(send,serverNow,readPreview) {
               const unit=n=>Math.min(9999,Math.max(0,Math.floor(n*10000)));
               const point={previewId:preview,x:unit((e.clientX-rect.left)/rect.width),y:unit((e.clientY-rect.top)/rect.height)};
               if(pickBody && turn.bodyInput){
-                needsPoint=true;selectedPoint=point;hint.textContent=text("Body position selected. Use Type in post body below.","본문 위치를 선택했어요. 아래의 본문 입력을 누르세요.");
+                needsPoint=true;selectedPoint=point;mark.style.left=(point.x/99.99)+"%";mark.style.top=(point.y/99.99)+"%";mark.hidden=false;submitHere.hidden=false;
+                hint.textContent=text("Body position selected. Type body at selected position will send your text to this line.","본문 위치를 선택했어요. ‘선택한 위치에 본문 입력’을 누르면 표시한 줄에 글을 보냅니다.");
                 if(bodyHint)bodyHint.textContent=hint.textContent;
               }else act({type:"POINTER_TAP",...point});
             };
@@ -100,16 +107,19 @@ export function directControls(send,serverNow,readPreview) {
             const box=group(text("Enter text on phone","텍스트 입력"));
             const input=entry(text("Post body","본문"),box,2000);
             input.rows=4;
-            if(pendingBody && turn.retryBodyTurnId===pendingBody.turn) input.value=pendingBody.text;
+            if(pendingBody) input.value=pendingBody.text;
+            input.oninput=()=>{pendingBody=input.value?{job:job.commandId,turn:turn.turnId,app:turn.currentApp,text:input.value}:null;};
             const hint=document.createElement("p");
             hint.textContent=turn.retryBodyTurnId && job.display_status ? job.display_status : text("Pocket Worker focuses the body and types at its cursor.","공기계가 본문에 커서를 놓고 그 위치에 입력해요.");
             bodyHint=hint;box.append(hint);
-            button(text("Type in post body","본문 입력"),()=>{
-              if(!input.value.trim())return;
+            submitBody=()=>{
+              if(locked)return;
+              if(!input.value.trim()){input.focus();return;}
               if(needsPoint && !selectedPoint){hint.textContent=text("Choose the body line in the current picture.","현재 화면에서 본문을 넣을 줄을 선택하세요.");return;}
-              pendingBody={job:job.commandId,turn:turn.turnId,text:input.value};
+              pendingBody={job:job.commandId,turn:turn.turnId,app:turn.currentApp,text:input.value};
               act({type:"TYPE_BODY",text:input.value,...(selectedPoint||{})});
-            },box);
+            };
+            button(text("Type in post body","본문 입력"),submitBody,box);
           }
           const nav=group(text("Navigate","화면 이동"));
           for(const dir of ["UP","DOWN","LEFT","RIGHT"])button(text("Scroll "+dir.toLowerCase(),({UP:"위",DOWN:"아래",LEFT:"왼쪽",RIGHT:"오른쪽"})[dir]+"로 스크롤"),()=>act({type:"SCROLL",dir}),nav);

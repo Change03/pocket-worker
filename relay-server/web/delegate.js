@@ -13,6 +13,7 @@ const words={
   update:["Update and open Pocket Worker on the spare phone.","공기계의 Pocket Worker를 업데이트하고 열어 주세요."],
   expired:["This connection expired or was disconnected. Reopen your connection link.","연결이 만료되었거나 해제됐어요. 연결 링크를 다시 열어 주세요."],
   rate:["Request limit reached. Try again in a minute.","요청 한도에 도달했어요. 잠시 후 새로고침하세요."],
+  newPicture:["Choose the line again in a fresh picture.","공기계의 새 화면에서 본문 줄을 다시 선택하세요."],
   network:["Could not reach the relay. Refresh to retry.","중계 서버에 연결하지 못했어요. 새로고침으로 다시 시도하세요."]};
 let lang;try{lang=localStorage.getItem("pw-lang");}catch{}
 if(!["en","ko"].includes(lang))lang=navigator.language.toLowerCase().startsWith("ko")?"ko":"en";
@@ -49,7 +50,10 @@ async function loadDevices(){
   if(!selectedDevice())selected=devices.some(d=>d.deviceId===requested)?requested:devices.length===1?devices[0].deviceId:"";
 }
 async function readJob(){
-  if(job)job=await api(base+"/"+job.commandId);
+  if(job){
+    job=await api(base+"/"+job.commandId);
+    const device=selectedDevice();if(device && job.device_connection)device.connection=job.device_connection;
+  }
 }
 async function nextScreen(){
   for(const delay of [900,2000,3500]){
@@ -60,7 +64,7 @@ async function nextScreen(){
   }
 }
 async function openSession(){
-  if(!selectedDevice() || selectedDevice().connection==="offline"){if(selected)note(t("offline"));return;}
+  if(!selectedDevice())return;
   requestId ||= crypto.randomUUID();
   const payload={deviceId:selected,requestId,language:lang};
   let result=await api(base,payload);
@@ -87,10 +91,34 @@ async function run(fn){
 const renderControls=directControls((jobId,turnId,action)=>run(async()=>{
   if(job?.commandId!==jobId || job?.directTurn?.turnId!==turnId)return;
   try{await api(base+"/"+jobId+"/actions",{turnId,action});}
-  catch(e){if(["REFRESH_DIRECT_SCREEN","TURN_ALREADY_USED","CONTROL_NOT_OFFERED"].includes(e.code)){await readJob();return;}throw e;}
+  catch(e){
+    if(!["REFRESH_DIRECT_SCREEN","TURN_ALREADY_USED","CONTROL_NOT_OFFERED","DIRECT_WORKER_UNAVAILABLE","DIRECT_DELIVERY_INTERRUPTED"].includes(e.code))throw e;
+    if(action.previewId){delete job.directTurn;draw();}
+    await readJob();
+    if(action.previewId && job.directTurn?.pointer && !job.check_last_action)note(t("newPicture"));
+    return;
+  }
   delete job.directTurn;draw();await nextScreen();
-}),now,(jobId,turnId)=>api(base+"/"+jobId+"/preview",{turnId}));
+}),now,async(jobId,turnId)=>{
+  try{return await api(base+"/"+jobId+"/preview",{turnId});}
+  catch(e){
+    if(job?.commandId===jobId && ["REFRESH_DIRECT_SCREEN","PREVIEW_UNAVAILABLE","DIRECT_WORKER_UNAVAILABLE"].includes(e.code)){
+      await readJob();draw();
+    }
+    throw e;
+  }
+});
+let reconnectTimer=null, reconnectDelay=5000;
+function watchReconnect(){
+  if(!personal || !job?.reconnecting || document.hidden){clearTimeout(reconnectTimer);reconnectTimer=null;reconnectDelay=5000;return;}
+  if(reconnectTimer!==null || busy)return;
+  reconnectTimer=setTimeout(()=>{
+    reconnectTimer=null;reconnectDelay=Math.min(30000,reconnectDelay*2);
+    if(!document.hidden && job?.reconnecting)run(refresh);
+  },reconnectDelay);
+}
 function draw(){
+  watchReconnect();
   document.documentElement.lang=lang;el("lang").textContent=lang==="en"?"한국어":"English";
   for(const tag of document.querySelectorAll("[data-label]"))tag.textContent=t(tag.dataset.label);
   el("auth").hidden=personal || connected;el("key").disabled=busy;el("auth").querySelector("button").disabled=busy;
@@ -131,6 +159,6 @@ el("start").onclick=()=>{if(job && terminal.has(job.state))requestId="";run(open
 el("cancel").onclick=()=>run(async()=>{if(active()){await api(base+"/"+job.commandId+"/cancel",{});await readJob();}});
 el("disconnect").onclick=()=>{clear();note("");draw();};
 el("lang").onclick=()=>{lang=lang==="en"?"ko":"en";try{localStorage.setItem("pw-lang",lang);}catch{}draw();};
-document.addEventListener("visibilitychange",()=>{if(!document.hidden && connected)run(refresh);});
+document.addEventListener("visibilitychange",()=>{if(document.hidden)watchReconnect();else if(connected)run(refresh);});
 window.addEventListener("hashchange",enter);
 enter();

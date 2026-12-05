@@ -133,32 +133,37 @@ private fun selectedTarget(view: Observation, root: AccessibilityNodeInfo, point
 internal fun AgentAccessibilityService.selectedBodyTarget(view: Observation, point: Point): BodyFocusTarget =
     withEditorDetails(view) { selectedTarget(view,it,point) }
 
-@RequiresApi(33)
-internal fun AgentAccessibilityService.selectedFieldFocused(view: Observation, target: BodyFocusTarget): Boolean = withEditorDetails(view) { root ->
-    var focused = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: return@withEditorDetails false
-    if (focused.isPassword || focused.titleField() || focused.isInputField() && !focused.ordinaryBodyField()) return@withEditorDetails false
-    if (target.field != null) return@withEditorDetails focused == target.field
-    if (target.surface == null) return@withEditorDetails focused.ordinaryBodyField() && focused.screenBounds().contains(target.point.x,target.point.y)
-    while (true) {
-        if (focused == target.surface) return@withEditorDetails true
-        focused = focused.parent ?: break
+private fun AccessibilityNodeInfo.under(parent: AccessibilityNodeInfo) =
+    generateSequence(this) { it.parent }.take(40).any { it == parent }
+
+private fun fieldAtCursor(view: Observation, root: AccessibilityNodeInfo, target: BodyFocusTarget, editorId: String? = null): AccessibilityNodeInfo? {
+    val focus = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+    if (focus?.isPassword == true || focus?.titleField() == true || focus?.isInputField() == true && !focus.ordinaryBodyField()) return null
+    val original = target.field
+    if (original != null && focus != null && focus.ordinaryBodyField() && focus.under(original)) return focus
+    val live = try { selectedTarget(view,root,target.point) } catch (_: ManualAction) { null }
+    val atPoint = live?.field
+    val boundAtPoint = editorId != null && atPoint?.viewIdResourceName == editorId &&
+        root.findAccessibilityNodeInfosByViewId(editorId).filter { it.isVisibleToUser && it.isInputField() }.singleOrNull() == atPoint
+    if (atPoint != null && (atPoint.isFocused || boundAtPoint) && (focus == null || atPoint.under(focus))) {
+        if (original == null || atPoint.under(original) || !original.refresh() || !original.isVisibleToUser || original.screenBounds().isEmpty) return atPoint
     }
-    false
+    if (focus == null || original != null) return null
+    if (target.surface != null && focus.under(target.surface) &&
+        (focus == target.surface || focus.screenBounds().contains(target.point.x,target.point.y))) return focus
+    return focus.takeIf { it.ordinaryBodyField() && it.screenBounds().contains(target.point.x,target.point.y) && live != null && atPoint == it }
 }
 
 @RequiresApi(33)
+internal fun AgentAccessibilityService.selectedFieldFocused(view: Observation, target: BodyFocusTarget, editorId: String?): Boolean =
+    withEditorDetails(view) { root -> fieldAtCursor(view,root,target,editorId) != null }
+
+@RequiresApi(33)
 internal fun AgentAccessibilityService.confirmSelectedBody(view: Observation, target: BodyFocusTarget, text: String): Boolean {
-    val fresh = observe()
-    if (!fresh.sameCursorComposer(view, requireTitle = false)) return false
+    if (!observe().sameCursorComposer(view, requireTitle = false)) return false
     return withEditorDetails(view) { root ->
-        val field = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: return@withEditorDetails false
+        val field = fieldAtCursor(view,root,target) ?: return@withEditorDetails false
         if (!field.ordinaryBodyField() || field.isShowingHintText) return@withEditorDetails false
-        val inTarget = when {
-            target.field != null -> field == target.field
-            target.surface != null -> generateSequence(field) { it.parent }.take(40).any { it == target.surface }
-            else -> field.screenBounds().contains(target.point.x,target.point.y)
-        }
-        if (!inTarget) return@withEditorDetails false
         val value = field.text?.toString() ?: return@withEditorDetails false
         val end = field.textSelectionEnd
         value == text || end in text.length..value.length && value.regionMatches(end-text.length,text,0,text.length)
@@ -185,21 +190,22 @@ internal fun AgentAccessibilityService.focusNextBody(source: Observation, target
 
 @RequiresApi(33)
 internal suspend fun AgentAccessibilityService.fillFocusedEmptyBody(source: Observation, target: BodyFocusTarget?, text: String, selected: Boolean = false): Boolean {
-    val field = target?.field ?: return false
+    target ?: return false
     val fresh = observe()
     if (!fresh.sameCursorComposer(source, requireTitle = false)) throw ScreenChanged()
-    val sent = withEditorDetails(source) { root ->
-        val live = if (selected) selectedTarget(source,root,target.point) else localBodyTarget(source, root)
-        if (live?.field != field || !field.refresh() || !field.isFocused || root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) != field ||
-            !field.ordinaryBodyField() || !ordinaryTextType(field.inputType) || !field.supportsSetText() ||
-            !field.isShowingHintText && !field.text.isNullOrEmpty() || !bodyPointVisible(source.window, live.point)) return@withEditorDetails false
+    val field = withEditorDetails(source) { root ->
+        val candidate = if (selected) fieldAtCursor(source,root,target) else {
+            localBodyTarget(source, root)?.field?.takeIf { it == target.field && root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) == it }
+        } ?: return@withEditorDetails null
+        if (!candidate.refresh() || !candidate.isFocused || !candidate.ordinaryBodyField() || !candidate.supportsSetText() ||
+            !ordinaryTextType(candidate.inputType) && !(selected && candidate.inputType == InputType.TYPE_NULL && candidate.hasBodyLabel()) ||
+            !candidate.isShowingHintText && !candidate.text.isNullOrEmpty() || !bodyPointVisible(source.window,target.point)) return@withEditorDetails null
         val keyboard = inputMethod?.currentInputEditorInfo
-        if (keyboard?.packageName == source.pkg && keyboard.inputType != InputType.TYPE_NULL && !ordinaryTextType(keyboard.inputType)) return@withEditorDetails false
+        if (keyboard?.packageName == source.pkg && keyboard.inputType != InputType.TYPE_NULL && !ordinaryTextType(keyboard.inputType)) return@withEditorDetails null
         val args = android.os.Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text) }
-        field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
-        true
-    }
-    if (!sent) return false
+        candidate.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+        candidate
+    } ?: return false
     val confirmed = kotlinx.coroutines.withTimeoutOrNull(1800) {
         while (true) {
             val matches = try { withEditorDetails(source) {

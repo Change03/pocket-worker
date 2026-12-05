@@ -6,7 +6,8 @@ export function requestPreview(relay, job, data, now) {
   check(job.operator && job.controlScope === "phone" && job.state === "RUNNING" && turn?.pointer === true &&
     turn.turnId === turnId && Date.parse(turn.expiresAt) > now, 409, "REFRESH_DIRECT_SCREEN");
   const ws = relay.socket(job.deviceId);
-  check(ws && !relay.previews.has(job.deviceId) && now - (job.pointerReceipt?.at || 0) >= 1500, 409, "PREVIEW_BUSY");
+  check(ws,409,"DIRECT_WORKER_UNAVAILABLE");
+  check(!relay.previews.has(job.deviceId) && now - (job.pointerReceipt?.at || 0) >= 1500, 409, "PREVIEW_BUSY");
   const requestId = crypto.randomUUID();
   const previewWait = new Promise(resolve => {
     const finish = response => {

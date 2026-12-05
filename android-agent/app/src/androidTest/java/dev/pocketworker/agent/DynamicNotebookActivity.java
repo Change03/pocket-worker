@@ -256,7 +256,7 @@ public class DynamicNotebookActivity extends Activity {
                     node.removeAction(android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_TEXT);
                 }
             });
-            if ("unlisted-two-paragraphs".equals(variant)) {
+            if ("unlisted-two-paragraphs".equals(variant) || "unlisted-recreated".equals(variant) || "unlisted-redirected".equals(variant)) {
                 otherParagraph = new EditText(this);
                 otherParagraph.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE);
                 otherParagraph.setImportantForAccessibility(android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
@@ -264,6 +264,28 @@ public class DynamicNotebookActivity extends Activity {
                 otherParagraph.setText("기존 문단");
                 content.addView(otherParagraph,new LinearLayout.LayoutParams(-1,150));
                 draftBody.setBackgroundColor(android.graphics.Color.rgb(17,167,97));
+                if ("unlisted-recreated".equals(variant) || "unlisted-redirected".equals(variant)) {
+                    draftBody.setOnTouchListener((field,event) -> {
+                        if (event.getAction() == android.view.MotionEvent.ACTION_UP) {
+                            if ("unlisted-redirected".equals(variant)) {
+                                otherParagraph.requestFocus();
+                            } else {
+                                int index = content.indexOfChild(field);
+                                android.view.ViewGroup.LayoutParams layout = field.getLayoutParams();
+                                content.removeView(field);
+                                draftBody = new EditText(this);
+                                draftBody.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+                                draftBody.setImportantForAccessibility(android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+                                draftBody.setShowSoftInputOnFocus(false);
+                                draftBody.setText("기존 글 ");
+                                content.addView(draftBody,index,layout);
+                                draftBody.requestFocus();
+                                draftBody.setSelection(draftBody.length());
+                            }
+                        }
+                        return true;
+                    });
+                }
             }
             if ("refuse-body".equals(variant)) draftBody.setOnTouchListener((view,event)->{draftTitle.requestFocus();return true;});
             if (variant.equals("unlisted-covered") || variant.equals("unlisted-placeholder")) {

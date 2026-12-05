@@ -379,4 +379,9 @@
     <string name="pointer_hint">Choose the first line on the controller preview and enter the post body there.</string>
     <string name="pointer_focus">Focus the selected position</string>
     <string name="pointer_changed">The selected position changed. Read the current screen and choose it again.</string>
+    <string name="selected_cursor_missing">The tap reached the app, but its keyboard did not focus the chosen paragraph. Read a new picture and select a line inside the body.</string>
+    <string name="selected_keyboard_unsuitable">The keyboard at this position does not accept ordinary post text. Select an editable line inside the body.</string>
+    <string name="direct_resumed">Reconnected. Use the current phone screen to continue.</string>
+    <string name="direct_resume_check">Reconnected. Check whether the last action took effect on the phone before entering text or tapping again.</string>
+    <string name="direct_resume_stopped">The worker stopped this session.</string>
 </resources>

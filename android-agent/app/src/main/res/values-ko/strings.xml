@@ -379,4 +379,9 @@
     <string name="pointer_hint">컨트롤러에서 화면을 열고 본문 첫 줄을 눌러 입력 위치를 선택해 주세요.</string>
     <string name="pointer_focus">선택한 입력 위치 누르기</string>
     <string name="pointer_changed">선택한 위치가 바뀌었어요. 현재 화면을 다시 읽고 위치를 선택해 주세요.</string>
+    <string name="selected_cursor_missing">선택한 위치를 눌렀지만 편집기가 그 문단에 커서를 놓았는지 확인하지 못했어요. 새 화면에서 본문 문단 안쪽을 골라 주세요.</string>
+    <string name="selected_keyboard_unsuitable">선택한 위치의 키보드가 일반 본문 입력을 받지 않아요. 본문의 편집 가능한 글줄을 골라 주세요.</string>
+    <string name="direct_resumed">다시 연결됐어요. 현재 공기계 화면에서 이어서 조작하세요.</string>
+    <string name="direct_resume_check">다시 연결됐어요. 입력하거나 누르기 전에 직전 조작이 공기계에 반영됐는지 현재 화면에서 확인하세요.</string>
+    <string name="direct_resume_stopped">공기계에서 이 세션을 중지했어요.</string>
 </resources>

@@ -49,6 +49,7 @@ class AgentEngine(private val store: SecureStore, private val command: JSONObjec
     }
     fun stopFromWorker() {
         cancelled = true
+        store.put("relay.localStop",id)
         val state = if (takingAction) "OUTCOME_UNKNOWN" else "CANCELLED"
         val frame = packet("REPORT").put("seq",sequence.incrementAndGet()).put("step",step).put("state",state)
             .put("summary",t(R.string.stopped)).put("display_status",t(R.string.stopped))
@@ -205,11 +206,24 @@ class AgentEngine(private val store: SecureStore, private val command: JSONObjec
 
     suspend fun run() {
         val last = JSONObject(store.get("relay.ledger","{}"))
-        if (command.optString("type") != "COMMAND" || last.optString("id") == id) {
+        val kind = command.optString("type")
+        val resuming = kind == "RESUME_DIRECT" && directSession
+        if (resuming && (store.get("relay.localStop") == id || last.optString("id") == id && last.optString("phase") == "done")) {
+            report("CANCELLED",t(R.string.direct_resume_stopped),ack=false)
+            return
+        }
+        if (!resuming && (kind != "COMMAND" || last.optString("id") == id)) {
             val state = if (command.optString("type") == "CANCEL") "CANCELLED" else if (last.optString("phase") in listOf("acting","acted")) "OUTCOME_UNKNOWN" else "FAILED"
             report(state,t(R.string.recover_unknown),ack=false)
             return
         }
+        if (resuming) {
+            val checkPrevious = command.optBoolean("checkLastAction") ||
+                last.optString("id") == id && last.optString("phase") in setOf("acting","acted")
+            directRetryHint = t(if (checkPrevious) R.string.direct_resume_check else R.string.direct_resumed)
+            if (!checkPrevious) lastBodyTurn = command.optString("retryBodyTurnId").takeIf(String::isNotBlank)
+        }
+        var reuseStep = resuming && command.optBoolean("reuseStep") && step > 0
         ledger("observing")
         val model: LLMProvider by lazy {
             val mode = store.get("provider","plan")
@@ -224,14 +238,14 @@ class AgentEngine(private val store: SecureStore, private val command: JSONObjec
         var suggestedApps = emptyMap<String, String>()
         try {
             guard()
-            report("RUNNING",t(R.string.agent_received))
+            if (!resuming) report("RUNNING",t(R.string.agent_received))
             device()?.prepareDisplay(id,end)
-            while (step < 20) {
+            while (step < 20 || reuseStep) {
                 guard()
                 val service = device() ?: error(t(R.string.enable_service))
                 try {
                     service.ensureDisplayReady()
-                    step++
+                    if (reuseStep) reuseStep = false else step++
                     if (scopedDevice !== service) {
                         selectedApps = if (usesPhoneApps) service.selectPhoneApps(id,phoneOperator) else
                             service.selectApps(id, directApp ?: appRequest, continuation = directApp == null && appRequest == goal)

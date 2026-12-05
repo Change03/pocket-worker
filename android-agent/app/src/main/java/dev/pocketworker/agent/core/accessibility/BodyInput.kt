@@ -37,7 +37,8 @@ internal suspend fun AgentAccessibilityService.typeCursorBody(
     var focusRequested = false
     var namedFocus = false
     var tapped = false
-    var titleBeforeTap: EditorInfo? = null
+    var editorBeforeTap: EditorInfo? = null
+    var focusBeforeTap: AccessibilityNodeInfo? = null
     suspend fun nextFromTitle(): Boolean {
         if (rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) != composer.title) return false
         target = locate() ?: return false
@@ -70,12 +71,13 @@ internal suspend fun AgentAccessibilityService.typeCursorBody(
         focusRequested = true
         val found = locate() ?: throw ManualAction(R.string.body_not_ready)
         target = found
-        if (selected && rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) == composer.title) {
-            titleBeforeTap = inputMethod?.currentInputEditorInfo?.takeIf { it.packageName == source.pkg }
+        if (selected) {
+            focusBeforeTap = rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+            editorBeforeTap = inputMethod?.currentInputEditorInfo?.takeIf { it.packageName == source.pkg }
         }
         tapped = true
         tap(found)
-    }, preferFocused = !selected, advance = if (selected) null else ::nextFromTitle, nativeFallback = {
+    }, selectedPoint = selected, preferFocused = !selected, advance = if (selected) null else ::nextFromTitle, nativeFallback = {
         fillFocusedEmptyBody(source, target, text, selected)
     }, verifyLocal = if (selected) ({ target?.let { confirmSelectedBody(source, it, text) } == true }) else null) { root, editor, beforeWrite ->
         val focus = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
@@ -85,12 +87,17 @@ internal suspend fun AgentAccessibilityService.typeCursorBody(
             return@useBodyConnection false
         }
         if (focus?.isPassword == true || editor === titleBinding) return@useBodyConnection false
-        val picked = selected && target?.let { selectedFieldFocused(source,it) } == true
+        val picked = selected && target?.let { selectedFieldFocused(source,it,fieldName) } == true
         if (selected && !picked) {
-            val changedEditor = titleBeforeTap != null && editor !== titleBeforeTap &&
-                (multilineTextType(editor.inputType) || namedBodyEditor(editor.hintText, fieldName))
-            if (target?.field != null || focus?.isInputField() == true || !changedEditor) return@useBodyConnection false
+            val prior = editorBeforeTap
+            val newBinding = tapped && editor !== prior && (prior == null || focusBeforeTap == composer.title ||
+                prior.fieldId != editor.fieldId || prior.inputType != editor.inputType || prior.fieldName != editor.fieldName)
+            val point = target?.point ?: return@useBodyConnection false
+            val hostAtPoint = focus == null || focus != root && !focus.isInputField() && focus.screenBounds().contains(point.x,point.y)
+            if (target?.field != null || !newBinding || !hostAtPoint ||
+                !multilineTextType(editor.inputType) && !namedBodyEditor(editor.hintText,fieldName)) return@useBodyConnection false
         }
+        if (picked && editor === editorBeforeTap && focusBeforeTap?.titleField() == true) return@useBodyConnection false
         namedFocus = picked || namedBodyEditor(null, fieldName) || focus != null &&
             (focus.ordinaryBodyField() && focus.hasBodyLabel() || focus == target?.field && target?.named == true)
         if (beforeWrite) {
@@ -108,12 +115,12 @@ internal suspend fun AgentAccessibilityService.typeCursorBody(
 }
 
 internal fun ManualAction.bodyFocusFailed() = resource in setOf(R.string.body_not_ready, R.string.body_title_active,
-    R.string.body_keyboard_unavailable, R.string.body_field_unconfirmed, R.string.body_covered, R.string.pointer_hint, R.string.pointer_changed)
+    R.string.body_keyboard_unavailable, R.string.body_field_unconfirmed, R.string.selected_cursor_missing, R.string.selected_keyboard_unsuitable, R.string.body_covered, R.string.pointer_hint, R.string.pointer_changed)
 
 @RequiresApi(33)
 private suspend fun AgentAccessibilityService.useBodyConnection(
     source: Observation, text: String, verifyOnly: Boolean, marked: () -> Boolean, activate: suspend () -> Unit,
-    preferFocused: Boolean = false, advance: (suspend () -> Boolean)? = null, nativeFallback: (suspend () -> Boolean)? = null,
+    selectedPoint: Boolean = false, preferFocused: Boolean = false, advance: (suspend () -> Boolean)? = null, nativeFallback: (suspend () -> Boolean)? = null,
     verifyLocal: (() -> Boolean)? = null,
     matchesFocus: (AccessibilityNodeInfo, EditorInfo, Boolean) -> Boolean
 ) {
@@ -134,12 +141,16 @@ private suspend fun AgentAccessibilityService.useBodyConnection(
         val editor = method.currentInputEditorInfo ?: return null
         if (editor.packageName != source.pkg) return null
         if (!matchesFocus(root, editor, beforeWrite)) {
-            failure = if (root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?.titleField() == true) R.string.body_title_active else R.string.body_field_unconfirmed
+            failure = when {
+                root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?.titleField() == true -> R.string.body_title_active
+                selectedPoint -> R.string.selected_cursor_missing
+                else -> R.string.body_field_unconfirmed
+            }
             return null
         }
         if (!ordinaryTextType(editor.inputType) || !bodyEditorInfo(editor.hintText, editor.fieldName) ||
             (!marked() && !multilineTextType(editor.inputType) && !namedBodyEditor(editor.hintText, editor.fieldName))) {
-            failure = R.string.body_field_unconfirmed
+            failure = if (selectedPoint) R.string.selected_keyboard_unsuitable else R.string.body_field_unconfirmed
             return null
         }
         return method.currentInputConnection?.let { editor to it }

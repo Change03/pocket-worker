@@ -74,7 +74,7 @@ class WorkerForegroundService : Service() {
             return START_NOT_STICKY
         }
         startForeground(notificationId,notification(activeStep.value))
-        if (connection?.isActive == true) return START_NOT_STICKY
+        if (connection?.isActive == true) return START_STICKY
         val store = SecureStore(this)
         val device = RelayApi(store).pairedDeviceId()
         if (device.isEmpty() || store.get("worker.pausedFor") == device) {
@@ -104,7 +104,7 @@ class WorkerForegroundService : Service() {
             catch (e: Exception) { log(e.message?.take(160) ?: tr(R.string.session_end)) }
             finally { stopSelf() }
         }
-        return START_NOT_STICKY
+        return START_STICKY
     }
     override fun onDestroy() {
         dev.pocketworker.agent.core.accessibility.AgentAccessibilityService.current?.endSession()
@@ -139,7 +139,7 @@ internal suspend fun runWorkerCommands(frames: ReceiveChannel<String>, create: (
             if (id.isEmpty()) continue
             val engine = routed[id]
             if (engine != null) { engine.receive(message); continue }
-            if (kind !in setOf("COMMAND","RESUME","CANCEL","APPROVAL_DECISION","INPUT_ANSWER")) continue
+            if (kind !in setOf("COMMAND","RESUME","RESUME_DIRECT","CANCEL","APPROVAL_DECISION","INPUT_ANSWER")) continue
             val next = create(message)
             routed[id] = next
             if (ready.trySend(next).isFailure) throw IOException(tr(R.string.buffer_full))

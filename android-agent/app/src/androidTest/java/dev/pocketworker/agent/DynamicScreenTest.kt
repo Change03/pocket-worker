@@ -527,6 +527,19 @@ class DynamicScreenTest {
         service.perform(action,view)
         show("inspect-rich")
         awaitScreen(service,"contents after the chosen mouse point"){ sc->entries(sc).any { it.optString("text")=="성공 | "+text+" | 기존 문단" } }
+        for (layout in listOf("unlisted-recreated","unlisted-redirected")) {
+            show(layout)
+            val (original,title)=awaitRichTitle(service,layout)
+            service.perform(JSONObject().put("type","TYPE").put("nodeId",title).put("text","성공"),original)
+            val point=pick()
+            val result=runCatching { service.perform(service.resolvePointer(view,point),view) }
+            if (layout=="unlisted-recreated") result.getOrThrow()
+            else assertTrue("Redirected focus must not write into the next paragraph",result.exceptionOrNull() is ManualAction)
+            show("inspect-rich")
+            val expected=if(layout=="unlisted-recreated") "기존 글 "+text else ""
+            awaitScreen(service,layout){ sc->entries(sc).any { it.optString("text")=="성공 | "+expected+" | 기존 문단" } }
+            android.util.Log.i("PocketWorkerFixture","Verified pointed field: "+layout)
+        }
         show("unlisted-web-gap")
         val (webView,webTitle)=awaitRichTitle(service,"unlisted-web-gap")
         service.perform(JSONObject().put("type","TYPE").put("nodeId",webTitle).put("text","웹 제목"),webView)
@@ -601,6 +614,50 @@ class DynamicScreenTest {
             show("inspect-rich")
             awaitScreen(service, variant) { sc -> entries(sc).any { it.optString("text") == "원래 제목 | " + if (existing) "기존 본문" else "새 본문" } }
         }
+    }
+
+    @Test fun resumedDirectSessionReadsANewScreenWithoutReplayingText() = fixture { service, show ->
+        show("unlisted-two-paragraphs")
+        service.selectPhoneApps(job,true)
+        val (screen,title)=awaitRichTitle(service,"unlisted-two-paragraphs")
+        service.perform(JSONObject().put("type","TYPE").put("nodeId",title).put("text","이미 쓴 제목"),screen)
+        val store=SecureStore(test.targetContext)
+        val original=store.get("relay.ledger","{}")
+        try {
+            store.put("relay.ledger",JSONObject().put("id",job).put("phase","acting").toString())
+            val oldTurn=UUID.randomUUID().toString()
+            val cmd=JSONObject().put("type","RESUME_DIRECT").put("commandId",job).put("controlScope","phone").put("language","ko")
+                .put("operator",true).put("directSession",true).put("supportsBodyRetry",true).put("reuseStep",true)
+                .put("step",20).put("seq",8).put("checkLastAction",true).put("goal","직접 제어").put("deadline",Instant.now().plusSeconds(60).toString())
+            val frames=kotlinx.coroutines.channels.Channel<String>(16)
+            frames.send(cmd.toString())
+            val reports=mutableListOf<String>()
+            withTimeout(18000) {
+                dev.pocketworker.agent.core.network.runWorkerCommands(frames,{ input ->
+                    AgentEngine(store,input,{ raw ->
+                        val message=JSONObject(raw)
+                        reports+=message.getString("state")
+                        frames.trySend(JSONObject().put("commandId",job).put("type","ACK").put("seq",message.getInt("seq")).toString())
+                        message.optJSONObject("directTurn")?.let { turn ->
+                            assertEquals(20,message.getInt("step"))
+                            assertTrue(message.getString("display_status").contains("직전"))
+                            assertFalse(turn.has("retryBodyTurnId"))
+                            val stale=JSONObject().put("type","TYPE_BODY").put("text","중복")
+                            fun reply(id:String,action:JSONObject) = frames.trySend(JSONObject().put("commandId",job).put("type","DIRECT_ACTION")
+                                .put("turnId",id).put("action",action).toString())
+                            reply(oldTurn,stale)
+                            reply(turn.getString("turnId"),JSONObject().put("type","DONE").put("result","재확인"))
+                        }
+                        true
+                    },{}, { service })
+                }) { engine -> engine.run();frames.close() }
+            }
+            assertEquals(listOf("RUNNING","DONE"),reports)
+            service.selectPhoneApps(job,true)
+            show("inspect-rich")
+            awaitScreen(service,"original draft after reconnect"){ sc->entries(sc).any { it.optString("text")=="이미 쓴 제목 |  | 기존 문단" } }
+            android.util.Log.i("PocketWorkerFixture","Verified same job resumes at step 20 with no replay")
+        } finally { store.put("relay.ledger",original) }
     }
 
     @Test fun directSessionRetainsTheBodyRetryAndWritesOnce() = fixture { service, show ->

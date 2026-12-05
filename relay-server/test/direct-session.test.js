@@ -182,6 +182,85 @@ test("device-code login replaces the old identity and opens only direct phone co
   const stopped=await data(get(endpoint+"/"+own.commandId,external));
   assert.equal(stopped.state,"CANCELLED");assert.equal(stopped.pendingApproval,undefined);
   await frames.return();
+  await t.test("reconnect keeps the same direct session, drops stale positions, and never resends an interrupted edit",async t=>{
+    async function connect(){
+      const sock=new WebSocket(base.replace("http:","ws:")+"/v1/worker/socket",{headers:{...auth(b.access_token),
+        "X-Pocket-Direct":"1","X-Pocket-Phone-Control":"1","X-Pocket-Operator":"1","X-Pocket-Resume":"1"}});
+      const stream=on(sock,"message",{signal:AbortSignal.timeout(22000)});
+      const actions=[];sock.on("message",m=>{const f=JSON.parse(m);if(f.type==="DIRECT_ACTION")actions.push(f);});
+      t.after(()=>{stream.return();sock.terminate();});
+      await once(sock,"open");
+      return {sock,actions,async take(kind){const frame=JSON.parse((await stream.next()).value[0]);assert.equal(frame.type,kind,frame.code);return frame;}};
+    }
+    let peer=await connect();
+    const task=await data(post(endpoint,{...open,requestId:randomUUID()},controller),201);
+    const cmd=await peer.take("COMMAND");
+    const route=endpoint+"/"+task.commandId;
+    const read=()=>data(get(route,controller));
+    async function screen(seq,step,extra={}){
+      const turn={turnId:randomUUID(),inApp:true,currentApp:"Blog",controls:[],text:[],bodyInput:true,pointer:true,...extra};
+      peer.sock.send(JSON.stringify({type:"REPORT",commandId:task.commandId,state:"RUNNING",summary:"Screen",seq,step,directTurn:turn}));
+      await peer.take("ACK");return turn;
+    }
+    async function disconnected(clean){
+      const closed=once(peer.sock,"close");if(clean)peer.sock.close(1000,"renew session");else peer.sock.terminate();await closed;
+      for(let i=0;i<40;i++){
+        const view=await read();
+        if(view.reconnecting){assert.equal(view.state,"RUNNING");assert.equal(view.device_connection,"offline");assert.equal(view.directTurn,undefined);return view;}
+        await sleep(50);
+      }
+      assert.fail("Session did not enter reconnect wait");
+    }
+    const first=await screen(1,1);
+    const body={type:"TYPE_BODY",text:"one paragraph"};
+    await data(post(route+"/actions",{turnId:first.turnId,action:body},controller),202);await peer.take("DIRECT_ACTION");
+    const refused=await screen(2,2,{retryBodyTurnId:first.turnId});
+    const waiting=post(route+"/preview",{turnId:refused.turnId},controller);
+    const ask=await peer.take("PREVIEW_REQUEST");
+    peer.sock.send(JSON.stringify({type:"POINTER_FRAME",commandId:task.commandId,turnId:refused.turnId,requestId:ask.requestId,jpeg:"/9j/4AAQ"}));
+    await data(waiting);
+    assert.equal((await disconnected(true)).check_last_action,undefined);
+    peer=await connect();
+    const resumed=await peer.take("RESUME_DIRECT");
+    assert.equal(resumed.commandId,task.commandId);assert.equal(resumed.deadline,cmd.deadline);assert.equal(resumed.reuseStep,true);
+    assert.equal(resumed.retryBodyTurnId,first.turnId);assert.equal(resumed.seq,2);assert.equal(resumed.step,2);
+    assert.equal(resumed.controlScope,"phone");assert.equal(resumed.operator,true);
+    const newTurn=await screen(3,2,{retryBodyTurnId:first.turnId});
+    const resumedView=await read();
+    assert.equal(resumedView.reconnecting,undefined);assert.equal(resumedView.directTurn.replacesTurnId,refused.turnId);
+    assert.equal((await get(route,external)).status,404);
+    const point={...body,previewId:ask.requestId,x:2000,y:5000};
+    assert.equal((await post(route+"/actions",{turnId:refused.turnId,action:point},controller)).status,409);
+    assert.equal((await post(route+"/actions",{turnId:newTurn.turnId,action:point},controller)).status,409);
+    const writing={turnId:newTurn.turnId,action:body};
+    await data(post(route+"/actions",writing,controller),202);await peer.take("DIRECT_ACTION");
+    assert.equal((await disconnected(false)).check_last_action,true);
+    peer=await connect();
+    const doubtful=await peer.take("RESUME_DIRECT");
+    assert.equal(doubtful.commandId,task.commandId);assert.equal(doubtful.checkLastAction,true);assert.equal(doubtful.reuseStep,false);
+    assert.equal(doubtful.retryBodyTurnId,undefined);
+    const fresh=await screen(4,3);
+    await data(post(route+"/actions",writing,controller),202);
+    assert.equal((await read()).directTurn.turnId,fresh.turnId);
+    assert.equal((await read()).check_last_action,true);
+    assert.deepEqual(peer.actions,[]);
+    await disconnected(true);
+    await data(post(route+"/cancel",{},controller),202);
+    assert.equal((await read()).state,"OUTCOME_UNKNOWN");
+    const last=await connect();
+    const scoped=await data(post("/delegates",{duration:"1h",deviceIds:[b.deviceId],controlScope:"phone",operator:true},admin),201);
+    const actor=auth(scoped.token);
+    const another=await data(post(endpoint,{...open,requestId:randomUUID()},actor),201);
+    assert.notEqual(another.commandId,task.commandId);assert.equal((await last.take("COMMAND")).commandId,another.commandId);
+    last.sock.send(JSON.stringify({type:"REPORT",commandId:another.commandId,state:"RUNNING",seq:1,step:1,summary:"Screen",
+      directTurn:{turnId:randomUUID(),inApp:true,currentApp:"Blog",text:[],controls:[]}}));await last.take("ACK");
+    const joined=await connect();
+    const switched=await joined.take("RESUME_DIRECT");assert.equal(switched.commandId,another.commandId);assert.equal(switched.operator,true);
+    const scopedPath=endpoint+"/"+another.commandId;
+    assert.equal((await get(scopedPath,controller)).status,404);assert.equal((await get(scopedPath,actor)).status,200);
+    const revoked=await fetch(base+"/delegates/"+scoped.id,{method:"DELETE",headers:{Origin:base,...admin}});assert.equal(revoked.status,200);
+    assert.equal((await joined.take("CANCEL")).commandId,another.commandId);assert.equal((await get(scopedPath,actor)).status,401);
+  });
 });
 
 test("cursor input requires a current in-app phone operator turn", async ()=>{

@@ -10,7 +10,7 @@ Control from iPhone, Android, or PC — run native apps on a spare Android phone
 | Personal phone or computer | iOS Safari or its home-screen PWA, an Android browser, or a desktop browser |
 | Optional agent | Pickle, Muse or Operator/dot with a private direct-control link, or a ChatGPT Custom GPT with Actions |
 
-**Already connected?** Install the update over the existing APK on the spare phone. Open the app once and use your existing Pickle link or web controller. [Download the beta 18 APK](https://github.com/Change03/pocket-worker/releases/download/v0.1.0-beta.18/pocket-worker-v0.1.0-beta.18.apk) · [Release notes and checksum](https://github.com/Change03/pocket-worker/releases/tag/v0.1.0-beta.18)
+**Already connected?** Install the update over the existing APK on the spare phone. Open the app once and use your existing Pickle link or web controller. [Download the beta 19 APK](https://github.com/Change03/pocket-worker/releases/download/v0.1.0-beta.19/pocket-worker-v0.1.0-beta.19.apk) · [Release notes and checksum](https://github.com/Change03/pocket-worker/releases/tag/v0.1.0-beta.19)
 
 ## First-time setup in three steps
 
@@ -47,8 +47,10 @@ Try “Open my blog, title the post ‘First test’, write ‘The body is here�
 **When the title is filled but the body is missing (Android 13+).** Ask Pickle to keep the existing title and choose the body position. Pickle and the personal controller use the same controls.
 
 1. Open **Tap the phone screen → Choose post body position** to see a picture of the current app.
-2. Click the first line of the body, then **Type in post body**. The phone checks the chosen location, focuses the editor and enters the text. A draft that stopped before insertion stays in the same browser tab.
+2. Click the first line of the body, check the marker, then select **Type body at selected position**. The phone checks the chosen location, focuses the editor and enters the text. A draft that stopped before insertion stays in the same browser tab.
 3. If the location changed, use **View current phone screen** to get a fresh picture and choose the line again. If the phone already sent the text and could not verify it, check the draft before retrying.
+
+A temporary disconnect keeps the same direct session open until its deadline. On reconnect, use the new phone screen. If an input or tap was in flight, check its result before sending another action. In Pickle, use **Refresh screen status**.
 
 For ordinary app controls choose **Tap an app control** and click the picture. The phone sends the active app picture on request. Relay forwards it without storing pixels in SQLite.
 

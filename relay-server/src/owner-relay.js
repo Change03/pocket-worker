@@ -31,6 +31,7 @@ function status(job, now) {
   if (job.state === "PENDING_INPUT") result.pendingQuestion = job.pending;
   if (job.controlScope==="phone") result.controlScope="phone";
   if (job.operator) result.operator=true;
+  if (job.recovery && job.state==="RUNNING") result.reconnecting=true;
   if (job.reviewer === "delegate") result.reviewer = "delegate";
   if (job.state === "DONE") result.result = job.result;
   if (!TERMINAL.has(job.state)) result.retryAfterSeconds = now - job.updated < 60_000 ? 15 : 60;
@@ -104,7 +105,12 @@ export class OwnerRelay extends DurableObject {
     }
     const waitingForApproval = job.state === "PENDING_APPROVAL" || job.control?.type === "APPROVAL_DECISION";
     job.pending = job.control = null;
-    transition(job, "EXPIRED", phrase(job,"The job or approval expired.","작업 또는 응답 기한이 지났습니다."), row.due);
+    const uncertain=job.recovery && job.checkLastAction;
+    const message=uncertain ? phrase(job,"The session expired. Check the last action on the phone.","작업 기한이 지났어요. 마지막 입력이나 클릭 결과를 공기계에서 확인하세요.") :
+      job.recovery ? phrase(job,"The spare phone did not reconnect before the session expired.","작업 기한 안에 공기계가 다시 연결되지 않았어요.") :
+      phrase(job,"The job or approval expired.","작업 또는 응답 기한이 지났습니다.");
+    delete job.recovery;
+    transition(job, uncertain ? "OUTCOME_UNKNOWN" : "EXPIRED", message, row.due);
     this.write(job);
     this.notifyControllers(job);
     if (waitingForApproval || isDirect(job)) {
@@ -133,8 +139,14 @@ export class OwnerRelay extends DurableObject {
     const ws = this.socket(job.deviceId);
     if (!ws) return;
     let message = job.control;
-    if (!message && job.state === "QUEUED") {
-      message = {type:"COMMAND", goal:job.goal, language:job.language || "en"};
+    const recovery = initial && job.canResume && ws.deserializeAttachment()?.resumeDirect && job.recovery;
+    if (!message && (job.state === "QUEUED" || recovery)) {
+      message = {type:recovery ? "RESUME_DIRECT" : "COMMAND", goal:job.goal, language:job.language || "en"};
+      if (recovery) {
+        message.reuseStep=Boolean(recovery.turnId);
+        message.checkLastAction=Boolean(job.checkLastAction);
+        if (recovery.retryBodyTurnId) message.retryBodyTurnId=recovery.retryBodyTurnId;
+      }
       if (job.directApp) message.directApp=job.directApp;
       if (job.controlScope==="phone") message.controlScope="phone";
       if (job.operator) {message.operator=true;message.supportsBodyRetry=true;message.supportsPointer=true;}
@@ -148,29 +160,49 @@ export class OwnerRelay extends DurableObject {
     }
   }
 
-  stopDirectOnDisconnect(job,now) {
-    const state=job.directInFlight ? "OUTCOME_UNKNOWN" : "FAILED";
-    job.pending=job.control=null;
-    delete job.directInFlight;
-    transition(job,state,phrase(job,"Direct control ended when the worker disconnected.","공기계 연결이 끊겨 직접 조작을 종료했습니다."),now);
-    this.write(job);this.notifyControllers(job);
+  disconnectDirect(job,now,resumeSupported) {
+    if (job.canResume && resumeSupported && ["QUEUED","RUNNING","DEVICE_LOCKED"].includes(job.state) && !job.control && !job.pending) {
+      if (job.recovery) return;
+      job.recovery={turnId:job.directTurn?.turnId || null};
+      if (job.directInFlight) job.checkLastAction=true;
+      if (!job.checkLastAction && job.directTurn?.retryBodyTurnId) job.recovery.retryBodyTurnId=job.directTurn.retryBodyTurnId;
+      delete job.directInFlight;
+      delete job.directTurn;
+      delete job.pointerReceipt;
+      transition(job,"RUNNING",phrase(job,"Waiting for the spare phone to reconnect.","공기계 재연결을 기다리고 있어요. 같은 작업에서 이어집니다."),now);
+    } else {
+      const stopping=job.state==="CANCEL_REQUESTED";
+      const state=job.directInFlight || job.checkLastAction ? "OUTCOME_UNKNOWN" : stopping ? "CANCELLED" : "FAILED";
+      job.pending=job.control=null;
+      delete job.recovery;
+      delete job.directInFlight;
+      transition(job,state,state==="OUTCOME_UNKNOWN" ? phrase(job,"Direct control ended. Check the last action on the phone.","직접 제어가 끝났어요. 마지막 입력이나 클릭 결과를 공기계에서 확인하세요.") : stopping ? phrase(job,"Direct control stopped.","직접 제어를 중지했어요.") :
+        phrase(job,"Direct control ended when the worker disconnected.","공기계 연결이 끊겨 직접 조작을 종료했습니다."),now);
+    }
+    this.write(job);
+    this.notifyControllers(job);
   }
 
-  attach(device, generation, exp, direct, phoneControl, operator) {
+  attach(device, generation, exp, direct, phoneControl, operator, resumeDirect) {
     check(this.one("SELECT id FROM devices WHERE id=? AND generation=?", device, generation), 403, "DEVICE_REVOKED");
     const previous = this.ctx.getWebSockets(device);
     const [client, server] = Object.values(new WebSocketPair());
     this.ctx.acceptWebSocket(server, [device]);
-    server.serializeAttachment({ device, generation, exp, direct, phoneControl:direct && phoneControl, operator:direct && phoneControl && operator, lastActive: Date.now() });
+    server.serializeAttachment({device,generation,exp,direct,phoneControl:direct && phoneControl,operator:direct && phoneControl && operator,
+      resumeDirect:direct && resumeDirect,lastActive:Date.now()});
     for (const old of previous) old.close(4001, "session replaced");
-    const job = this.expire(this.one("SELECT * FROM jobs WHERE active=1 AND device=?", device), Date.now());
-    if (isDirect(job) && job.state!=="QUEUED" && !TERMINAL.has(job.state)) {
-      this.stopDirectOnDisconnect(job,Date.now());
-    } else if (isDirect(job) && (!direct || (job.controlScope==="phone" && !phoneControl) || (job.operator && !operator)) && !TERMINAL.has(job.state)) {
-      job.pending=job.control=null;
-      transition(job,"FAILED",phrase(job,"Update the worker for direct control.","직접 조작을 사용하려면 공기계 앱을 업데이트하세요."),Date.now());
-      this.write(job);this.notifyControllers(job);
-    } else if (job) this.deliver(job, true);
+    const now=Date.now();
+    const job=this.expire(this.one("SELECT * FROM jobs WHERE active=1 AND device=?",device),now);
+    if (job && !TERMINAL.has(job.state)) {
+      if (isDirect(job) && job.control?.type!=="CANCEL") {
+        if (!direct || job.controlScope==="phone" && !phoneControl || job.operator && !operator) {
+          job.pending=job.control=null;
+          transition(job,"FAILED",phrase(job,"Update the worker for direct control.","직접 조작을 사용하려면 공기계 앱을 업데이트하세요."),now);
+          this.write(job);this.notifyControllers(job);
+        } else if (job.state!=="QUEUED") this.disconnectDirect(job,now,resumeDirect);
+      }
+      if (!TERMINAL.has(job.state)) this.deliver(job,true);
+    }
     return new Response(null, { status: 101, webSocket: client });
   }
 
@@ -220,7 +252,11 @@ export class OwnerRelay extends DurableObject {
     }
     const job=this.expire(this.one("SELECT * FROM jobs WHERE id=?",route.id),now);
     check(owns(job) && isDirect(job) && job.directSession,404,"NOT_FOUND");
-    if(route.operation==="read") return json(delegateView(job,now));
+    if(route.operation==="read") {
+      const ws=this.socket(job.deviceId);
+      const last=ws?.deserializeAttachment()?.lastActive;
+      return json({...delegateView(job,now),device_connection:!ws?"offline":last && now-last>=60000?"hibernating":"online"});
+    }
     if(route.operation==="preview") return requestPreview(this,job,data,now);
     if(route.operation==="cancel") {fields(data,[]);return this.cancel(job,now);}
     return submitAction(this,job,data,now);
@@ -265,6 +301,7 @@ export class OwnerRelay extends DurableObject {
     if (delegate?.phone_scope===1 || personalDirect) job.controlScope="phone";
     if (delegate?.phone_operator===1 || personalDirect) job.operator=true;
     if (directSession || job.operator) job.directSession=true;
+    if (job.directSession && worker.deserializeAttachment()?.resumeDirect) job.canResume=true;
     if (personalDirect) job.personalDirect=true;
     if (fromController && delegate) job.controllerDispatch=true;
     if (fromController && executor!=="auto") job.requestedExecutor=executor;
@@ -317,7 +354,8 @@ export class OwnerRelay extends DurableObject {
     if (!TERMINAL.has(job.state) && job.state !== "CANCEL_REQUESTED") {
       job.pending=null;job.control={type:"CANCEL"};
       transition(job,"CANCEL_REQUESTED",phrase(job,"Stop requested.","중지 요청"),now);
-      await this.save(job);this.deliver(job);
+      if (job.recovery && !this.socket(job.deviceId)) this.disconnectDirect(job,now,false);
+      else { await this.save(job);this.deliver(job); }
     }
     return receipt(job);
   }
@@ -365,7 +403,7 @@ export class OwnerRelay extends DurableObject {
           return json({ ok: true });
         }
         if (path === "/v1/controller/mirror" || path === "/v1/worker/mirror") return await attachMirror(this,request,path === "/v1/worker/mirror" ? "worker" : "viewer");
-        if (path === "/v1/worker/socket") return this.attach(request.headers.get("X-Device"), request.headers.get("X-Generation"), Number(request.headers.get("X-Expires")),request.headers.get("X-Pocket-Direct")==="1",request.headers.get("X-Pocket-Phone-Control")==="1",request.headers.get("X-Pocket-Operator")==="1");
+        if (path === "/v1/worker/socket") return this.attach(request.headers.get("X-Device"), request.headers.get("X-Generation"), Number(request.headers.get("X-Expires")),request.headers.get("X-Pocket-Direct")==="1",request.headers.get("X-Pocket-Phone-Control")==="1",request.headers.get("X-Pocket-Operator")==="1",request.headers.get("X-Pocket-Resume")==="1");
         if (path === "/status") {
           const worker = request.headers.get("X-Device");
           const device = worker || scoped;
@@ -520,11 +558,13 @@ export class OwnerRelay extends DurableObject {
           delete job.directInFlight;
           delete job.directTurn;
           if (e.directTurn !== undefined) {
-            check(isDirect(job) && peer.direct && (job.controlScope!=="phone" || peer.phoneControl) && (!job.operator || peer.operator) && e.state==="RUNNING" && e.step>(job.directStep || 0),409,"DIRECT_TURN_UNAVAILABLE");
+            check(isDirect(job) && peer.direct && (job.controlScope!=="phone" || peer.phoneControl) && (!job.operator || peer.operator) && e.state==="RUNNING" && (e.step>(job.directStep || 0) || job.recovery?.turnId && e.step===job.directStep),409,"DIRECT_TURN_UNAVAILABLE");
             const turn=readTurn(e.directTurn,now,job.deadline,job.controlScope==="phone",job.operator===true);
-            check(job.lastDirect?.turnId!==turn.turnId,409,"TURN_ALREADY_USED");
+            check(job.lastDirect?.turnId!==turn.turnId && job.recovery?.turnId!==turn.turnId,409,"TURN_ALREADY_USED");
             if (turn.retryBodyTurnId) check(job.lastDirect?.bodyInput && turn.retryBodyTurnId===job.lastDirect.turnId,409,"INVALID_BODY_RETRY");
+            if (job.recovery?.turnId) turn.replacesTurnId=job.recovery.turnId;
             job.directTurn=turn; job.directStep=e.step;
+            delete job.recovery;
           }
           Object.assign(job, { pending, control: null, result, step: e.step, seq: e.seq });
           transition(job, e.state, summary, now, e.display_status === undefined ? summary : string(e.display_status,180));
@@ -549,7 +589,7 @@ export class OwnerRelay extends DurableObject {
         this.sql.exec("UPDATE devices SET last_active=? WHERE id=? AND generation=?",peer.lastActive || now,peer.device,peer.generation);
         if (peer.direct) {
           const job=this.expire(this.one("SELECT * FROM jobs WHERE active=1 AND device=?",peer.device),now);
-          if(isDirect(job) && !TERMINAL.has(job.state)) this.stopDirectOnDisconnect(job,now);
+          if(isDirect(job) && !TERMINAL.has(job.state)) this.disconnectDirect(job,now,peer.resumeDirect);
         }
       }
     }));
