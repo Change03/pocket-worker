@@ -13,12 +13,13 @@ const nodeId = value => {
 };
 
 export function readTurn(raw, now, deadline, phone=false, operator=false) {
-  fields(raw,phone?["turnId","inApp","controls","text","currentApp","apps","bodyInput","retryBodyTurnId","pointer"]:["turnId","inApp","controls","text"]);
+  fields(raw,phone?["turnId","inApp","controls","text","currentApp","apps","bodyInput","retryBodyTurnId","inspectBodyTurnId","pointer"]:["turnId","inApp","controls","text"]);
   check(typeof raw.inApp==="boolean" && Array.isArray(raw.controls) && raw.controls.length<=32 &&
     Array.isArray(raw.text) && raw.text.length<=8,400,"INVALID_TURN");
   if (raw.pointer!==undefined) check(phone && operator && raw.inApp && raw.pointer===true,400,"INVALID_TURN");
   if (raw.bodyInput!==undefined) check(phone && operator && raw.inApp && raw.bodyInput===true,400,"INVALID_TURN");
   if (raw.retryBodyTurnId!==undefined) check(raw.bodyInput===true && id(raw.retryBodyTurnId)!==raw.turnId,400,"INVALID_TURN");
+  if (raw.inspectBodyTurnId!==undefined) check(raw.pointer===true && raw.retryBodyTurnId===undefined && id(raw.inspectBodyTurnId)!==raw.turnId,400,"INVALID_TURN");
   const controls=raw.controls.map(c=>{
     fields(c,["id","label","kind"]);
     check(c.kind==="tap" || c.kind==="field",400,"INVALID_CONTROL");
@@ -30,7 +31,7 @@ export function readTurn(raw, now, deadline, phone=false, operator=false) {
   if(phone)check(raw.inApp ? typeof raw.currentApp==="string" : raw.currentApp===undefined,400,"INVALID_TURN");
   if(raw.apps!==undefined)check(phone && !raw.inApp && Array.isArray(raw.apps) && raw.apps.length<=24,400,"INVALID_TURN");
   const apps=raw.apps?.map(name=>string(name,80));
-  return {turnId:id(raw.turnId),...(apps?{apps}:{}),inApp:raw.inApp,controls,text,...(raw.pointer?{pointer:true}:{}),...(raw.bodyInput?{bodyInput:true}:{}),...(raw.retryBodyTurnId?{retryBodyTurnId:raw.retryBodyTurnId}:{}),...(phone && raw.inApp?{currentApp:string(raw.currentApp,80)}:{}),expiresAt:new Date(Math.min(now+180000,deadline)).toISOString()};
+  return {turnId:id(raw.turnId),...(apps?{apps}:{}),inApp:raw.inApp,controls,text,...(raw.pointer?{pointer:true}:{}),...(raw.bodyInput?{bodyInput:true}:{}),...(raw.retryBodyTurnId?{retryBodyTurnId:raw.retryBodyTurnId}:{}),...(raw.inspectBodyTurnId?{inspectBodyTurnId:raw.inspectBodyTurnId}:{}),...(phone && raw.inApp?{currentApp:string(raw.currentApp,80)}:{}),expiresAt:new Date(Math.min(now+180000,deadline)).toISOString()};
 }
 
 function readAction(input) {

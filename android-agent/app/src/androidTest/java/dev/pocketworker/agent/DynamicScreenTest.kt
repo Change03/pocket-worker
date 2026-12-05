@@ -490,6 +490,62 @@ class DynamicScreenTest {
         if (failures.isNotEmpty()) throw failures.first().apply { failures.drop(1).forEach(::addSuppressed) }
     }
 
+    private suspend fun pickParagraph(service: AgentAccessibilityService, view: Observation, text: String): JSONObject {
+        return withTimeoutOrNull(7500) {
+            var result: JSONObject? = null
+            while (result == null) {
+                val token=UUID.randomUUID().toString()
+                result=service.preview(view,token)?.let { paragraphAction(it,token,text) }
+                if (result == null) delay(100)
+            }
+            result
+        } ?: error("The fixture paragraph did not appear in the phone picture")
+    }
+
+    private fun paragraphAction(jpeg: String,token: String,text: String): JSONObject? {
+        val bytes=android.util.Base64.decode(jpeg,android.util.Base64.NO_WRAP)
+        val image=android.graphics.BitmapFactory.decodeByteArray(bytes,0,bytes.size)
+        try {
+            val x=image.width/2
+            val row=(0 until image.height).firstOrNull { y->
+                val c=image.getPixel(x,y)
+                android.graphics.Color.green(c)>130 && android.graphics.Color.red(c)<55 && android.graphics.Color.blue(c) in 60..130
+            } ?: return null
+            val y=(row+15).coerceAtMost(image.height-1)
+            return JSONObject().put("type","TYPE_BODY").put("text",text).put("previewId",token)
+                .put("x",x*9999/(image.width-1)).put("y",y*9999/(image.height-1))
+        } finally { image.recycle() }
+    }
+
+    @Test fun selectedParagraphUsesTheKeyboardWhenTheCaretIsNotExposed() = fixture { service, show ->
+        service.selectPhoneApps(job,true)
+        for (layout in listOf("unlisted-proxy-active","unlisted-proxy-moving","unlisted-proxy-from-title","unlisted-proxy-ignore","unlisted-proxy-no-readback")) {
+            show(layout)
+            val (original,title)=awaitRichTitle(service,layout)
+            service.perform(JSONObject().put("type","TYPE").put("nodeId",title).put("text","성공"),original)
+            if (layout!="unlisted-proxy-from-title") {
+                show(if (layout=="unlisted-proxy-moving") "focus-proxy-start" else "focus-unlisted")
+                withTimeout(6000) {
+                    while (service.inputMethod?.currentInputEditorInfo?.let { it.packageName==original.pkg && it.fieldId==android.R.id.edit } != true) delay(70)
+                }
+            }
+            val view=service.observe()
+            val text="이어지는 문단"
+            val point=pickParagraph(service,view,text)
+            val attempt=runCatching { service.perform(service.resolvePointer(view,point),view) }
+            when(layout) {
+                "unlisted-proxy-ignore" -> assertTrue("A tap without a keyboard handoff must not insert text",attempt.exceptionOrNull() is ManualAction)
+                "unlisted-proxy-no-readback" -> assertEquals("A sent edit without readback has an unknown result",
+                    R.string.body_unverified,(attempt.exceptionOrNull() as? ManualAction)?.resource)
+                else -> attempt.getOrThrow()
+            }
+            show("inspect-rich")
+            val stored="성공 | 기존 글 "+if(layout.endsWith("ignore")) "" else text
+            awaitScreen(service,"stored "+layout) { body -> entries(body).any { it.optString("text")==stored } }
+            android.util.Log.i("PocketWorkerFixture","Verified opaque paragraph: "+layout)
+        }
+    }
+
     @Test fun mouseSelectsTheBodyFromPixelsAndRejectsAnOldPicture() = fixture { service, show ->
         service.selectPhoneApps(job,true)
         show("unlisted-two-paragraphs")
@@ -502,19 +558,7 @@ class DynamicScreenTest {
         assertTrue("An unselected paragraph must not be guessed: $ambiguous",ambiguous is ManualAction && ambiguous.bodyFocusFailed())
         suspend fun pick(): JSONObject {
             view=service.observe()
-            val token=UUID.randomUUID().toString()
-            val jpeg=service.preview(view,token) ?: error("Missing active editor picture")
-            val bytes=android.util.Base64.decode(jpeg,android.util.Base64.NO_WRAP)
-            val image=android.graphics.BitmapFactory.decodeByteArray(bytes,0,bytes.size)
-            val x=image.width/2
-            val row=(0 until image.height).first { y->
-                val c=image.getPixel(x,y)
-                android.graphics.Color.green(c)>130 && android.graphics.Color.red(c)<55 && android.graphics.Color.blue(c) in 60..130
-            }
-            val y=(row+15).coerceAtMost(image.height-1)
-            val selected=JSONObject(automatic.toString()).put("previewId",token).put("x",x*9999/(image.width-1)).put("y",y*9999/(image.height-1))
-            image.recycle()
-            return selected
+            return pickParagraph(service,view,text)
         }
         val stale=pick()
         show("repaint-body")
@@ -557,15 +601,25 @@ class DynamicScreenTest {
         } }
         android.util.Log.i("PocketWorkerFixture","Verified visual pointer into unlisted WebView contenteditable")
         show("editor")
-        val page=awaitScreen(service,"standard editor controls",matches=::editorReady)
-        val save=page.nodes.entries.single { it.value.viewIdResourceName=="android:id/button1" }
-        val token=UUID.randomUUID().toString()
-        assertNotNull(service.preview(page,token))
-        val area=requireNotNull(service.pointerFrame).area
-        val bounds=save.value.screenBounds()
-        val press=JSONObject().put("type","POINTER_TAP").put("previewId",token)
-            .put("x",(bounds.centerX()-area.left)*9999/(area.width()-1)).put("y",(bounds.centerY()-area.top)*9999/(area.height()-1))
-        val button=service.resolvePointer(page,press)
+        var page=awaitScreen(service,"standard editor controls",matches=::editorReady)
+        val button=withTimeout(8500) {
+            var resolved: JSONObject? = null
+            while (resolved == null) {
+                page=service.observe()
+                val save=page.nodes.values.single { it.viewIdResourceName=="android:id/button1" }
+                val token=UUID.randomUUID().toString()
+                assertNotNull(service.preview(page,token))
+                val area=requireNotNull(service.pointerFrame).area
+                val bounds=save.screenBounds()
+                val press=JSONObject().put("type","POINTER_TAP").put("previewId",token)
+                    .put("x",(bounds.centerX()-area.left)*9999/(area.width()-1)).put("y",(bounds.centerY()-area.top)*9999/(area.height()-1))
+                try { resolved=service.resolvePointer(page,press) } catch (e: ManualAction) {
+                    if (e.resource != R.string.pointer_changed) throw e
+                    delay(100)
+                }
+            }
+            resolved
+        }
         assertEquals("CLICK",button.getString("type"))
         service.perform(button,page)
         awaitScreen(service,"button invoked from picture"){ sc->entries(sc).any { it.optString("text")=="Draft saved" } }
@@ -614,6 +668,53 @@ class DynamicScreenTest {
             show("inspect-rich")
             awaitScreen(service, variant) { sc -> entries(sc).any { it.optString("text") == "원래 제목 | " + if (existing) "기존 본문" else "새 본문" } }
         }
+    }
+
+    @Test fun operatorCanInspectTheDraftWhenTheEditorDoesNotReadBackText() = fixture { service, show ->
+        val layout="unlisted-proxy-no-readback"
+        show(layout)
+        service.selectPhoneApps(job,true)
+        val (view,title)=awaitRichTitle(service,layout)
+        service.perform(JSONObject().put("type","TYPE").put("nodeId",title).put("text","성공"),view)
+        val value="한 번만"
+        val command=JSONObject().put("type","COMMAND").put("commandId",job).put("goal","초안 작성").put("language","ko")
+            .put("controlScope","phone").put("operator",true).put("directSession",true).put("supportsPointer",true)
+            .put("supportsBodyInspection",true).put("supportsBodyRetry",true).put("deadline",Instant.now().plusSeconds(60).toString())
+        var turns=0
+        var pictures=0
+        var firstTurn=""
+        var state=""
+        lateinit var engine: AgentEngine
+        engine=AgentEngine(SecureStore(test.targetContext),command,{ raw ->
+            val frame=JSONObject(raw)
+            if (frame.getString("type")=="POINTER_FRAME") {
+                assertTrue(frame.getString("jpeg").isNotEmpty())
+                val action=if (++pictures==1) requireNotNull(paragraphAction(frame.getString("jpeg"),frame.getString("requestId"),value))
+                    else JSONObject().put("type","DONE").put("result","초안 확인")
+                engine.receive(JSONObject().put("type","DIRECT_ACTION").put("turnId",frame.getString("turnId")).put("action",action))
+            } else {
+                state=frame.getString("state")
+                assertTrue(frame.optString("summary"),state=="RUNNING" || state=="DONE")
+                engine.receive(JSONObject().put("type","ACK").put("seq",frame.getInt("seq")))
+                frame.optJSONObject("directTurn")?.let { turn ->
+                    val id=turn.getString("turnId")
+                    assertFalse(turn.has("retryBodyTurnId"))
+                    if (++turns==1) firstTurn=id else {
+                        assertEquals(2,turns)
+                        assertEquals(firstTurn,turn.getString("inspectBodyTurnId"))
+                        assertTrue(frame.getString("display_status").contains("한 번"))
+                    }
+                    engine.receive(JSONObject().put("type","PREVIEW_REQUEST").put("commandId",job).put("turnId",id).put("requestId",UUID.randomUUID().toString()))
+                }
+            }
+            true
+        },{}, { service })
+        withTimeout(45000) { engine.run() }
+        assertEquals("DONE",state);assertEquals(2,pictures)
+        service.selectPhoneApps(job,true)
+        show("inspect-rich")
+        awaitScreen(service,"one insertion after visual inspection"){ body->entries(body).any { it.optString("text")=="성공 | 기존 글 "+value } }
+        android.util.Log.i("PocketWorkerFixture","Verified one body submission and visual inspection in the same direct session")
     }
 
     @Test fun resumedDirectSessionReadsANewScreenWithoutReplayingText() = fixture { service, show ->

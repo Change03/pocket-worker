@@ -26,7 +26,8 @@ export function directControls(send,serverNow,readPreview) {
     if(turn)hint="CURRENT_SCREEN · "+(turn.inApp ? turn.currentApp||app : text("Choose an app to open","열 앱을 선택하세요"));
     else if(job)hint=job.display_status||text("Reading the phone screen…","공기계 화면을 읽고 있어요.");
     if(job?.state==="DEVICE_LOCKED") hint+=" "+text("Wake and unlock the spare phone, then refresh its status.", "공기계 화면을 켜고 잠금을 해제한 뒤 상태를 새로고침하세요.");
-    if (job?.check_last_action) hint+=" "+text("Check the phone before repeating the last action. Its outcome is unknown.","직전 입력이나 클릭의 결과를 확인할 수 없어요. 다시 보내기 전에 공기계 화면을 확인하세요.");
+    if (turn?.inspectBodyTurnId && job.display_status) hint=job.display_status;
+    else if (job?.check_last_action) hint+=" "+text("Check the phone before repeating the last action. Its outcome is unknown.","직전 입력이나 클릭의 결과를 확인할 수 없어요. 다시 보내기 전에 공기계 화면을 확인하세요.");
     document.getElementById("screen-state").textContent=hint;
     const key=turn?turn.turnId+document.documentElement.lang:null;
     if (rendered!==key) {
@@ -110,7 +111,7 @@ export function directControls(send,serverNow,readPreview) {
             if(pendingBody) input.value=pendingBody.text;
             input.oninput=()=>{pendingBody=input.value?{job:job.commandId,turn:turn.turnId,app:turn.currentApp,text:input.value}:null;};
             const hint=document.createElement("p");
-            hint.textContent=turn.retryBodyTurnId && job.display_status ? job.display_status : text("Pocket Worker focuses the body and types at its cursor.","공기계가 본문에 커서를 놓고 그 위치에 입력해요.");
+            hint.textContent=(turn.retryBodyTurnId || turn.inspectBodyTurnId) && job.display_status ? job.display_status : text("Pocket Worker focuses the body and types at its cursor.","공기계가 본문에 커서를 놓고 그 위치에 입력해요.");
             bodyHint=hint;box.append(hint);
             submitBody=()=>{
               if(locked)return;

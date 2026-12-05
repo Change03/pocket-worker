@@ -149,7 +149,7 @@ export class OwnerRelay extends DurableObject {
       }
       if (job.directApp) message.directApp=job.directApp;
       if (job.controlScope==="phone") message.controlScope="phone";
-      if (job.operator) {message.operator=true;message.supportsBodyRetry=true;message.supportsPointer=true;}
+      if (job.operator) {message.operator=true;message.supportsBodyRetry=true;message.supportsPointer=true;message.supportsBodyInspection=true;}
       if (job.directSession) message.directSession=true;
       if (!job.delegateId && !isDirect(job) && ws.deserializeAttachment()?.phoneControl) message.appSelection="automatic";
     }
@@ -555,6 +555,7 @@ export class OwnerRelay extends DurableObject {
           }
           if (e.state === "DONE") result = string(e.result, 4000);
           else check(e.result === undefined, 400, "UNEXPECTED_RESULT");
+          const bodyInFlight=job.directInFlight && job.lastDirect?.bodyInput;
           delete job.directInFlight;
           delete job.directTurn;
           if (e.directTurn !== undefined) {
@@ -562,6 +563,10 @@ export class OwnerRelay extends DurableObject {
             const turn=readTurn(e.directTurn,now,job.deadline,job.controlScope==="phone",job.operator===true);
             check(job.lastDirect?.turnId!==turn.turnId && job.recovery?.turnId!==turn.turnId,409,"TURN_ALREADY_USED");
             if (turn.retryBodyTurnId) check(job.lastDirect?.bodyInput && turn.retryBodyTurnId===job.lastDirect.turnId,409,"INVALID_BODY_RETRY");
+            if (turn.inspectBodyTurnId) {
+              check(job.directSession && bodyInFlight && turn.inspectBodyTurnId===job.lastDirect.turnId,409,"INVALID_BODY_INSPECTION");
+              job.checkLastAction=true;
+            }
             if (job.recovery?.turnId) turn.replacesTurnId=job.recovery.turnId;
             job.directTurn=turn; job.directStep=e.step;
             delete job.recovery;

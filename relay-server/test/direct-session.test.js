@@ -105,7 +105,7 @@ test("device-code login replaces the old identity and opens only direct phone co
   report(prior.commandId,"CANCELLED",2);await take("ACK");
   const job=await data(post(endpoint,open,controller),201), path=endpoint+"/"+job.commandId;
   const command=await take("COMMAND");
-  assert.equal(command.directSession,true);assert.equal(command.controlScope,"phone");assert.equal(command.operator,true);assert.equal(command.supportsBodyRetry,true);
+  assert.equal(command.directSession,true);assert.equal(command.controlScope,"phone");assert.equal(command.operator,true);assert.equal(command.supportsBodyRetry,true);assert.equal(command.supportsBodyInspection,true);
   assert.equal((await data(post(endpoint,open,controller))).commandId,job.commandId);
   assert.equal((await data(post(endpoint,{...open,requestId:randomUUID()},controller))).commandId,job.commandId);
   assert.equal((await get(path,first)).status,404);
@@ -163,7 +163,20 @@ test("device-code login replaces the old identity and opens only direct phone co
   const retryAction={turnId:retry.turnId,action};
   await data(post(path+"/actions",retryAction,controller),202);assert.deepEqual((await take("DIRECT_ACTION")).action,action);
   await data(post(path+"/actions",retryAction,controller),202);
-  report(job.commandId,"DONE",4,{result:"Registered"});await take("ACK");
+  const inspect={turnId:randomUUID(),inApp:true,currentApp:"Blog",controls:[],text:[],bodyInput:true,pointer:true};
+  report(job.commandId,"RUNNING",4,{directTurn:{...inspect,inspectBodyTurnId:randomUUID()}});
+  assert.equal((await take("ERROR")).code,"INVALID_BODY_INSPECTION");
+  report(job.commandId,"RUNNING",4,{directTurn:{...inspect,inspectBodyTurnId:retry.turnId}});await take("ACK");
+  const reviewed=await data(get(path,controller));
+  assert.equal(reviewed.state,"RUNNING");assert.equal(reviewed.check_last_action,true);
+  assert.equal(reviewed.directTurn.inspectBodyTurnId,retry.turnId);assert.equal(reviewed.directTurn.retryBodyTurnId,undefined);
+  await data(post(path+"/actions",retryAction,controller),202);
+  await sleep(1550);
+  const verifyPicture=post(path+"/preview",{turnId:inspect.turnId},controller);
+  const verifyAsk=await take("PREVIEW_REQUEST");
+  ws.send(JSON.stringify({type:"POINTER_FRAME",commandId:job.commandId,turnId:inspect.turnId,requestId:verifyAsk.requestId,jpeg:"/9j/4AAQ"}));
+  assert.equal((await data(verifyPicture)).previewId,verifyAsk.requestId);
+  report(job.commandId,"DONE",5,{result:"Registered"});await take("ACK");
   assert.equal((await data(get(path,controller))).result,"Registered");
 
   const limited=await data(post("/delegates",{duration:"1h",deviceIds:[b.deviceId]},admin),201);

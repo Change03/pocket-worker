@@ -1,23 +1,29 @@
 package dev.pocketworker.agent.core.accessibility
 
 import android.accessibilityservice.AccessibilityServiceInfo
+import android.content.res.Resources
 import android.graphics.Point
 import android.graphics.Rect
 import android.text.InputType
 import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityWindowInfo
 import androidx.annotation.RequiresApi
 import dev.pocketworker.agent.R
 
-internal data class BodyFocusTarget(val point: Point, val field: AccessibilityNodeInfo? = null, val named: Boolean = false, val surface: AccessibilityNodeInfo? = null)
+internal data class BodyFocusTarget(val point: Point, val field: AccessibilityNodeInfo? = null, val named: Boolean = false, val surface: AccessibilityNodeInfo? = null,
+    val otherFieldVisible: Boolean = false)
 
 private data class VisibleNode(val path: String, val node: AccessibilityNodeInfo, val area: Rect)
 private val otherField = Regex("""검색|댓글|태그|캡션|주소|링크|search|comment|caption|tags?|url|link""", RegexOption.IGNORE_CASE)
+
+internal fun ordinaryBodyMetadata(value: CharSequence?) =
+    value == null || bodyEditorInfo(value,null) && !otherField.containsMatchIn(value)
 
 internal fun AccessibilityNodeInfo.ordinaryBodyField(): Boolean {
     val type = inputType
     val metadata = listOf(hintText, viewIdResourceName?.substringAfterLast('/'), contentDescription?.takeUnless { it == text })
     return isEnabled && isInputField() && !titleField() && (type == InputType.TYPE_NULL || ordinaryTextType(type)) &&
-        metadata.all { it == null || bodyEditorInfo(it, null) && !otherField.containsMatchIn(it) }
+        metadata.all(::ordinaryBodyMetadata)
 }
 
 internal fun ordinaryTextType(input: Int) = input and InputType.TYPE_MASK_CLASS == InputType.TYPE_CLASS_TEXT &&
@@ -98,17 +104,21 @@ private fun <T> AgentAccessibilityService.withEditorDetails(view: Observation, r
     }
 }
 
+private fun Rect.tinyEditor() = minOf(width(),height()) <= 4 * Resources.getSystem().displayMetrics.density
+
 private fun selectedTarget(view: Observation, root: AccessibilityNodeInfo, point: Point): BodyFocusTarget {
     val title = view.cursorBody?.title ?: throw ScreenChanged()
     val screen = root.screenBounds()
     if (!screen.contains(point.x,point.y) || point.y <= title.screenBounds().bottom) throw ManualAction(R.string.pointer_hint)
     val hits = ArrayList<VisibleNode>()
+    var otherFieldVisible = false
     var visited = 0
     fun walk(node: AccessibilityNodeInfo, path: String, depth: Int) {
         if (++visited > 900 || depth > 36) throw ManualAction(R.string.pointer_changed)
         if (node.packageName?.toString()!=view.pkg || !node.isVisibleToUser) return
         val area=node.screenBounds()
         if (area.contains(point.x,point.y)) hits.add(VisibleNode(path,node,area))
+        else if (node != title && !area.tinyEditor() && Rect.intersects(area,screen) && (node.isInputField() || node.isPassword)) otherFieldVisible = true
         for (i in 0 until node.childCount) node.getChild(i)?.let { walk(it,"$path.$i",depth+1) }
     }
     walk(root,"r",0)
@@ -126,7 +136,7 @@ private fun selectedTarget(view: Observation, root: AccessibilityNodeInfo, point
     val field=deepest(fields)
     val surface=deepest(hits.filter { it.node.isEditorSurface() })
     if (field==null && surface==null && hits.any { it.node.text?.isNotBlank()==true && !it.node.hasBodyLabel() }) throw ManualAction(R.string.pointer_hint)
-    return BodyFocusTarget(point,field,hits.any { it.node.hasBodyLabel() },surface)
+    return BodyFocusTarget(point,field,hits.any { it.node.hasBodyLabel() },surface,otherFieldVisible)
 }
 
 @RequiresApi(33)
@@ -136,12 +146,16 @@ internal fun AgentAccessibilityService.selectedBodyTarget(view: Observation, poi
 private fun AccessibilityNodeInfo.under(parent: AccessibilityNodeInfo) =
     generateSequence(this) { it.parent }.take(40).any { it == parent }
 
-private fun fieldAtCursor(view: Observation, root: AccessibilityNodeInfo, target: BodyFocusTarget, editorId: String? = null): AccessibilityNodeInfo? {
+private fun liveBodyTarget(view: Observation, root: AccessibilityNodeInfo, target: BodyFocusTarget) =
+    try { selectedTarget(view,root,target.point) } catch (_: ManualAction) { null }
+
+private fun fieldAtCursor(view: Observation, root: AccessibilityNodeInfo, target: BodyFocusTarget, editorId: String? = null,
+    hit: () -> BodyFocusTarget? = { liveBodyTarget(view,root,target) }): AccessibilityNodeInfo? {
     val focus = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
     if (focus?.isPassword == true || focus?.titleField() == true || focus?.isInputField() == true && !focus.ordinaryBodyField()) return null
     val original = target.field
     if (original != null && focus != null && focus.ordinaryBodyField() && focus.under(original)) return focus
-    val live = try { selectedTarget(view,root,target.point) } catch (_: ManualAction) { null }
+    val live = hit()
     val atPoint = live?.field
     val boundAtPoint = editorId != null && atPoint?.viewIdResourceName == editorId &&
         root.findAccessibilityNodeInfosByViewId(editorId).filter { it.isVisibleToUser && it.isInputField() }.singleOrNull() == atPoint
@@ -155,14 +169,38 @@ private fun fieldAtCursor(view: Observation, root: AccessibilityNodeInfo, target
 }
 
 @RequiresApi(33)
-internal fun AgentAccessibilityService.selectedFieldFocused(view: Observation, target: BodyFocusTarget, editorId: String?): Boolean =
-    withEditorDetails(view) { root -> fieldAtCursor(view,root,target,editorId) != null }
+internal fun AgentAccessibilityService.pointFocus(view: Observation, target: BodyFocusTarget, editorId: String?): PointFocus =
+    withEditorDetails(view) { root ->
+        val live by lazy(LazyThreadSafetyMode.NONE) { liveBodyTarget(view,root,target) }
+        if (fieldAtCursor(view,root,target,editorId) { live } != null) return@withEditorDetails PointFocus.FIELD
+        if (target.otherFieldVisible || live?.otherFieldVisible == true) return@withEditorDetails PointFocus.CONFLICT
+        if (live == null) {
+            val p = target.point
+            val resizedForIme = !root.screenBounds().contains(p.x,p.y) && windows.any { win ->
+                win.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD && Rect().also(win::getBoundsInScreen).contains(p.x,p.y)
+            }
+            if (!resizedForIme) return@withEditorDetails PointFocus.CONFLICT
+        }
+        val focus = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: return@withEditorDetails PointFocus.HOST
+        if (focus == view.cursorBody?.title || focus.titleField() || focus.isPassword || focus.isCheckable ||
+            !ordinaryBodyMetadata(focus.hintText) || !ordinaryBodyMetadata(focus.viewIdResourceName?.substringAfterLast('/'))) return@withEditorDetails PointFocus.CONFLICT
+        val bounds = focus.screenBounds()
+        val hidden = !focus.isVisibleToUser || bounds.tinyEditor() || !Rect.intersects(bounds,root.screenBounds())
+        if (focus.isInputField() && (!focus.ordinaryBodyField() || !hidden)) return@withEditorDetails PointFocus.CONFLICT
+        if (focus == root || hidden || !focus.isInputField() && bounds.contains(target.point.x,target.point.y)) {
+            if (target.surface != null && focus != target.surface && focus.under(target.surface) && hidden) PointFocus.EDITOR_PROXY else PointFocus.HOST
+        } else PointFocus.CONFLICT
+    }
+
+internal enum class PointFocus { FIELD, EDITOR_PROXY, HOST, CONFLICT }
 
 @RequiresApi(33)
-internal fun AgentAccessibilityService.confirmSelectedBody(view: Observation, target: BodyFocusTarget, text: String): Boolean {
+internal fun AgentAccessibilityService.confirmSelectedBody(view: Observation, target: BodyFocusTarget, text: String, keyboardVerified: Boolean): Boolean {
     if (!observe().sameCursorComposer(view, requireTitle = false)) return false
     return withEditorDetails(view) { root ->
-        val field = fieldAtCursor(view,root,target) ?: return@withEditorDetails false
+        val field = fieldAtCursor(view,root,target) ?: root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?.takeIf {
+            keyboardVerified && it.ordinaryBodyField() && (!it.isVisibleToUser || it.screenBounds().tinyEditor() || !Rect.intersects(it.screenBounds(),root.screenBounds()))
+        } ?: return@withEditorDetails false
         if (!field.ordinaryBodyField() || field.isShowingHintText) return@withEditorDetails false
         val value = field.text?.toString() ?: return@withEditorDetails false
         val end = field.textSelectionEnd

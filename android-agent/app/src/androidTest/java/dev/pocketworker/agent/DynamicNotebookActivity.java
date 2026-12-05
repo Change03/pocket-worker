@@ -90,7 +90,10 @@ public class DynamicNotebookActivity extends Activity {
         String change = intent.getStringExtra("change");
         if ("web-body".equals(change) || "delayed-web-body".equals(change) || "opaque-body".equals(change) || "native-body".equals(change) || "refuse-body".equals(change)) showRichEditor(change);
         if (change != null && change.startsWith("unlisted-")) showRichEditor(change);
-        if ("focus-unlisted".equals(change) && draftBody != null) draftBody.requestFocus();
+        if (("focus-unlisted".equals(change) || "focus-proxy-start".equals(change)) && draftBody != null) {
+            draftBody.requestFocus();
+            if ("focus-proxy-start".equals(change)) draftBody.setSelection(0);
+        }
         if ("scroll-to-cursor".equals(change)) { draftBody.requestFocus(); draftTitle.setVisibility(android.view.View.GONE); }
         if ("activate-rich-web".equals(change) && webBody != null) {
             activateRichBody(webBody, 30);
@@ -187,6 +190,12 @@ public class DynamicNotebookActivity extends Activity {
         draftTitle.setId(dev.pocketworker.agent.test.R.id.document_title);
         content.addView(draftTitle);
         draftTitle.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
+        if (variant.equals("unlisted-proxy-moving")) draftTitle.setAccessibilityDelegate(new android.view.View.AccessibilityDelegate() {
+            @Override public boolean performAccessibilityAction(android.view.View host,int action,android.os.Bundle arguments) {
+                if (action == android.view.accessibility.AccessibilityNodeInfo.ACTION_FOCUS) return false;
+                return super.performAccessibilityAction(host,action,arguments);
+            }
+        });
         if ("unlisted-next".equals(variant)) {
             draftTitle.setShowSoftInputOnFocus(true);
             draftTitle.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_NEXT);
@@ -216,7 +225,22 @@ public class DynamicNotebookActivity extends Activity {
             webBody.loadDataWithBaseURL("https://fixture.invalid/", "<meta name='viewport' content='width=device-width'><div id='article' "+attrs+" style='"+bodyStyle+"'> </div>","text/html","utf-8",null);
             content.addView(webBody,new LinearLayout.LayoutParams(-1,240));
         } else {
-            if (variant.startsWith("unlisted-no-ime")) {
+            if (variant.equals("unlisted-proxy-no-readback")) {
+                draftBody = new EditText(this) {
+                    @Override public android.view.inputmethod.InputConnection onCreateInputConnection(android.view.inputmethod.EditorInfo out) {
+                        android.view.inputmethod.InputConnection connection = super.onCreateInputConnection(out);
+                        return connection == null ? null : new android.view.inputmethod.InputConnectionWrapper(connection,false) {
+                            @Override public android.view.inputmethod.SurroundingText getSurroundingText(int before, int after, int flags) { return null; }
+                        };
+                    }
+                };
+                draftBody.setAccessibilityDelegate(new android.view.View.AccessibilityDelegate(){
+                    @Override public void onInitializeAccessibilityNodeInfo(android.view.View host,android.view.accessibility.AccessibilityNodeInfo node){
+                        super.onInitializeAccessibilityNodeInfo(host,node);
+                        node.setText(null);
+                    }
+                });
+            } else if (variant.startsWith("unlisted-no-ime")) {
                 draftBody = new EditText(this) {
                     @Override public android.view.inputmethod.InputConnection onCreateInputConnection(android.view.inputmethod.EditorInfo out) { return null; }
                 };
@@ -288,7 +312,26 @@ public class DynamicNotebookActivity extends Activity {
                 }
             }
             if ("refuse-body".equals(variant)) draftBody.setOnTouchListener((view,event)->{draftTitle.requestFocus();return true;});
-            if (variant.equals("unlisted-covered") || variant.equals("unlisted-placeholder")) {
+            if (variant.startsWith("unlisted-proxy-")) {
+                draftBody.setId(android.R.id.edit);
+                draftBody.setImportantForAccessibility(android.view.View.IMPORTANT_FOR_ACCESSIBILITY_YES);
+                draftBody.setInputType(android.text.InputType.TYPE_CLASS_TEXT);
+                draftBody.setText("기존 글 ");
+                draftBody.setSelection(draftBody.length());
+                FrameLayout drawing = new FrameLayout(this);
+                android.view.View surface = new android.view.View(this);
+                surface.setBackgroundColor(android.graphics.Color.rgb(17,167,97));
+                surface.setOnTouchListener((v,event) -> {
+                    if (event.getAction() == android.view.MotionEvent.ACTION_UP && !variant.equals("unlisted-proxy-ignore")) {
+                        draftBody.requestFocus();
+                        draftBody.setSelection(draftBody.length());
+                    }
+                    return true;
+                });
+                drawing.addView(surface,new FrameLayout.LayoutParams(-1,-1));
+                drawing.addView(draftBody,new FrameLayout.LayoutParams(2,2));
+                content.addView(drawing,new LinearLayout.LayoutParams(-1,240));
+            } else if (variant.equals("unlisted-covered") || variant.equals("unlisted-placeholder")) {
                 FrameLayout layer = new FrameLayout(this);
                 layer.addView(draftBody, new FrameLayout.LayoutParams(-1,-1));
                 if (variant.equals("unlisted-covered")) {

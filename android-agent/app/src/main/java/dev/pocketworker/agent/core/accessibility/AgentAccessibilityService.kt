@@ -488,12 +488,11 @@ class AgentAccessibilityService : AccessibilityService(), AgentDevice {
             }
             "FOCUS_BODY", "TYPE_BODY" -> {
                 if (!phoneOperator || Build.VERSION.SDK_INT < 33 || !currentView.sameCursorComposer(o, true)) changed()
-                val point = if (live.has("previewId")) checkedPreviewPoint(currentView,live) else null
                 if (type == "FOCUS_BODY") {
-                    val target = selectedBodyTarget(currentView,requireNotNull(point))
+                    val target = selectedBodyTarget(currentView,checkedPreviewPoint(currentView,live))
                     if (!bodyPointVisible(currentView.window,target.point)) throw ManualAction(R.string.body_covered)
                     gesture(Path().apply { moveTo(target.point.x.toFloat(),target.point.y.toFloat()) },75)
-                } else enterCursorBody(currentView,live.getString("text"),point)
+                } else enterCursorBody(currentView,live.getString("text"),live.takeIf { it.has("previewId") })
             }
             "TYPE" -> {
                 val requestedId=intendedNodeId(live,currentView) ?: changed()
@@ -577,13 +576,16 @@ class AgentAccessibilityService : AccessibilityService(), AgentDevice {
     }
 
     @androidx.annotation.RequiresApi(33)
-    private suspend fun enterCursorBody(source: Observation, text: String, point: Point? = null) {
+    private suspend fun enterCursorBody(source: Observation, text: String, picture: JSONObject? = null) {
+        val point = picture?.let { checkedPreviewPoint(source,it) }
         typeCursorBody(source, text, selected=point!=null, locate = {
             val latest = observe()
             if (!phoneOperator || !latest.sameCursorComposer(source, true)) throw ScreenChanged()
             val target = if (point!=null) selectedBodyTarget(latest,point) else detailedBodyTarget(latest) ?: latest.cursorBody?.point?.let { BodyFocusTarget(it) }
             if (target != null && !bodyPointVisible(latest.window, target.point)) throw ManualAction(R.string.body_covered)
             target
+        }, recheckPoint = {
+            if (picture == null || checkedPreviewPoint(observe(),picture) != point) throw ManualAction(R.string.pointer_changed)
         }, tap = { target ->
             gesture(Path().apply { moveTo(target.point.x.toFloat(), target.point.y.toFloat()) }, 75)
         })

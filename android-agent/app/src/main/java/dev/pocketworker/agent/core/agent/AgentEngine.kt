@@ -42,6 +42,7 @@ class AgentEngine(private val store: SecureStore, private val command: JSONObjec
     private val answers = ArrayDeque<String>()
     private var directRetryHint: String? = null
     private var lastBodyTurn: String? = null
+    private var inspectBodyTurn: String? = null
 
     fun receive(message: JSONObject) {
         if (message.optString("type") == "CANCEL" || message.optString("decision") == "DENY") cancelled = true
@@ -108,6 +109,11 @@ class AgentEngine(private val store: SecureStore, private val command: JSONObjec
         if (pointer) screen.put("pointer",true)
         if (directRetryHint != null && command.optBoolean("supportsBodyRetry") && screen.optBoolean("bodyInput")) {
             lastBodyTurn?.let { screen.put("retryBodyTurnId", it) }
+        }
+        inspectBodyTurn?.let {
+            if (!pointer) throw ManualAction(R.string.body_unverified)
+            screen.put("inspectBodyTurnId",it)
+            inspectBodyTurn = null
         }
         directRetryHint = null
         report("RUNNING",status,directTurn=screen)
@@ -202,6 +208,38 @@ class AgentEngine(private val store: SecureStore, private val command: JSONObjec
         report(if (confirmed) "DONE" else "OUTCOME_UNKNOWN", message, result = message.takeIf { confirmed })
         if (confirmed) ledger("done")
         takingAction = false
+    }
+
+    private suspend fun handleManualAction(e: ManualAction): Boolean {
+        if (e.resource == R.string.body_unverified && lastBodyTurn != null && step < 20 &&
+            directSession && phoneOperator && command.optBoolean("supportsBodyInspection") && command.optBoolean("supportsPointer")) {
+            inspectBodyTurn = lastBodyTurn
+            lastBodyTurn = null
+            takingAction = false
+            ledger("acted")
+            directRetryHint = t(R.string.inspect_sent_body)
+            return true
+        }
+        if (e.resource == R.string.body_unverified || e.resource == R.string.text_unconfirmed) {
+            report("OUTCOME_UNKNOWN",t(e.resource))
+            ledger("done")
+            return false
+        }
+        if (isDirect && e.bodyFocusFailed()) {
+            takingAction = false
+            ledger("observing")
+            directRetryHint = t(e.resource)
+        } else if (isDirect && e.resource in setOf(R.string.missing_item,R.string.unknown_target,
+                R.string.unlabelled,R.string.no_target,R.string.no_field,R.string.wrong_screen)) {
+            takingAction=false
+            ledger("observing")
+            report("RUNNING",t(R.string.direct_changed))
+        } else if (directSession) {
+            report("CANCELLED",t(R.string.direct_local_reason,t(e.resource)))
+            ledger("done")
+            return false
+        } else ask(t(e.resource), operatorMayAnswer = e.resource == R.string.gesture_interrupted)
+        return true
     }
 
     suspend fun run() {
@@ -371,25 +409,7 @@ class AgentEngine(private val store: SecureStore, private val command: JSONObjec
                     while (store.get("plan.profile") == old) { guard(); delay(2000) }
                     report("RUNNING",t(R.string.reauth_ok))
                 } catch (e: ManualAction) {
-                    if (e.resource == R.string.body_unverified || e.resource == R.string.text_unconfirmed) {
-                        report("OUTCOME_UNKNOWN",t(e.resource))
-                        ledger("done")
-                        return
-                    }
-                    if (isDirect && e.bodyFocusFailed()) {
-                        takingAction = false
-                        ledger("observing")
-                        directRetryHint = t(e.resource)
-                    } else if (isDirect && e.resource in setOf(R.string.missing_item,R.string.unknown_target,
-                            R.string.unlabelled,R.string.no_target,R.string.no_field,R.string.wrong_screen)) {
-                        takingAction=false
-                        ledger("observing")
-                        report("RUNNING",t(R.string.direct_changed))
-                    } else if (directSession) {
-                        report("CANCELLED",t(R.string.direct_local_reason,t(e.resource)))
-                        ledger("done")
-                        return
-                    } else ask(t(e.resource), operatorMayAnswer = e.resource == R.string.gesture_interrupted)
+                    if (!handleManualAction(e)) return
                 }
             }
             report("FAILED",t(R.string.step_limit))
