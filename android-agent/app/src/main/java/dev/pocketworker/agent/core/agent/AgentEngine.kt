@@ -61,8 +61,13 @@ class AgentEngine(private val store: SecureStore, private val command: JSONObjec
         check(System.currentTimeMillis() < end) { t(R.string.job_timeout) }
     }
 
-    private suspend fun waitFor(type: String, max: Long, screenCheck: (suspend () -> Unit)? = null, match: (JSONObject) -> Boolean): JSONObject {
+    private suspend fun waitFor(type: String, max: Long, screenCheck: (suspend () -> Unit)? = null, onPreview: (suspend (JSONObject) -> Unit)? = null, match: (JSONObject) -> Boolean): JSONObject {
         return withTimeout(minOf(max,(end-System.currentTimeMillis()).coerceAtLeast(1))) {
+            if (onPreview != null) {
+                val queued = held.filter { it.optString("type")=="PREVIEW_REQUEST" }
+                held.removeAll(queued.toSet())
+                for (request in queued) onPreview(request)
+            }
             val index = held.indexOfFirst { it.optString("type") == type && match(it) }
             if (index >= 0) return@withTimeout held.removeAt(index)
             var result: JSONObject? = null
@@ -73,7 +78,8 @@ class AgentEngine(private val store: SecureStore, private val command: JSONObjec
                 guard()
                 require(v.optString("type") != "ERROR") { v.optString("code",t(R.string.relay_error)) }
                 if (v.optString("type") == type && match(v)) result = v
-                else if (v.optString("type") in listOf("APPROVAL_DECISION","INPUT_ANSWER","DIRECT_ACTION") && held.size < 4) held.add(v)
+                else if (v.optString("type")=="PREVIEW_REQUEST" && onPreview!=null) onPreview(v)
+                else if (v.optString("type") in listOf("APPROVAL_DECISION","INPUT_ANSWER","DIRECT_ACTION","PREVIEW_REQUEST") && held.size < 4) held.add(v)
             }
             result
         }
@@ -92,22 +98,48 @@ class AgentEngine(private val store: SecureStore, private val command: JSONObjec
     }
 
     private suspend fun nextDirect(service: AgentDevice, view: Observation, apps: Map<String, String>): JSONObject {
-        val turn = DirectTurn(view, if (phoneControl) null else apps.keys.single(), apps.takeIf { phoneControl })
+        val canPoint = directSession && phoneOperator && command.optBoolean("supportsPointer") && service.pointerAvailable(view)
+        val turn = DirectTurn(view, if (phoneControl) null else apps.keys.single(), apps.takeIf { phoneControl }, pointAtBody = canPoint)
         val until = android.os.SystemClock.elapsedRealtime()+180_000
         val status = directRetryHint ?: t(R.string.direct_ready,directApp ?: apps[view.pkg] ?: t(R.string.direct_phone))
         val screen = turn.packet()
+        val pointer = canPoint && screen.optBoolean("inApp")
+        if (pointer) screen.put("pointer",true)
         if (directRetryHint != null && command.optBoolean("supportsBodyRetry") && screen.optBoolean("bodyInput")) {
             lastBodyTurn?.let { screen.put("retryBodyTurnId", it) }
         }
         directRetryHint = null
         report("RUNNING",status,directTurn=screen)
-        val choice = waitFor("DIRECT_ACTION", (until-android.os.SystemClock.elapsedRealtime()).coerceAtLeast(1), service::ensureDisplayReady) { it.optString("turnId")==view.id }
+        val choice = waitFor("DIRECT_ACTION", (until-android.os.SystemClock.elapsedRealtime()).coerceAtLeast(1), service::ensureDisplayReady, onPreview={ request ->
+            if (pointer && request.optString("turnId")==view.id && request.optString("commandId")==id) {
+                val token = UUID.fromString(request.getString("requestId")).toString()
+                val jpeg = try { service.preview(view,token) } catch (e:CancellationException) { throw e } catch (_:Exception) { null }
+                guard()
+                send(packet("POINTER_FRAME").put("requestId",token).put("turnId",view.id).apply { if(jpeg!=null) put("jpeg",jpeg) }.toString())
+            }
+        }) { it.optString("turnId")==view.id }
         guard()
         service.ensureDisplayReady()
         check(android.os.SystemClock.elapsedRealtime()<until) { t(R.string.wait_expired) }
-        val action = turn.action(choice.getJSONObject("action")) { t(it) }
-        lastBodyTurn = view.id.takeIf { action.getString("type") == "TYPE_BODY" }
-        return action
+        val raw = choice.getJSONObject("action")
+        lastBodyTurn = view.id.takeIf { raw.optString("type")=="TYPE_BODY" }
+        if (!raw.has("previewId")) return turn.action(raw) { t(it) }
+        require(pointer)
+        val resolved = service.resolvePointer(view,raw)
+        if (resolved.getString("type")=="CLICK") {
+            val controls=screen.getJSONArray("controls")
+            if ((0 until controls.length()).none { controls.getJSONObject(it).let { c->c.getString("id")==resolved.getString("nodeId") && c.getString("kind")=="tap" } }) throw ManualAction(R.string.pointer_changed)
+            return turn.action(resolved) { t(it) }
+        }
+        if (resolved.getString("type")=="FOCUS_FIELD") {
+            val controls=screen.getJSONArray("controls")
+            val field = resolved.getString("nodeId")
+            val isBody = screen.optBoolean("bodyInput") && field == view.bodyAnchor?.id
+            if (!isBody && (0 until controls.length()).none { controls.getJSONObject(it).let { c -> c.getString("id") == field && c.getString("kind") == "field" } }) throw ManualAction(R.string.pointer_changed)
+            return resolved.put("display_status",t(R.string.pointer_focus))
+        }
+        if (!screen.optBoolean("bodyInput")) throw ManualAction(R.string.pointer_hint)
+        return resolved.put("display_status", t(if(resolved.getString("type")=="TYPE_BODY") R.string.direct_body else R.string.pointer_focus))
     }
 
     private suspend fun countCall() {
@@ -133,10 +165,13 @@ class AgentEngine(private val store: SecureStore, private val command: JSONObjec
         val keys = a.keys().asSequence().toSet() - "display_status"
         fun text(key: String, max: Int) = a.opt(key) is String && a.getString(key).isNotBlank() && a.getString(key).length <= max
         fun integer(k: String, range: IntRange) = (a.opt(k) is Int || a.opt(k) is Long) && a.getLong(k) in range.first.toLong()..range.last.toLong()
+        val point = directSession && phoneOperator && text("previewId",36) && integer("x",0..9999) && integer("y",0..9999)
         val valid = when (type) {
             "LAUNCH_APP" -> keys == setOf("type","package") && screen.optJSONObject("allowedApps")?.has(a.optString("package")) == true
             "CLICK" -> (keys == setOf("type","nodeId") && text("nodeId",160)) || (keys == setOf("type","x","y") && integer("x",0..32000) && integer("y",0..32000))
-            "TYPE_BODY" -> isDirect && phoneOperator && keys == setOf("type","text") && text("text",2000)
+            "TYPE_BODY" -> isDirect && phoneOperator && text("text",2000) && (keys==setOf("type","text") || point && keys==setOf("type","text","x","y","previewId"))
+            "FOCUS_FIELD" -> point && keys==setOf("type","nodeId","x","y","previewId") && text("nodeId",160)
+            "FOCUS_BODY" -> point && keys==setOf("type","x","y","previewId")
             "TYPE" -> keys == setOf("type","text","nodeId") && text("text",8000) && text("nodeId",160)
             "SCROLL" -> keys == setOf("type","dir") && a.optString("dir") in listOf("UP","DOWN","LEFT","RIGHT")
             "HOME" -> usesPhoneApps && keys == setOf("type")

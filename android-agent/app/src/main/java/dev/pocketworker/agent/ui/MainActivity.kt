@@ -4,8 +4,6 @@ import dev.pocketworker.agent.R
 import dev.pocketworker.agent.tr
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.content.ComponentName
-import android.content.Context
-import android.content.Intent
 import android.os.Bundle
 import android.view.accessibility.AccessibilityManager
 import androidx.activity.ComponentActivity
@@ -36,7 +34,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
-    internal val loginState by lazy { androidx.lifecycle.ViewModelProvider(this)[LoginState::class.java] }
     internal val deviceSettings by lazy { DeviceSettings(this) }
     private var foreground by mutableStateOf(false)
     private var enabled by mutableStateOf(false)
@@ -58,6 +55,7 @@ class MainActivity : ComponentActivity() {
             var message by remember { mutableStateOf("") }
             val scope=rememberCoroutineScope()
             val worker by WorkerForegroundService.running.collectAsState()
+            val step by WorkerForegroundService.activeStep.collectAsState()
             var settings by rememberSaveable { mutableStateOf(origin.isEmpty()) }
             MaterialTheme(colorScheme = if (isSystemInDarkTheme()) NightPalette else DayPalette) {
                 Surface(Modifier.fillMaxSize(),color=MaterialTheme.colorScheme.background) {
@@ -92,29 +90,33 @@ class MainActivity : ComponentActivity() {
                         OutlinedButton(enabled=!testing && base.isNotBlank(),onClick={
                             testing=true; scope.action({message=it}) {try{message=api.testConnection(base)}finally{testing=false}}
                         }) {Text(tr(R.string.test_connection))}
-                        if(base!=origin) Button(enabled=!worker && loginState.pending==null,onClick={
+                        if(base!=origin) Button(enabled=!worker,onClick={
                             runCatching { api.configure(base);origin=api.base;message=tr(R.string.address_saved) }
                                 .onFailure {message=tr(R.string.invalid_address)}
                         }) { Text(tr(R.string.save_address)) }
                         if(message.isNotEmpty()) Text(message)
+                        val deviceId = remember(origin,navigation,settings) { api.pairedDeviceId() }
+                        if (deviceId.isNotEmpty()) {
+                            var video by remember { mutableStateOf(false) }
+                            TextButton(onClick={video=!video}) { Text(tr(R.string.optional_video)) }
+                            if (video) ShareScreenPanel(this@MainActivity,deviceId)
+                        }
+                        var localModel by remember { mutableStateOf(false) }
+                        TextButton(onClick={localModel=!localModel}) { Text(tr(R.string.optional_api)) }
+                        if (localModel) LocalApiSettings(store,step != null)
                     }
                 }
             }
         }
     }
-    override fun onStart() { super.onStart(); foreground=true }
-    override fun onStop() { foreground=false;super.onStop() }
-    override fun onPause() {
-        loginState.setResumed(false)
-        super.onPause()
-    }
+    override fun onPause() { foreground=false; super.onPause() }
     override fun onResume() {
         super.onResume()
-        loginState.setResumed(true)
         batteryExempt=getSystemService(android.os.PowerManager::class.java).isIgnoringBatteryOptimizations(packageName)
         val name = ComponentName(this,AgentAccessibilityService::class.java)
         enabled=getSystemService(AccessibilityManager::class.java).getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_ALL_MASK)
             .any { ComponentName.unflattenFromString(it.id)==name }
+        foreground=true
     }
 }
 
@@ -125,8 +127,4 @@ class MainActivity : ComponentActivity() {
 @Composable internal fun Section(title:String) { Text(title,style=MaterialTheme.typography.titleLarge) }
 internal fun CoroutineScope.action(error: (String)->Unit, block:suspend ()->Unit) = launch {
     try { block() } catch (e: CancellationException) { throw e } catch(e:Exception) { error(e.message?.take(180) ?: tr(R.string.generic_error)) }
-}
-internal fun Context.toggleService(cls: Class<*>,on:Boolean) {
-    val intent=Intent(this,cls)
-    if (on) startForegroundService(intent) else stopService(intent)
 }

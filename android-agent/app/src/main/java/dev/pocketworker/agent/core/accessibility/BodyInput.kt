@@ -27,7 +27,7 @@ internal suspend fun AgentAccessibilityService.useFocusedBody(
 
 @RequiresApi(33)
 internal suspend fun AgentAccessibilityService.typeCursorBody(
-    source: Observation, text: String, locate: () -> BodyFocusTarget?, tap: suspend (BodyFocusTarget) -> Unit
+    source: Observation, text: String, selected: Boolean = false, locate: () -> BodyFocusTarget?, tap: suspend (BodyFocusTarget) -> Unit
 ) {
     val composer = source.cursorBody ?: throw ScreenChanged()
     val resources = packageManager.getResourcesForApplication(source.pkg)
@@ -37,6 +37,7 @@ internal suspend fun AgentAccessibilityService.typeCursorBody(
     var focusRequested = false
     var namedFocus = false
     var tapped = false
+    var titleBeforeTap: EditorInfo? = null
     suspend fun nextFromTitle(): Boolean {
         if (rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) != composer.title) return false
         target = locate() ?: return false
@@ -69,11 +70,14 @@ internal suspend fun AgentAccessibilityService.typeCursorBody(
         focusRequested = true
         val found = locate() ?: throw ManualAction(R.string.body_not_ready)
         target = found
+        if (selected && rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) == composer.title) {
+            titleBeforeTap = inputMethod?.currentInputEditorInfo?.takeIf { it.packageName == source.pkg }
+        }
         tapped = true
         tap(found)
-    }, preferFocused = true, advance = ::nextFromTitle, nativeFallback = {
-        fillFocusedEmptyBody(source, target, text)
-    }) { root, editor, beforeWrite ->
+    }, preferFocused = !selected, advance = if (selected) null else ::nextFromTitle, nativeFallback = {
+        fillFocusedEmptyBody(source, target, text, selected)
+    }, verifyLocal = if (selected) ({ target?.let { confirmSelectedBody(source, it, text) } == true }) else null) { root, editor, beforeWrite ->
         val focus = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
         val fieldName = if (editor.fieldId > 0) runCatching { resources.getResourceName(editor.fieldId) }.getOrNull() else null
         if (focus == composer.title || focus?.titleField() == true || !bodyEditorInfo(null, fieldName) || (fieldName != null && fieldName == titleId)) {
@@ -81,7 +85,13 @@ internal suspend fun AgentAccessibilityService.typeCursorBody(
             return@useBodyConnection false
         }
         if (focus?.isPassword == true || editor === titleBinding) return@useBodyConnection false
-        namedFocus = namedBodyEditor(null, fieldName) || focus != null &&
+        val picked = selected && target?.let { selectedFieldFocused(source,it) } == true
+        if (selected && !picked) {
+            val changedEditor = titleBeforeTap != null && editor !== titleBeforeTap &&
+                (multilineTextType(editor.inputType) || namedBodyEditor(editor.hintText, fieldName))
+            if (target?.field != null || focus?.isInputField() == true || !changedEditor) return@useBodyConnection false
+        }
+        namedFocus = picked || namedBodyEditor(null, fieldName) || focus != null &&
             (focus.ordinaryBodyField() && focus.hasBodyLabel() || focus == target?.field && target?.named == true)
         if (beforeWrite) {
             val fresh = observe()
@@ -98,12 +108,13 @@ internal suspend fun AgentAccessibilityService.typeCursorBody(
 }
 
 internal fun ManualAction.bodyFocusFailed() = resource in setOf(R.string.body_not_ready, R.string.body_title_active,
-    R.string.body_keyboard_unavailable, R.string.body_field_unconfirmed, R.string.body_covered)
+    R.string.body_keyboard_unavailable, R.string.body_field_unconfirmed, R.string.body_covered, R.string.pointer_hint, R.string.pointer_changed)
 
 @RequiresApi(33)
 private suspend fun AgentAccessibilityService.useBodyConnection(
     source: Observation, text: String, verifyOnly: Boolean, marked: () -> Boolean, activate: suspend () -> Unit,
     preferFocused: Boolean = false, advance: (suspend () -> Boolean)? = null, nativeFallback: (suspend () -> Boolean)? = null,
+    verifyLocal: (() -> Boolean)? = null,
     matchesFocus: (AccessibilityNodeInfo, EditorInfo, Boolean) -> Boolean
 ) {
     val flag = AccessibilityServiceInfo.FLAG_INPUT_METHOD_EDITOR
@@ -151,25 +162,29 @@ private suspend fun AgentAccessibilityService.useBodyConnection(
         val fresh = observe()
         if (fresh.pkg != source.pkg || fresh.window != source.window || !fresh.safeEditorChrome()) throw ScreenChanged()
         val confirmedEditor = connection(true)
-        val (binding, editor) = if (confirmedEditor?.first === first.first) confirmedEditor else awaitBinding(650) ?: throw ManualAction(failure)
+        val (_, editor) = if (confirmedEditor?.first === first.first) confirmedEditor else awaitBinding(650) ?: throw ManualAction(failure)
         if (!verifyOnly) editor.commitText(text, 1, null)
         val tail = text.takeLast(160)
-        val confirmed = withTimeoutOrNull(1800L) {
-            while (true) {
-                delay(90)
-                val stillFocused = try { connection()?.first === binding } catch (_: ScreenChanged) { false }
-                if (!stillFocused) throw ManualAction(R.string.body_unverified)
-                if (verifyOnly) {
-                    val surrounding = editor.getSurroundingText(text.length + 1, text.length + 1, 0) ?: continue
-                    if (surrounding.text.toString().replace("\r\n","\n") == text.replace("\r\n","\n")) break
-                } else {
-                    val surrounding = editor.getSurroundingText(tail.length, 0, 0) ?: continue
-                    val end = surrounding.selectionStart
-                    if (end >= tail.length && end <= surrounding.text.length && surrounding.text.subSequence(end - tail.length, end).toString() == tail) break
+        val confirmed = try {
+            withTimeoutOrNull(1800L) {
+                while (true) {
+                    delay(90)
+                    val active = connection(beforeWrite = true)?.second
+                    if (verifyOnly) {
+                        val value = active?.getSurroundingText(text.length + 1,text.length + 1,0)?.text
+                        if (value?.toString()?.replace("\r\n","\n") == text.replace("\r\n","\n")) break
+                    } else {
+                        val around = active?.getSurroundingText(tail.length,0,0)
+                        val end = around?.selectionStart ?: -1
+                        if (around != null && end in tail.length..around.text.length &&
+                            around.text.subSequence(end-tail.length,end).toString() == tail) break
+                        if (verifyLocal?.invoke() == true) break
+                    }
                 }
+                true
             }
-            true
-        }
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+          catch (_: Exception) { false }
         if (confirmed != true) throw ManualAction(R.string.body_unverified)
     } finally {
         activeBodyWindow = previousWindow

@@ -62,6 +62,9 @@ interface AgentDevice {
     fun approvalSummary(action: JSONObject, o: Observation): String?
     fun buttonLabel(action: JSONObject,o: Observation): String?
     suspend fun perform(action: JSONObject, o: Observation, approval: ApprovalBinding? = null)
+    fun pointerAvailable(o: Observation): Boolean = false
+    suspend fun preview(o: Observation, token: String): String? = null
+    suspend fun resolvePointer(o: Observation, raw: JSONObject): JSONObject = throw ScreenChanged()
     suspend fun vision(o: Observation): String?
 }
 
@@ -85,6 +88,18 @@ class AgentAccessibilityService : AccessibilityService(), AgentDevice {
     private val routineButton = Regex("""(?:검색(?:창|하기)?|닫기|광고\s*(?:닫기|건너뛰기)|건너뛰기|search|close|dismiss|skip(?: ad)?|×|✕)""", RegexOption.IGNORE_CASE)
     private val transaction = Regex("""(?:결제|주문|송금|이체|삭제|탈퇴)\s*(?:[₩\d]|금액|확인|정보|수단|예정|하시|할까요)|받는\s*(?:사람|분|계좌)|총\s*결제|checkout|order summary|payment method|amount due|recipient|are you sure|confirm (?:payment|transfer|deletion)""", RegexOption.IGNORE_CASE)
     @Volatile internal var activeBodyWindow: Pair<String, Int>? = null
+    internal var pointerCaptureAt = 0L
+    internal var pointerFrame: AppPreview? = null
+    override fun pointerAvailable(o: Observation) = Build.VERSION.SDK_INT >= 33 && phoneOperator && o.pkg in targets && o.bodyImeAllowed && !o.body.optBoolean("truncated") && o.safeEditorChrome()
+    override suspend fun preview(o: Observation, token: String): String? {
+        if (!pointerAvailable(o) || Build.VERSION.SDK_INT < 33) return null
+        pointerFrame = null
+        return capturePointer(o, token)?.also { pointerFrame=it }?.jpeg
+    }
+    override suspend fun resolvePointer(o: Observation, raw: JSONObject): JSONObject {
+        if (!pointerAvailable(o) || Build.VERSION.SDK_INT < 33) throw ScreenChanged()
+        return resolvePreviewPoint(o, raw)
+    }
     private var composingIme = false
     private fun enableComposerIme(enable: Boolean) {
         if (Build.VERSION.SDK_INT < 33 || composingIme == enable) return
@@ -96,6 +111,7 @@ class AgentAccessibilityService : AccessibilityService(), AgentDevice {
     override fun onServiceConnected() { restrictTo(emptyMap()); current = this }
     private fun restrictTo(apps: Map<String, String>) {
         activeBodyWindow = null
+        pointerFrame = null
         enableComposerIme(false)
         val info = serviceInfo
         if (info == null) {
@@ -262,7 +278,8 @@ class AgentAccessibilityService : AccessibilityService(), AgentDevice {
 
     override fun approvalSummary(action: JSONObject, o: Observation): String? {
         val type = action.getString("type")
-        if (type == "TYPE_BODY") {
+        if (type == "FOCUS_FIELD") return approvalSummary(JSONObject(action.toString()).put("type","TYPE").put("text",""),o)
+        if (type == "TYPE_BODY" || type == "FOCUS_BODY") {
             if (!phoneOperator || o.cursorBody == null || o.operatorNeedsOwner(action, null)) throw ScreenChanged()
             return null
         }
@@ -318,9 +335,24 @@ class AgentAccessibilityService : AccessibilityService(), AgentDevice {
         val (observedJob,app) = observedTarget ?: return
         if (observedJob!=commandId || scopedCommand!=commandId || app !in targets || !ready()) return
         val homes=homePackages()
-        if (foregroundPackage() !in homes) return
-        delay(350)
-        if (!ready() || scopedCommand!=commandId || observedTarget!=(commandId to app) || foregroundPackage() !in homes) return
+        val expected = commandId to app
+        val onHome = kotlinx.coroutines.withTimeoutOrNull(2_000) {
+            var previous: String? = null
+            var since = SystemClock.elapsedRealtime()
+            while (ready() && scopedCommand == commandId && observedTarget == expected) {
+                val current = foregroundPackage()
+                val now = SystemClock.elapsedRealtime()
+                if (current != previous) { previous = current; since = now }
+                if (current == app || current in homes) {
+                    if (now - since >= 420) return@withTimeoutOrNull current in homes
+                } else if (current != null && current != packageName && current != "com.android.systemui") {
+                    return@withTimeoutOrNull false
+                }
+                delay(80)
+            }
+            false
+        } == true
+        if (!onHome || !ready() || scopedCommand != commandId || observedTarget != expected || foregroundPackage() !in homes) return
         val intent=packageManager.getLaunchIntentForPackage(app) ?: return
         intent.flags=Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_USER_ACTION or Intent.FLAG_ACTIVITY_NO_ANIMATION
         try { startActivity(intent) }
@@ -443,9 +475,25 @@ class AgentAccessibilityService : AccessibilityService(), AgentDevice {
                     gesture(Path().apply { moveTo(point.x.toFloat(), point.y.toFloat()) }, 75)
                 }
             }
-            "TYPE_BODY" -> {
+            "FOCUS_FIELD" -> {
+                if (!phoneOperator || Build.VERSION.SDK_INT<33) changed()
+                val point=checkedPreviewPoint(currentView,live)
+                val fresh=observe()
+                val id=live.getString("nodeId")
+                val field=fresh.nodes[id] ?: changed()
+                if (fresh.pkg!=currentView.pkg || fresh.window!=currentView.window || field!=currentView.nodes[id] ||
+                    !field.isEnabled || field.isPassword || !field.isInputField() || !field.screenBounds().contains(point.x,point.y) ||
+                    !fresh.clearPoint(id,point.x,point.y) || !bodyPointVisible(fresh.window,point) || approvalSummary(live,fresh)!=null) changed()
+                gesture(Path().apply { moveTo(point.x.toFloat(),point.y.toFloat()) },75)
+            }
+            "FOCUS_BODY", "TYPE_BODY" -> {
                 if (!phoneOperator || Build.VERSION.SDK_INT < 33 || !currentView.sameCursorComposer(o, true)) changed()
-                enterCursorBody(currentView, live.getString("text"))
+                val point = if (live.has("previewId")) checkedPreviewPoint(currentView,live) else null
+                if (type == "FOCUS_BODY") {
+                    val target = selectedBodyTarget(currentView,requireNotNull(point))
+                    if (!bodyPointVisible(currentView.window,target.point)) throw ManualAction(R.string.body_covered)
+                    gesture(Path().apply { moveTo(target.point.x.toFloat(),target.point.y.toFloat()) },75)
+                } else enterCursorBody(currentView,live.getString("text"),point)
             }
             "TYPE" -> {
                 val requestedId=intendedNodeId(live,currentView) ?: changed()
@@ -529,11 +577,11 @@ class AgentAccessibilityService : AccessibilityService(), AgentDevice {
     }
 
     @androidx.annotation.RequiresApi(33)
-    private suspend fun enterCursorBody(source: Observation, text: String) {
-        typeCursorBody(source, text, locate = {
+    private suspend fun enterCursorBody(source: Observation, text: String, point: Point? = null) {
+        typeCursorBody(source, text, selected=point!=null, locate = {
             val latest = observe()
             if (!phoneOperator || !latest.sameCursorComposer(source, true)) throw ScreenChanged()
-            val target = detailedBodyTarget(latest) ?: latest.cursorBody?.point?.let { BodyFocusTarget(it) }
+            val target = if (point!=null) selectedBodyTarget(latest,point) else detailedBodyTarget(latest) ?: latest.cursorBody?.point?.let { BodyFocusTarget(it) }
             if (target != null && !bodyPointVisible(latest.window, target.point)) throw ManualAction(R.string.body_covered)
             target
         }, tap = { target ->
@@ -577,21 +625,9 @@ class AgentAccessibilityService : AccessibilityService(), AgentDevice {
         }, null) && c.isActive) c.resumeWithException(ManualAction(R.string.gesture_failed))
     }
 
-    override suspend fun vision(o: Observation): String? {
-        if (Build.VERSION.SDK_INT < 30 || o.pkg.isEmpty() || o.body.optBoolean("truncated")) return null
-        val w = windows.firstOrNull { it.id == o.window } ?: return null
-        val crop = Rect().also(w::getBoundsInScreen)
-        suspend fun unobstructed() = withContext(Dispatchers.Main.immediate) {
-            val visible = windows
-            val target = visible.firstOrNull { it.id == w.id } ?: return@withContext false
-            if (Rect().also(target::getBoundsInScreen) != crop) return@withContext false
-            visible.none { other ->
-                other.layer > target.layer && (Build.VERSION.SDK_INT < 34 || other.type != AccessibilityWindowInfo.TYPE_SYSTEM) &&
-                    Rect.intersects(crop, Rect().also(other::getBoundsInScreen))
-            }
-        }
-        if (!unobstructed()) return null
-        val raw = suspendCancellableCoroutine<Bitmap?> { c ->
+    @androidx.annotation.RequiresApi(30)
+    internal suspend fun captureAppWindow(windowId: Int): Bitmap? =
+        suspendCancellableCoroutine<Bitmap?> { c ->
             val callback = object : TakeScreenshotCallback {
                 override fun onSuccess(s: ScreenshotResult) {
                     val copy = s.hardwareBuffer.use { buffer -> Bitmap.wrapHardwareBuffer(buffer, s.colorSpace)?.let { hw ->
@@ -606,9 +642,25 @@ class AgentAccessibilityService : AccessibilityService(), AgentDevice {
                     else c.resume(null)
                 }
             }
-            if (Build.VERSION.SDK_INT >= 34) takeScreenshotOfWindow(w.id, mainExecutor, callback)
+            if (Build.VERSION.SDK_INT >= 34) takeScreenshotOfWindow(windowId, mainExecutor, callback)
             else takeScreenshot(Display.DEFAULT_DISPLAY, mainExecutor, callback)
-        } ?: return null
+        }
+
+    override suspend fun vision(o: Observation): String? {
+        if (Build.VERSION.SDK_INT < 30 || o.pkg.isEmpty() || o.body.optBoolean("truncated")) return null
+        val w = windows.firstOrNull { it.id == o.window } ?: return null
+        val crop = Rect().also(w::getBoundsInScreen)
+        suspend fun unobstructed() = withContext(Dispatchers.Main.immediate) {
+            val visible = windows
+            val target = visible.firstOrNull { it.id == w.id } ?: return@withContext false
+            if (Rect().also(target::getBoundsInScreen) != crop) return@withContext false
+            visible.none { other ->
+                other.layer > target.layer && (Build.VERSION.SDK_INT < 34 || other.type != AccessibilityWindowInfo.TYPE_SYSTEM) &&
+                    Rect.intersects(crop, Rect().also(other::getBoundsInScreen))
+            }
+        }
+        if (!unobstructed()) return null
+        val raw = captureAppWindow(w.id) ?: return null
         try {
             if (observe().fingerprint != o.fingerprint) return null
             if (!unobstructed()) return null

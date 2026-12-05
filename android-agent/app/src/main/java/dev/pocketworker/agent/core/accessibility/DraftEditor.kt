@@ -102,7 +102,7 @@ internal fun Observation.findCursorBody(): CursorBody? {
             previous.chrome != previous.title && nodes.values.any { node -> node.sameWritingControl(previous.chrome) }
         }
     }
-    val (titleId, title) = inputs.entries.singleOrNull()?.takeIf { it.value.titleField() } ?: return null
+    val (titleId, title) = inputs.entries.singleOrNull { it.value.titleField() } ?: return null
     if (pkg != "com.nhn.android.blog" && !qualifiedTitle.matches(editorKey(title.viewIdResourceName).lowercase(Locale.ROOT))) return null
     val chrome = nodes.values.firstOrNull { node -> node.isEnabled && !node.isInputField() &&
         listOf(node.text, node.contentDescription).any { value ->
@@ -111,7 +111,6 @@ internal fun Observation.findCursorBody(): CursorBody? {
         }
     } ?: title.takeIf { pkg == "com.nhn.android.blog" && editorKey(it.viewIdResourceName).equals("documenttitle", ignoreCase = true) }
         ?: return null
-    if (nodes.any { (id, node) -> id != titleId && node.isInputField() }) return null
     val screen = body.optJSONArray("screenBounds") ?: return null
     val bounds = title.screenBounds()
     val frame = Rect(screen.getInt(0), screen.getInt(1), screen.getInt(2), screen.getInt(3))
@@ -199,8 +198,8 @@ internal fun Observation.operatorNeedsOwner(action: JSONObject, label: String?):
     if (chrome.any(guardedContext::containsMatchIn) || panes.any(protectedOperation::containsMatchIn)) return true
     val id = intendedNodeId(action, this)
     return when (action.getString("type")) {
-        "TYPE_BODY" -> cursorBody == null
-        "TYPE" -> {
+        "TYPE_BODY", "FOCUS_BODY" -> cursorBody == null
+        "TYPE", "FOCUS_FIELD" -> {
             val field = nodes[id] ?: return true
             if (id == bodyAnchor?.id) return false
             val hints = listOfNotNull(field.hintText, field.contentDescription?.takeUnless { it == field.text }, field.viewIdResourceName?.substringAfterLast('/'))

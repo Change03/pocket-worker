@@ -1,3 +1,4 @@
+import { requestPreview, receivePreview } from "./pointer-preview.js";
 import { attachMirror, endMirror, revokeMirror, signalMirror } from "./mirror.js";
 import { migrateDelegates, manage, authorization, budget, delegateView, serveDelegate } from "./delegates.js";
 import { readTurn, sessionRoute, submitAction } from "./direct-control.js";
@@ -45,6 +46,7 @@ function due(job) {
 export class OwnerRelay extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
+    this.previews = new Map();
     this.meter = new Usage(ctx.storage);
     this.sql = this.meter.sql;
     this.ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
@@ -135,7 +137,7 @@ export class OwnerRelay extends DurableObject {
       message = {type:"COMMAND", goal:job.goal, language:job.language || "en"};
       if (job.directApp) message.directApp=job.directApp;
       if (job.controlScope==="phone") message.controlScope="phone";
-      if (job.operator) {message.operator=true;message.supportsBodyRetry=true;}
+      if (job.operator) {message.operator=true;message.supportsBodyRetry=true;message.supportsPointer=true;}
       if (job.directSession) message.directSession=true;
       if (!job.delegateId && !isDirect(job) && ws.deserializeAttachment()?.phoneControl) message.appSelection="automatic";
     }
@@ -219,6 +221,7 @@ export class OwnerRelay extends DurableObject {
     const job=this.expire(this.one("SELECT * FROM jobs WHERE id=?",route.id),now);
     check(owns(job) && isDirect(job) && job.directSession,404,"NOT_FOUND");
     if(route.operation==="read") return json(delegateView(job,now));
+    if(route.operation==="preview") return requestPreview(this,job,data,now);
     if(route.operation==="cancel") {fields(data,[]);return this.cancel(job,now);}
     return submitAction(this,job,data,now);
   }
@@ -332,7 +335,7 @@ export class OwnerRelay extends DurableObject {
             return await serveDelegate(this,row,request,raw?parse(raw):{},now);
           });
         } catch(e){return failure(e);}
-      });
+      }).then(result => result.previewWait ?? result);
     }
     let data;
     try {
@@ -430,7 +433,7 @@ export class OwnerRelay extends DurableObject {
         if (kind === "cancel") return await this.cancel(job,now);
         return await this.decide(job, kind, id(interaction), data, now);
       } catch (e) { return failure(e); }
-    }));
+    })).then(result => result.previewWait ?? result);
   }
 
   async webSocketMessage(ws, frame) {
@@ -442,8 +445,18 @@ export class OwnerRelay extends DurableObject {
           return;
         }
         if (!peer || peer.controller || peer.exp <= now || this.socket(peer.device) !== ws) { ws.close(1008, "session unavailable"); return; }
-        check(typeof frame === "string" && frame.length <= 24_576 && new TextEncoder().encode(frame).length <= 24_576, 413, "FRAME_SIZE");
+        check(typeof frame === "string" && frame.length <= 321_024, 413, "FRAME_SIZE");
+        const pendingPicture = this.previews.has(peer.device);
+        if (frame.length > 24_576 && !pendingPicture) {
+          check(frame.includes('"POINTER_FRAME"'), 413, "FRAME_SIZE");
+          return;
+        }
         const e = parse(frame);
+        if (e?.type === "POINTER_FRAME") {
+          if (pendingPicture) receivePreview(this,ws,peer.device,e,now);
+          return;
+        }
+        check(frame.length <= 24_576 && new TextEncoder().encode(frame).length <= 24_576, 413, "FRAME_SIZE");
         ws.serializeAttachment({...peer,lastActive:now});
         if (e.type === "MODEL_CALL") {
           fields(e, ["type", "commandId", "callId"]);
@@ -527,6 +540,8 @@ export class OwnerRelay extends DurableObject {
 
   async webSocketClose(ws, code, reason, wasClean) {
     const peer = ws.deserializeAttachment();
+    const pending = this.previews.get(peer?.device);
+    if (pending?.ws === ws) pending.finish(json({code:"PREVIEW_UNAVAILABLE"},409));
     if (peer?.mirror) endMirror(this,ws);
     else if (peer?.device) await this.ctx.blockConcurrencyWhile(() => this.meter.event(null, () => {
       if (!this.socket(peer.device)) {

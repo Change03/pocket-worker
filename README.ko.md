@@ -10,7 +10,7 @@
 | 내 폰 또는 PC | iPhone·iPad의 Safari와 홈 화면 웹앱, Android 브라우저, PC 브라우저 |
 | 선택할 수 있는 AI | 비공개 링크로 연결한 피클·Muse·Operator/dot, 또는 Actions를 설정한 ChatGPT |
 
-**이미 연결해서 쓰고 있다면** 공기계에 베타 17 APK를 덮어 설치하세요. 세션이 꺼졌으면 시작한 뒤, 피클이나 웹에서 원래 쓰던 링크를 다시 열면 됩니다. [베타 17 APK 받기](https://github.com/Change03/pocket-worker/releases/download/v0.1.0-beta.17/pocket-worker-v0.1.0-beta.17.apk) · [릴리스 안내와 파일 검증값](https://github.com/Change03/pocket-worker/releases/tag/v0.1.0-beta.17)
+**이미 연결해서 쓰고 있다면** 공기계에 베타 18 APK를 덮어 설치하세요. 앱을 한 번 열고 피클이나 웹에서 기존 링크를 사용하세요. [베타 18 APK 받기](https://github.com/Change03/pocket-worker/releases/download/v0.1.0-beta.18/pocket-worker-v0.1.0-beta.18.apk) · [릴리스 안내와 파일 검증값](https://github.com/Change03/pocket-worker/releases/tag/v0.1.0-beta.18)
 
 ## 처음 쓰는 사람을 위한 세 단계
 
@@ -28,7 +28,7 @@
 
 1. 공기계에 APK를 설치하세요. 앱에서 **컨트롤러 QR 스캔**을 누르고 **웹 관리자 화면에 뜬 등록 QR**을 읽으세요. 주소 입력과 기기 등록이 한 번에 끝납니다. 이미 등록한 공기계라면 기존 연결을 사용하세요.
 2. 앱의 **접근성 권한**을 누르고 Android 설정에서 **Pocket Worker 기기 제어**를 켠 뒤 돌아오세요.
-3. **공기계 세션 시작 → 허용하고 세션 시작**을 누르세요. Wi-Fi에 연결된 상태에서 **온라인** 표시가 보이면 준비된 것입니다. 피클과 웹 직접 제어에는 기기 등록과 접근성 권한이면 충분합니다. 공기계 자체 AI에 자연어 명령을 맡길 때만 모델을 설정하세요.
+3. 앱으로 돌아오면 연결이 자동으로 시작됩니다. **온라인**이 뜨면 피클에서 바로 작업을 요청하세요. 직접 멈췄을 때만 **원격 조작 재개**를 누릅니다.
 
 ### 3. 웹에서 직접 누르거나 피클에 말하기
 
@@ -44,7 +44,13 @@
 
 피클에 **“네이버 블로그를 열고 제목은 ‘첫 테스트’, 본문은 ‘본문도 들어갔어요’로 써서 임시 저장해 줘”**라고 말해 보세요. 피클이 공기계의 현재 화면에서 항목을 누르고 입력합니다. 일반 글의 **등록**까지 지시했다면 Pocket Worker에서 별도 승인을 묻지 않습니다. 송금 확정이나 계정 인증처럼 보호된 작업에서는 직접 제어가 중지됩니다. 외부 AI의 연결은 관리자 화면의 **연결 관리 → 연결 끊기**에서 폐기할 수 있습니다. [직접 제어 권한과 사용 한도](relay-server/protocol.md)
 
-**본문 입력.** Android 13 이상에서는 글쓰기 화면에 제목만 보여도 피클이 **텍스트 입력 → 본문 입력**을 사용할 수 있습니다. 공기계가 본문 입력칸과 안내 문구의 실제 위치를 찾고, 제목 키보드에 **다음**이 있으면 그 기능도 사용합니다. 키보드가 연결되지 않아도 공기계가 포커스를 확인한 빈 기본 입력칸에는 본문을 넣을 수 있습니다. 이 방식은 기존 본문을 덮어쓰지 않습니다. 본문을 입력하기 전에 멈췄다면 컨트롤러에서 이유를 확인하고 같은 탭에서 문구를 다시 사용할 수 있습니다. ‘본문 입력을 보냈지만 결과를 확인할 수 없습니다’가 뜨면 다시 보내기 전에 초안을 확인하세요.
+**제목은 들어갔는데 본문을 못 찾을 때 (Android 13 이상).** 피클에 “기존 제목은 그대로 두고 본문 위치를 골라 입력해 줘”라고 하세요. 피클과 개인 컨트롤러에서 같은 순서로 조작할 수 있습니다.
+
+1. **화면에서 직접 누르기 → 본문 위치 선택**을 엽니다. 공기계의 현재 앱 화면이 한 장 표시됩니다.
+2. 그림에서 본문 첫 줄을 누릅니다. **본문 입력**을 누르면 공기계가 해당 위치를 다시 확인하고 커서를 놓은 뒤 입력합니다. 입력 전에 멈췄던 문구는 같은 탭에 남아 있습니다.
+3. 위치가 바뀌었다면 **현재 공기계 화면 보기**로 새 그림을 받아 위치를 다시 고릅니다. 이미 보낸 본문의 확인만 실패한 경우에는 초안에서 결과를 확인하세요.
+
+일반 버튼은 **화면 항목 누르기**에서 그림을 눌러 선택할 수 있습니다. 공기계는 요청된 앱 화면만 전송하며, Relay는 이미지를 SQLite에 저장하지 않습니다.
 
 ## 공기계 화면이 꺼질 때
 
@@ -60,8 +66,8 @@
 
 ## 실시간 영상과 AI 옵션
 
-- **화면을 영상으로 보기.** 공기계에서 **실시간 화면 → 화면 공유**를 누르고 Android 캡처 요청을 확인하세요. 개인 웹 관리자 화면에서 공기계를 선택하고 **실시간으로 보기**를 누르세요. 영상은 WebRTC로 전송됩니다. 공기계가 잠기거나 공유를 중지하면 영상도 끝납니다. 피클 전용 화면에는 조작 항목이 표시됩니다.
-- **공기계에서 AI 실행하기.** 모델 설정에서 지원 계정의 ChatGPT 로그인을 사용하거나 OpenAI·Gemini API 키와 모델을 입력하세요. 자격 정보는 Android Keystore로 보호하며 요청은 공기계에서 선택한 제공자로 전송합니다. ChatGPT 플랜 사용 가능 여부는 계정 및 클라이언트 자격에 따릅니다. [OpenAI 연동 안내](https://developers.openai.com/siwc/quickstart)
+- **내 폰에서 실시간 영상 보기.** 개인용 실시간 영상은 공기계의 **설정 → 내 폰에서 실시간 영상 보기**에서 켭니다. Android에서 화면 공유를 허용한 뒤, 관리자 웹에서 **실시간으로 보기**를 선택하세요. 피클의 화면 한 장 보기와 본문 입력은 영상 공유를 꺼 둔 상태에서도 동작합니다.
+- **공기계 자체 AI 실행.** 피클은 자체 모델을 사용합니다. 공기계 자체 모델에 맡길 때만 **설정 → 공기계 자체 AI용 API 설정**에서 OpenAI 또는 Gemini 키와 모델을 저장하세요.
 - **ChatGPT Custom Action 연결하기.** GPT 편집기의 Actions에서 `https://내-Relay-주소/openapi.yaml`을 가져오세요. OAuth를 선택하고 Relay와 GPT 편집기에 같은 `GPT_CLIENT_ID`와 `GPT_CLIENT_SECRET`을 설정하세요. 인증·토큰 주소는 Relay의 `/oauth/authorize`와 `/oauth/token`, 범위는 `devices.read commands.read commands.write approvals.write`입니다. 편집기에 표시된 콜백 주소를 Relay의 `/setup/gpt`에 등록한 뒤 “연결된 기기 보여줘”, “네이버 열어줘”로 확인하세요. [OpenAPI 명세](relay-server/openapi.yaml) · [Actions 인증](https://developers.openai.com/api/docs/actions/authentication)
 
 ## 자주 막히는 곳
@@ -70,8 +76,7 @@
 | --- | --- |
 | Cloudflare 오류 10034 또는 접속 주소가 없음 | 배포 계정의 이메일을 인증하고 다시 시도하세요. Workers & Pages의 **Your subdomain**에서 주소를 만든 뒤 Worker의 **Settings → Domains & Routes**에서 경로를 켜세요. [workers.dev 설정](https://developers.cloudflare.com/workers/configuration/routing/workers-dev/) |
 | Android 13 이상에서 접근성 스위치가 회색 | 앱의 **접근성 권한 → 스위치가 안 눌리나요? → 앱 정보**로 가세요. 신뢰하는 APK라면 **⋮ → 제한된 설정 허용**을 선택한 뒤 접근성으로 돌아오세요. 업무용 기기는 관리자 정책이 적용될 수 있습니다. [Android 제한된 설정 안내](https://support.google.com/android/answer/12623953) |
-| 코드가 만료됐거나 공기계가 오프라인 | 공기계에서 새 코드를 받으세요. 두 기기의 Relay 주소가 같은지 확인하고 **연결 테스트**, 공기계 세션, Wi-Fi 순서로 확인하세요. |
-| ChatGPT 로그인 뒤 127.0.0.1이 보임 | 공기계에서 **Pocket Worker로 돌아가기**를 눌러 앱에 **ChatGPT 플랜 연결됨**이 뜨는지 확인하세요. 코드 교환 오류라면 **연결 확인** 후 같은 공기계에서 다시 로그인하세요. |
+| 코드가 만료됐거나 공기계가 오프라인 | 공기계에서 새 코드를 받으세요. 두 기기의 Relay 주소가 같은지 확인하고 **연결 테스트**와 Wi-Fi를 확인하세요. 원격 조작을 직접 멈췄다면 **원격 조작 재개**를 누르세요. |
 
 <details>
 <summary><strong>개발자용 구조·한도·빌드</strong></summary>
@@ -84,7 +89,7 @@ flowchart LR
   Relay --> DO["소유자별 SQLite Durable Object"]
   DO <-->|Hibernating WebSocket| Phone["Android 공기계 · 접근성 서비스"]
   Phone --> Apps["네이티브 앱과 편집기"]
-  Phone -->|선택한 모델 호출| LLM["ChatGPT 플랜 / OpenAI / Gemini"]
+  Phone -->|선택한 모델 호출| LLM["OpenAI / Gemini"]
 ```
 
 작업 한도는 20단계·15분입니다. 공기계 모델 작업에서 승인이 필요한 경우 관찰한 동작에만 유효하고 180초 후에 만료됩니다. Relay의 `/status`는 사용량 추정치와 GPT 호출 수를 반환합니다. 일일 카운터는 한국 시간 오전 9시(UTC 00:00)에 바뀌고 종료 작업은 24시간 후 정리됩니다. WebSocket 자동 응답을 사용하며 SQLite에는 제한된 요약만 저장합니다. [프로토콜 및 자체 배포](relay-server/protocol.md) · [Cloudflare 사용 한도](https://developers.cloudflare.com/durable-objects/platform/pricing/)

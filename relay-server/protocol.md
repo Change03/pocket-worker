@@ -93,3 +93,9 @@ Workers 한도와 Durable Objects 한도는 별도다. 계정에 배포된 다�
 베타 17 중계 서버는 공기계 조작자 명령에 `supportsBodyRetry: true`를 보낸다. 공기계가 본문을 보내기 전에 멈추면 다음 화면에 직전 `TYPE_BODY`의 `retryBodyTurnId`를 붙일 수 있다. 서버는 같은 작업의 실제 직전 본문 동작과 대조한다. 브라우저는 일치하는 화면에서만 같은 탭 메모리에 남은 문구를 입력칸에 복원한다. 재전송은 새 입력 요청이 있어야 한다.
 
 공기계는 조작 직전 최신 대상과 창을 다시 확인한다. 평범한 화면 변경은 외부 AI에 다음 화면으로 돌아온다. 공기계 전체 조작자에게 들어온 기존 `/jobs`·`/v1/commands` 요청도 같은 직접 제어 세션을 사용한다. 공기계 모델이나 명시적으로 설정한 한 앱 조작자의 기존 명령 연동에는 작업별 승인 담당자와 만료 검사를 적용한다. `reviewer`가 `delegate`이면 외부 AI가 자신이 시작한 작업의 승인과 질문에 응답한다. 실시간 영상 소켓은 개인 컨트롤러에서 사용한다. 직접 조작은 별도 모델 호출 없이 기존 기기당 동시 작업 1개, 스텝·시간·요청 한도를 사용한다.
+
+### On-demand pointer input
+
+Beta 18 negotiates `supportsPointer` for a paired phone operator. A running direct turn with `pointer: true` accepts `POST /v1/direct-sessions/{id}/preview` with its `turnId`. The response contains a short-lived `previewId` and a JPEG of the visible app region. Pixels pass through memory during this request. Each device permits one outstanding preview for up to 7.5 seconds.
+
+The controller sends `POINTER_TAP` for a visible control, or `TYPE_BODY` with text and the selected `previewId`, `x`, and `y`. Coordinates are integers from 0 to 9999 relative to the displayed image. The phone checks the app window, crop, area under the pointer and target before touching. A receipt expires after 90 seconds or a turn change. User-initiated pause, session ownership and ordinary action checks apply to pointer input. Older clients continue using labeled controls.

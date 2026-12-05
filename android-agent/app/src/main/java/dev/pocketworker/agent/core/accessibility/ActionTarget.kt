@@ -130,7 +130,7 @@ internal fun revalidateAction(action: JSONObject, before: Observation, now: Obse
     val type = action.getString("type")
     if (type == "LAUNCH_APP") return action
     if (before.pkg.isEmpty() || before.pkg != now.pkg || before.window != now.window) throw ScreenChanged()
-    if (type == "TYPE_BODY") {
+    if (type == "TYPE_BODY" || type == "FOCUS_BODY") {
         if (now.cursorBody == null || !now.sameCursorComposer(before, true)) throw ScreenChanged()
         return action
     }

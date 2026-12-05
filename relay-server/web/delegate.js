@@ -6,11 +6,11 @@ const words={
   title:["Direct control","직접 제어"],connect:["Connect","연결"],device:["Spare phone","공기계"],screen:["Phone screen","공기계 화면"],
   start:["Start direct control","직접 제어 시작"],refresh:["Refresh screen status","화면 상태 새로고침"],stop:["Stop direct control","직접 제어 중지"],
   timeline:["Timeline","실행 기록"],manage:["Manage devices","기기 관리"],switch:["Sign in with device code","기기 코드로 로그인"],disconnect:["Disconnect","연결 끊기"],
-  choose:["Select a phone","공기계를 선택하세요"],offline:["Start the session on your spare phone, then refresh.","공기계의 세션을 시작한 뒤 새로고침하세요."],
+  choose:["Select a phone","공기계를 선택하세요"],offline:["Open Pocket Worker on the paired spare phone and refresh.","페어링한 공기계에서 Pocket Worker를 열고 새로고침하세요."],
   closing:["Closing the waiting task and opening the current screen…","대기 중인 작업을 닫고 현재 화면을 열고 있어요."],
   scoped:["This link has no direct controls. Open a direct-control link from your controller.","이 링크에는 직접 제어 권한이 없어요. 원래 폰에서 직접 제어 링크를 열어 주세요."],
   busy:["Another session is using this phone.","다른 세션에서 이 공기계를 사용하고 있어요."],
-  update:["Update Pocket Worker on the spare phone and start its session.","공기계의 Pocket Worker를 업데이트하고 세션을 시작해 주세요."],
+  update:["Update and open Pocket Worker on the spare phone.","공기계의 Pocket Worker를 업데이트하고 열어 주세요."],
   expired:["This connection expired or was disconnected. Reopen your connection link.","연결이 만료되었거나 해제됐어요. 연결 링크를 다시 열어 주세요."],
   rate:["Request limit reached. Try again in a minute.","요청 한도에 도달했어요. 잠시 후 새로고침하세요."],
   network:["Could not reach the relay. Refresh to retry.","중계 서버에 연결하지 못했어요. 새로고침으로 다시 시도하세요."]};
@@ -89,7 +89,7 @@ const renderControls=directControls((jobId,turnId,action)=>run(async()=>{
   try{await api(base+"/"+jobId+"/actions",{turnId,action});}
   catch(e){if(["REFRESH_DIRECT_SCREEN","TURN_ALREADY_USED","CONTROL_NOT_OFFERED"].includes(e.code)){await readJob();return;}throw e;}
   delete job.directTurn;draw();await nextScreen();
-}),now);
+}),now,(jobId,turnId)=>api(base+"/"+jobId+"/preview",{turnId}));
 function draw(){
   document.documentElement.lang=lang;el("lang").textContent=lang==="en"?"한국어":"English";
   for(const tag of document.querySelectorAll("[data-label]"))tag.textContent=t(tag.dataset.label);
@@ -104,7 +104,7 @@ function draw(){
   el("progress").textContent=(job?.step||0)+" / 20 · "+Math.floor((job?.elapsed_ms||0)/1000)+"s";
   el("action").textContent=job?.display_status||"—";el("result").textContent=job?.result||(job && terminal.has(job.state)?job.display_status:"")||"—";
   el("history").replaceChildren(...(job?.history||[]).map(h=>{const item=document.createElement("li");item.textContent=h.display_status;return item;}));
-  el("start").hidden=!connected || !selected || !!active() || closing;el("start").disabled=busy || selectedDevice()?.connection==="offline";
+  el("start").hidden=!connected || !selected || !job || !!active() || closing;el("start").disabled=busy || selectedDevice()?.connection==="offline";
   el("refresh").disabled=busy || !connected;el("cancel").disabled=busy || !active() || job?.state==="CANCEL_REQUESTED";
   renderControls(job,app,busy,phone);
 }

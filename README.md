@@ -10,7 +10,7 @@ Control from iPhone, Android, or PC — run native apps on a spare Android phone
 | Personal phone or computer | iOS Safari or its home-screen PWA, an Android browser, or a desktop browser |
 | Optional agent | Pickle, Muse or Operator/dot with a private direct-control link, or a ChatGPT Custom GPT with Actions |
 
-**Already connected?** Install the update over the existing APK on the spare phone. Start its session if needed, then reopen your existing Pickle link or web controller. [Download the beta 17 APK](https://github.com/Change03/pocket-worker/releases/download/v0.1.0-beta.17/pocket-worker-v0.1.0-beta.17.apk) · [Release notes and checksum](https://github.com/Change03/pocket-worker/releases/tag/v0.1.0-beta.17)
+**Already connected?** Install the update over the existing APK on the spare phone. Open the app once and use your existing Pickle link or web controller. [Download the beta 18 APK](https://github.com/Change03/pocket-worker/releases/download/v0.1.0-beta.18/pocket-worker-v0.1.0-beta.18.apk) · [Release notes and checksum](https://github.com/Change03/pocket-worker/releases/tag/v0.1.0-beta.18)
 
 ## First-time setup in three steps
 
@@ -28,7 +28,7 @@ The public deployment button requires a public source repository. While this rep
 
 1. Install the release APK. On the spare phone tap **Scan controller QR** and scan the registration QR shown on the administrator’s website. This fills the relay address and registers the phone. If you already registered it, keep that connection.
 2. In Pocket Worker tap **Accessibility permission**, open Android settings, turn on **Pocket Worker device control**, and return to the app.
-3. Tap **Start worker session → Allow and start session**. Leave the phone connected to Wi-Fi. You are ready when Pocket Worker shows **Online**. Pickle and browser direct control can start with just device registration and Accessibility. Configure a model only if the spare phone will interpret natural-language jobs itself.
+3. Return to Pocket Worker. Pairing and accessibility turn on the connection automatically. When the phone shows **Online**, ask Pickle to carry out your task. **Resume remote control** appears after a manual pause.
 
 ### 3. Connect the browser or Pickle
 
@@ -44,7 +44,13 @@ The QR shown **in the browser** registers a spare phone. The QR or six digits sh
 
 Try “Open my blog, title the post ‘First test’, write ‘The body is here’, and save a draft.” The agent opens its link, sees the current phone controls, and acts on each new screen. Publishing an ordinary post needs no separate Pocket Worker approval. The session stops before a protected transaction or account authorization. A reusable phone link can be revoked immediately in **Manage connections**. [Direct-control protocol and token limits](relay-server/protocol.md)
 
-**Writing a post.** Enter the title and body separately. On Android 13 or later, use **Post body** even when the writing screen lists only the title. The worker looks for the body field or its placeholder and can use the title keyboard’s **Next** action. It checks the active editor before inserting. If the keyboard is unavailable, it can fill a focused, empty Android text field and read the result back. This preserves existing draft text. If it stops before insertion, the controller explains what it found and keeps the unsent text in the same open tab for retry. If insertion was sent but could not be verified, check the draft before retrying.
+**When the title is filled but the body is missing (Android 13+).** Ask Pickle to keep the existing title and choose the body position. Pickle and the personal controller use the same controls.
+
+1. Open **Tap the phone screen → Choose post body position** to see a picture of the current app.
+2. Click the first line of the body, then **Type in post body**. The phone checks the chosen location, focuses the editor and enters the text. A draft that stopped before insertion stays in the same browser tab.
+3. If the location changed, use **View current phone screen** to get a fresh picture and choose the line again. If the phone already sent the text and could not verify it, check the draft before retrying.
+
+For ordinary app controls choose **Tap an app control** and click the picture. The phone sends the active app picture on request. Relay forwards it without storing pixels in SQLite.
 
 ## Keep the spare phone available
 
@@ -60,8 +66,8 @@ Power controls vary across manufacturers. The worker releases its job wake locks
 
 ## Live view and model options
 
-- **Watch live.** On the spare phone choose **Live screen → Share screen** and confirm Android’s capture prompt. In the personal administrator dashboard select the phone and choose **Watch live**. WebRTC carries the video. Stop sharing from the spare phone or stop watching in the browser. Locking the phone ends the stream. Secure windows and capture permissions are controlled by Android. The external-agent page receives labeled controls.
-- **Worker model.** Under model settings, eligible users can sign in with ChatGPT in the system browser, or enter their own OpenAI or Gemini API key and model. Credentials are protected with Android Keystore. The worker sends model requests directly to the chosen provider. Plan access depends on account and client eligibility. [OpenAI integration guide](https://developers.openai.com/siwc/quickstart)
+- **Watch live.** Open **Settings → Live video for the owner** on the spare phone, accept the Android capture prompt, then choose **Watch live** in your personal administrator dashboard. Pickle’s on-demand picture and body input work with live video off.
+- **On-device AI.** Pickle uses its own model. For jobs handled by the spare phone’s AI, save an OpenAI or Gemini API key and model under **Settings → On-device AI API settings**.
 - **Custom GPT Actions.** Import `https://YOUR-RELAY/openapi.yaml` in the GPT editor. Select OAuth, set the same `GPT_CLIENT_ID` and `GPT_CLIENT_SECRET` on the relay and in the editor, use your relay’s `/oauth/authorize` and `/oauth/token`, and enter `devices.read commands.read commands.write approvals.write`. Register the exact callback shown by the editor at `/setup/gpt`. Ask the GPT to list your devices, then try “Open Naver.” [Action schema](relay-server/openapi.yaml) · [Actions authentication](https://developers.openai.com/api/docs/actions/authentication)
 
 ## Troubleshooting
@@ -70,8 +76,7 @@ Power controls vary across manufacturers. The worker releases its job wake locks
 | --- | --- |
 | Cloudflare error 10034 or missing relay address | Verify the deploying account’s email and retry. In Workers & Pages configure **Your subdomain** and enable the Worker’s route under **Settings → Domains & Routes**. [workers.dev setup](https://developers.cloudflare.com/workers/configuration/routing/workers-dev/) |
 | Accessibility is greyed out on Android 13+ | In the worker’s Accessibility setup open **Switch unavailable? → Open Pocket Worker app info**. For an APK you trust, choose **⋮ → Allow restricted settings**, then return to Accessibility. Managed-device policies can restrict this option. [Android restricted settings](https://support.google.com/android/answer/12623953) |
-| A pairing code is expired or the phone is offline | Get a new code on the spare phone. Check both devices use the same relay address, run **Test connection**, then check the worker session and Wi-Fi. |
-| ChatGPT login returns to 127.0.0.1 | Tap **Return to Pocket Worker** on the spare phone and check for **ChatGPT plan connected**. For a token-exchange error use **Check connection** and try a fresh login on that phone. |
+| A pairing code is expired or the phone is offline | Get a new code on the spare phone. Check both devices use the same relay address, run **Test connection**, then check Wi-Fi and whether the phone is paused. |
 
 <details>
 <summary><strong>Architecture, quotas and developer setup</strong></summary>
@@ -84,7 +89,7 @@ flowchart LR
   Relay --> DO["Owner-scoped SQLite Durable Object"]
   DO <-->|Hibernating WebSocket| Phone["Spare Android · AccessibilityService"]
   Phone --> Apps["Native apps and editors"]
-  Phone -->|Optional model calls| LLM["ChatGPT plan / OpenAI / Gemini"]
+  Phone -->|Optional model calls| LLM["OpenAI / Gemini"]
 ```
 
 Jobs run for up to 20 steps or 15 minutes. Model-job approvals bind to the observed action and expire after 180 seconds. The relay reports estimated usage and GPT calls through `/status`, rolls over its counters at UTC midnight and removes terminal jobs after 24 hours. It keeps bounded summaries and uses WebSocket auto-response for keepalives. Raw screenshots and full UI trees stay out of SQLite. [Protocol](relay-server/protocol.md) · [Cloudflare quotas](https://developers.cloudflare.com/durable-objects/platform/pricing/)

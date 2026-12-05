@@ -67,14 +67,21 @@ class WorkerForegroundService : Service() {
     }
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == "STOP") {
+            val store = SecureStore(this)
+            store.put("worker.pausedFor", RelayApi(store).pairedDeviceId())
             currentEngine?.stopFromWorker()
             stopSelf()
             return START_NOT_STICKY
         }
         startForeground(notificationId,notification(activeStep.value))
         if (connection?.isActive == true) return START_NOT_STICKY
-        running.value = true
         val store = SecureStore(this)
+        val device = RelayApi(store).pairedDeviceId()
+        if (device.isEmpty() || store.get("worker.pausedFor") == device) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        running.value = true
         connection = scope.launch {
             try {
                 RelayClient(RelayApi(store)).run({ line -> connected.value = line == tr(R.string.relay_connected);log(line) }) { ws, frames ->

@@ -20,7 +20,7 @@ public class DynamicNotebookActivity extends Activity {
     private FrameLayout page;
     private Button cover;
     private TextView publishLabel;
-    private EditText draftTitle, draftBody;
+    private EditText draftTitle, draftBody, otherParagraph;
     private android.webkit.WebView webBody;
     private int ticks;
     private int clicks;
@@ -101,10 +101,11 @@ public class DynamicNotebookActivity extends Activity {
             body.getLocationOnScreen(pos);
             showEditorReadout("Title focus " + draftTitle.hasFocus() + ", body focus " + body.hasFocus() + ", top " + pos[1] + ", height " + body.getHeight());
         }
+        if ("repaint-body".equals(change)) draftBody.setBackgroundColor(android.graphics.Color.MAGENTA);
         if ("inspect-rich".equals(change)) {
             if (webBody != null) webBody.evaluateJavascript("document.querySelector('[contenteditable]').innerText",
                 value -> showEditorReadout(draftTitle.getText() + " | " + value));
-            else showEditorReadout(draftTitle.getText() + " | " + draftBody.getText());
+            else showEditorReadout(draftTitle.getText() + " | " + draftBody.getText() + (otherParagraph==null?"":" | "+otherParagraph.getText()));
         }
         if ("editor".equals(change)) showEditor();
         if ("long-editor".equals(change)) {
@@ -172,6 +173,7 @@ public class DynamicNotebookActivity extends Activity {
         timer.removeCallbacks(tick);
         content.removeAllViews();
         webBody = null;
+        otherParagraph = null;
         boolean webVariant = "web-body".equals(variant) || "delayed-web-body".equals(variant) || "unlisted-web-gap".equals(variant);
         String readyLabel = "Rich editor ready · " + variant.hashCode();
         status = label(webVariant ? "Loading editor" : readyLabel);
@@ -210,7 +212,8 @@ public class DynamicNotebookActivity extends Activity {
             });
             if (unlisted) webBody.setImportantForAccessibility(android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
             String attrs = "delayed-web-body".equals(variant) ? "" : "role='textbox' aria-label='본문' contenteditable='true'";
-            webBody.loadDataWithBaseURL("https://fixture.invalid/", "<meta name='viewport' content='width=device-width'><div id='article' "+attrs+" style='min-height:100px'> </div>","text/html","utf-8",null);
+            String bodyStyle = "min-height:100px" + ("unlisted-web-gap".equals(variant) ? ";background:#11A761" : "");
+            webBody.loadDataWithBaseURL("https://fixture.invalid/", "<meta name='viewport' content='width=device-width'><div id='article' "+attrs+" style='"+bodyStyle+"'> </div>","text/html","utf-8",null);
             content.addView(webBody,new LinearLayout.LayoutParams(-1,240));
         } else {
             if (variant.startsWith("unlisted-no-ime")) {
@@ -253,6 +256,15 @@ public class DynamicNotebookActivity extends Activity {
                     node.removeAction(android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_TEXT);
                 }
             });
+            if ("unlisted-two-paragraphs".equals(variant)) {
+                otherParagraph = new EditText(this);
+                otherParagraph.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+                otherParagraph.setImportantForAccessibility(android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+                otherParagraph.setShowSoftInputOnFocus(false);
+                otherParagraph.setText("기존 문단");
+                content.addView(otherParagraph,new LinearLayout.LayoutParams(-1,150));
+                draftBody.setBackgroundColor(android.graphics.Color.rgb(17,167,97));
+            }
             if ("refuse-body".equals(variant)) draftBody.setOnTouchListener((view,event)->{draftTitle.requestFocus();return true;});
             if (variant.equals("unlisted-covered") || variant.equals("unlisted-placeholder")) {
                 FrameLayout layer = new FrameLayout(this);

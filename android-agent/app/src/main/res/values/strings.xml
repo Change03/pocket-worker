@@ -364,7 +364,19 @@
     <string name="body_not_ready">The first line of the body could not be located. Read the writing screen again when the body is visible.</string>
     <string name="body_title_active">The cursor stayed in the title. Select the first line of the post body and retry.</string>
     <string name="body_keyboard_unavailable">The body keyboard is not connected yet. Retry body input after the editor opens.</string>
-    <string name="body_field_unconfirmed">The phone could not distinguish the body from another field. Select the post body before retrying.</string>
+    <string name="body_field_unconfirmed">More than one input could be the post body. Choose its position on the controller.</string>
     <string name="body_covered">Another control covers the body. Close it and retry body input.</string>
     <string name="body_unverified">Text was sent to the editor, but the app did not confirm it. Check the draft before publishing.</string>
+    <string name="remote_paused">Remote control paused</string>
+    <string name="remote_waiting">Waiting for a connection</string>
+    <string name="pause_remote">Pause remote control</string>
+    <string name="resume_remote">Resume remote control</string>
+    <string name="retry_connection">Reconnect</string>
+    <string name="optional_video">Live video for the owner</string>
+    <string name="optional_api">On-device AI API settings</string>
+    <string name="local_api_help">These keys are for jobs handled by the spare phone’s own AI. Pickle uses its own model.</string>
+    <string name="pair_auto_help">Pairing turns on remote control once accessibility is enabled. Your paired operator can request a picture of the active app and touch the screen. Pause anytime on this phone.</string>
+    <string name="pointer_hint">Choose the first line on the controller preview and enter the post body there.</string>
+    <string name="pointer_focus">Focus the selected position</string>
+    <string name="pointer_changed">The selected position changed. Read the current screen and choose it again.</string>
 </resources>

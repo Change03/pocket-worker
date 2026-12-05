@@ -340,6 +340,16 @@ class DynamicScreenTest {
                 val (view,id)=field(titleField)
                 val action=JSONObject().put("type","TYPE").put("nodeId",id).put("text",value)
                 assertNull(service.approvalSummary(action,view))
+                if (!titleField && variant == "native-body") {
+                    val visual = dev.pocketworker.agent.core.agent.DirectTurn(view,null,apps,pointAtBody = true)
+                    val packet = visual.packet()
+                    assertTrue(packet.getBoolean("bodyInput"))
+                    val controls = packet.getJSONArray("controls")
+                    assertFalse((0 until controls.length()).any { controls.getJSONObject(it).getString("id") == id })
+                    val routed = visual.action(JSONObject().put("type","TYPE_BODY").put("text",value)) { it.toString() }
+                    assertEquals("TYPE",routed.getString("type"))
+                    assertEquals(id,routed.getString("nodeId"))
+                }
                 if (!titleField && variant=="delayed-web-body") {
                     assertTrue(view.nodes.getValue(id).isEditorSurface())
                     show("activate-rich-web")
@@ -478,6 +488,103 @@ class DynamicScreenTest {
             android.util.Log.i("PocketWorkerFixture", "Verified precise focus: $variant")
         }
         if (failures.isNotEmpty()) throw failures.first().apply { failures.drop(1).forEach(::addSuppressed) }
+    }
+
+    @Test fun mouseSelectsTheBodyFromPixelsAndRejectsAnOldPicture() = fixture { service, show ->
+        service.selectPhoneApps(job,true)
+        show("unlisted-two-paragraphs")
+        val (starting,id)=awaitRichTitle(service,"unlisted-two-paragraphs")
+        service.perform(JSONObject().put("type","TYPE").put("nodeId",id).put("text","성공"),starting)
+        var view=service.observe()
+        val text="본문 첫 줄\n마우스로 입력"
+        val automatic=JSONObject().put("type","TYPE_BODY").put("text",text)
+        val ambiguous=runCatching { service.perform(automatic,view) }.exceptionOrNull()
+        assertTrue("An unselected paragraph must not be guessed: $ambiguous",ambiguous is ManualAction && ambiguous.bodyFocusFailed())
+        suspend fun pick(): JSONObject {
+            view=service.observe()
+            val token=UUID.randomUUID().toString()
+            val jpeg=service.preview(view,token) ?: error("Missing active editor picture")
+            val bytes=android.util.Base64.decode(jpeg,android.util.Base64.NO_WRAP)
+            val image=android.graphics.BitmapFactory.decodeByteArray(bytes,0,bytes.size)
+            val x=image.width/2
+            val row=(0 until image.height).first { y->
+                val c=image.getPixel(x,y)
+                android.graphics.Color.green(c)>130 && android.graphics.Color.red(c)<55 && android.graphics.Color.blue(c) in 60..130
+            }
+            val y=(row+15).coerceAtMost(image.height-1)
+            val selected=JSONObject(automatic.toString()).put("previewId",token).put("x",x*9999/(image.width-1)).put("y",y*9999/(image.height-1))
+            image.recycle()
+            return selected
+        }
+        val stale=pick()
+        show("repaint-body")
+        assertTrue(runCatching { service.resolvePointer(view,stale) }.exceptionOrNull() is ManualAction)
+        show("unlisted-two-paragraphs")
+        val (reset,titleId)=awaitRichTitle(service,"unlisted-two-paragraphs")
+        service.perform(JSONObject().put("type","TYPE").put("nodeId",titleId).put("text","성공"),reset)
+        val chosen=pick()
+        val action=service.resolvePointer(view,chosen)
+        service.perform(action,view)
+        show("inspect-rich")
+        awaitScreen(service,"contents after the chosen mouse point"){ sc->entries(sc).any { it.optString("text")=="성공 | "+text+" | 기존 문단" } }
+        show("unlisted-web-gap")
+        val (webView,webTitle)=awaitRichTitle(service,"unlisted-web-gap")
+        service.perform(JSONObject().put("type","TYPE").put("nodeId",webTitle).put("text","웹 제목"),webView)
+        val webPoint=pick()
+        val webError = runCatching { service.perform(service.resolvePointer(view,webPoint),view) }.exceptionOrNull()
+        show("inspect-rich")
+        if (webError != null) {
+            val saved=awaitScreen(service,"inspect selected WebView"){ sc -> entries(sc).any { it.optString("text").contains("웹 제목 |") } }
+            val actual=entries(saved.body).first { it.optString("text").contains("웹 제목 |") }.optString("text")
+            throw AssertionError("WebView pointer after commit: $actual",webError)
+        }
+        awaitScreen(service,"selected WebView body"){ sc -> entries(sc).any { n ->
+            val contents=n.optString("text")
+            contents.startsWith("웹 제목 | ") && contents.contains("본문 첫 줄") && contents.contains("마우스로 입력")
+        } }
+        android.util.Log.i("PocketWorkerFixture","Verified visual pointer into unlisted WebView contenteditable")
+        show("editor")
+        val page=awaitScreen(service,"standard editor controls",matches=::editorReady)
+        val save=page.nodes.entries.single { it.value.viewIdResourceName=="android:id/button1" }
+        val token=UUID.randomUUID().toString()
+        assertNotNull(service.preview(page,token))
+        val area=requireNotNull(service.pointerFrame).area
+        val bounds=save.value.screenBounds()
+        val press=JSONObject().put("type","POINTER_TAP").put("previewId",token)
+            .put("x",(bounds.centerX()-area.left)*9999/(area.width()-1)).put("y",(bounds.centerY()-area.top)*9999/(area.height()-1))
+        val button=service.resolvePointer(page,press)
+        assertEquals("CLICK",button.getString("type"))
+        service.perform(button,page)
+        awaitScreen(service,"button invoked from picture"){ sc->entries(sc).any { it.optString("text")=="Draft saved" } }
+        android.util.Log.i("PocketWorkerFixture","Verified visual pointer from pixels, unchanged title and neighbouring paragraph, stale picture rejection and button click")
+    }
+
+    @Test fun pairedWorkerStartsWithoutModelOrVideoAndRemembersPause() = fixture { service, _ ->
+        val context = test.targetContext
+        val store=SecureStore(context)
+        val keys=listOf("relay.worker","relay.base","worker.pausedFor","plan.profile","key.openai","key.gemini")
+        val backup=keys.associateWith { store.get(it) }
+        val component=dev.pocketworker.agent.core.network.WorkerForegroundService::class.java
+        val running=dev.pocketworker.agent.core.network.WorkerForegroundService.running
+        val id=UUID.randomUUID().toString()
+        val origin="https://127.0.0.1:9"
+        val token=JSONObject().put("origin",origin).put("deviceId",id).put("access_token","fixture")
+            .put("refresh_token","fixture").put("expires_at",System.currentTimeMillis()+60000*5)
+        val main=android.content.Intent(context,MainActivity::class.java).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_CLEAR_TASK)
+        try {
+            store.putAll(keys.associateWith { "" }+mapOf("relay.worker" to token.toString(),"relay.base" to origin))
+            context.startActivity(main)
+            withTimeout(15000){while(!running.value)delay(100)}
+            assertFalse(dev.pocketworker.agent.core.mirror.ScreenShareService.active.value)
+            context.startService(android.content.Intent(context,component).setAction("STOP"))
+            withTimeout(7000){while(running.value || store.get("worker.pausedFor")!=id)delay(100)}
+            context.startActivity(main)
+            delay(1200)
+            assertFalse(running.value)
+            android.util.Log.i("PocketWorkerFixture","Verified paired auto-start without model or media projection, and persisted pause")
+        } finally {
+            context.stopService(android.content.Intent(context,component));store.putAll(backup)
+        }
     }
 
     @Test fun focusedNativeInputWithoutAKeyboardOnlyFillsAnEmptyBody() = fixture { service, show ->

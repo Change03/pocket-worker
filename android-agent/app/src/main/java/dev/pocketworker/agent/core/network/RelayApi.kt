@@ -18,6 +18,10 @@ class RelayApi(val store: SecureStore) {
         private val pairLock = Mutex()
     }
     val base: String get() = store.get("relay.base")
+    fun pairedDeviceId(): String = JSONObject(store.get("relay.worker","{}")).let {
+        if (it.optString("origin") == base && it.optString("refresh_token").isNotBlank()) it.optString("deviceId") else ""
+    }
+
     fun configure(input: String) {
         val origin = runCatching { RelayAddress.origin(input) }.getOrElse { throw IllegalArgumentException(tr(R.string.bad_relay)) }
         if (origin != base) store.putAll(resetForOrigin(origin))

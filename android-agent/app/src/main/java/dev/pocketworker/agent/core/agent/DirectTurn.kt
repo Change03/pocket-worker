@@ -12,7 +12,8 @@ import dev.pocketworker.agent.tr
 import org.json.JSONArray
 import org.json.JSONObject
 
-internal class DirectTurn(private val view: Observation, private val app: String?, private val phoneApps: Map<String, String>? = null) {
+internal class DirectTurn(private val view: Observation, private val app: String?, private val phoneApps: Map<String, String>? = null,
+    pointAtBody: Boolean = false) {
     private val controls = linkedMapOf<String, Pair<String, String>>()
     private val text = linkedSetOf<String>()
     private val inApp = if (phoneApps == null) view.pkg == app else view.pkg in phoneApps
@@ -55,11 +56,12 @@ internal class DirectTurn(private val view: Observation, private val app: String
         for ((id,control) in offered) controls[id]=control
     }
 
-    private val cursorBodyOffered = inApp && phoneApps != null &&
-        view.bodyAnchor?.id !in controls && view.cursorBody != null
+    private val bodyField = view.bodyAnchor?.id?.takeIf { controls[it]?.first == "field" }
+    private val visualBody = pointAtBody && inApp && phoneApps != null && view.cursorBody != null
+    private val cursorBodyOffered = inApp && phoneApps != null && view.cursorBody != null && (bodyField == null || visualBody)
 
     fun packet() = JSONObject().put("turnId",view.id).put("inApp",inApp).put("text",JSONArray(text.toList()))
-        .put("controls",JSONArray(controls.map { (id, value) ->
+        .put("controls",JSONArray(controls.filterKeys { !visualBody || it != bodyField }.map { (id, value) ->
             JSONObject().put("id",id).put("kind",value.first).put("label",value.second)
         })).apply {
             if (cursorBodyOffered) put("bodyInput", true)
@@ -85,7 +87,8 @@ internal class DirectTurn(private val view: Observation, private val app: String
             "HOME" -> { require(phoneApps != null && inApp); out.put("type",type); R.string.direct_home }
             "TYPE_BODY" -> {
                 require(cursorBodyOffered)
-                out.put("type", type).put("text", raw.getString("text"))
+                if (bodyField == null) out.put("type", type) else out.put("type","TYPE").put("nodeId",bodyField)
+                out.put("text",raw.getString("text"))
                 R.string.direct_body
             }
             "CLICK", "TYPE" -> {
