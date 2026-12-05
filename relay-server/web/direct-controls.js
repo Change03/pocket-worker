@@ -44,6 +44,15 @@ export function directControls(send,serverNow) {
             const box=group(text("Enter text on phone","텍스트 입력")),input=entry(c.label,box,2000);
             button(text("Type in "+c.label,c.label+" 입력"),()=>{if(input.value.trim())act({type:"TYPE",nodeId:c.id,text:input.value});},box);
           }
+          if(turn.bodyInput) {
+            const box=group(text("Enter text on phone","텍스트 입력"));
+            const input=entry(text("Post body","본문"),box,2000);
+            input.rows=4;
+            const hint=document.createElement("p");
+            hint.textContent=text("Pocket Worker focuses the body and types at its cursor.","공기계가 본문에 커서를 놓고 그 위치에 입력해요.");
+            box.append(hint);
+            button(text("Type in post body","본문 입력"),()=>{if(input.value.trim())act({type:"TYPE_BODY",text:input.value});},box);
+          }
           const nav=group(text("Navigate","화면 이동"));
           for(const dir of ["UP","DOWN","LEFT","RIGHT"])button(text("Scroll "+dir.toLowerCase(),({UP:"위",DOWN:"아래",LEFT:"왼쪽",RIGHT:"오른쪽"})[dir]+"로 스크롤"),()=>act({type:"SCROLL",dir}),nav);
           button(text("Go back","뒤로"),()=>act({type:"BACK"}),nav);

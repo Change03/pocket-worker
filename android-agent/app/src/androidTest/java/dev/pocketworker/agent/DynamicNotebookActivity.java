@@ -80,9 +80,13 @@ public class DynamicNotebookActivity extends Activity {
         super.onNewIntent(intent);
         String change = intent.getStringExtra("change");
         if ("web-body".equals(change) || "delayed-web-body".equals(change) || "opaque-body".equals(change) || "native-body".equals(change) || "refuse-body".equals(change)) showRichEditor(change);
+        if (change != null && change.startsWith("unlisted-")) showRichEditor(change);
+        if ("focus-unlisted".equals(change) && draftBody != null) draftBody.requestFocus();
+        if ("scroll-to-cursor".equals(change)) { draftBody.requestFocus(); draftTitle.setVisibility(android.view.View.GONE); }
         if ("activate-rich-web".equals(change) && webBody != null) {
             activateRichBody(webBody, 30);
         }
+        if ("inspect-focus".equals(change)) status.setText("Title focus " + draftTitle.hasFocus() + ", body focus " + draftBody.hasFocus());
         if ("inspect-rich".equals(change)) {
             if (webBody != null) webBody.evaluateJavascript("document.querySelector('[contenteditable]').innerText",
                 value -> status.setText(draftTitle.getText() + " | " + value));
@@ -154,9 +158,10 @@ public class DynamicNotebookActivity extends Activity {
         timer.removeCallbacks(tick);
         content.removeAllViews();
         webBody = null;
-        status = label("Rich editor ready");
+        status = label("Rich editor ready · " + variant.hashCode());
         Button publish = new Button(this);
-        publish.setText("등록");
+        boolean unlisted = variant.startsWith("unlisted-");
+        publish.setText(unlisted ? "작성취소" : "등록");
         content.addView(publish);
         draftTitle = new EditText(this);
         draftTitle.setSingleLine(true);
@@ -178,7 +183,20 @@ public class DynamicNotebookActivity extends Activity {
             draftBody = new EditText(this);
             draftBody.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE);
             draftBody.setShowSoftInputOnFocus(false);
-            draftBody.setAccessibilityDelegate(new android.view.View.AccessibilityDelegate() {
+            if (unlisted) {
+                draftBody.setImportantForAccessibility(android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+                if (variant.equals("unlisted-single") || variant.equals("unlisted-labelled")) draftBody.setSingleLine(true);
+                if (variant.equals("unlisted-labelled")) draftBody.setHint("본문");
+                if (variant.equals("unlisted-password")) draftBody.setInputType(android.text.InputType.TYPE_CLASS_TEXT |
+                    android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD | android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+                if (variant.equals("unlisted-refused")) draftBody.setOnTouchListener((v, e) -> { draftTitle.requestFocus(); return true; });
+                if (variant.equals("unlisted-covered")) {
+                    Button cover = new Button(this);
+                    cover.setText("Cover");
+                    cover.setOnClickListener(v -> status.setText("Wrong cover"));
+                    content.addView(cover, new LinearLayout.LayoutParams(-1, 620));
+                }
+            } else draftBody.setAccessibilityDelegate(new android.view.View.AccessibilityDelegate() {
                 @Override public void onInitializeAccessibilityNodeInfo(android.view.View host, android.view.accessibility.AccessibilityNodeInfo node) {
                     super.onInitializeAccessibilityNodeInfo(host,node);
                     if ("native-body".equals(variant)) {

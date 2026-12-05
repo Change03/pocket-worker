@@ -3,6 +3,7 @@ package dev.pocketworker.agent.core.accessibility
 import dev.pocketworker.agent.R
 import dev.pocketworker.agent.tr
 import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.AccessibilityServiceInfo
 import android.accessibilityservice.GestureDescription
 import android.content.Intent
 import android.graphics.Bitmap
@@ -44,6 +45,8 @@ data class Observation(val id: String, val pkg: String, val window: Int, val bod
                        val rows: Map<String, String> = emptyMap(), val panes: List<String> = emptyList(),
                        val drawingOrder: Map<String,Int> = emptyMap(), val bodyImeAllowed: Boolean = false) {
     internal val bodyAnchor by lazy { findBodyAnchor() }
+    internal var previousCursorBody: CursorBody? = null
+    internal val cursorBody by lazy { findCursorBody() }
 }
 
 interface AgentDevice {
@@ -70,6 +73,7 @@ class AgentAccessibilityService : AccessibilityService(), AgentDevice {
     private var phoneScope = false
     private var phoneOperator = false
     private var scopedCommand: String? = null
+    private var lastCursorBody: CursorBody? = null
     @Volatile private var observedTarget: Pair<String,String>? = null
     private var previousApp: String? = null
     private var previousAt = 0L
@@ -80,8 +84,17 @@ class AgentAccessibilityService : AccessibilityService(), AgentDevice {
     private val price = Regex("""(?:\d[\d,.]*\s*원|[₩$€£]\s*\d)""")
     private val routineButton = Regex("""(?:검색(?:창|하기)?|닫기|광고\s*(?:닫기|건너뛰기)|건너뛰기|search|close|dismiss|skip(?: ad)?|×|✕)""", RegexOption.IGNORE_CASE)
     private val transaction = Regex("""(?:결제|주문|송금|이체|삭제|탈퇴)\s*(?:[₩\d]|금액|확인|정보|수단|예정|하시|할까요)|받는\s*(?:사람|분|계좌)|총\s*결제|checkout|order summary|payment method|amount due|recipient|are you sure|confirm (?:payment|transfer|deletion)""", RegexOption.IGNORE_CASE)
+    private var composingIme = false
+    private fun enableComposerIme(enable: Boolean) {
+        if (Build.VERSION.SDK_INT < 33 || composingIme == enable) return
+        val info = serviceInfo ?: return
+        val flag = AccessibilityServiceInfo.FLAG_INPUT_METHOD_EDITOR
+        serviceInfo = info.apply { flags = if (enable) flags or flag else flags and flag.inv() }
+        composingIme = enable
+    }
     override fun onServiceConnected() { restrictTo(emptyMap()); current = this }
     private fun restrictTo(apps: Map<String, String>) {
+        enableComposerIme(false)
         val info = serviceInfo
         if (info == null) {
             targets = emptyMap()
@@ -104,6 +117,7 @@ class AgentAccessibilityService : AccessibilityService(), AgentDevice {
     override suspend fun selectPhoneApps(commandId: String, operator: Boolean) = withContext(Dispatchers.Main.immediate) {
         if (serviceInfo == null) throw ManualAction(R.string.enable_service)
         val installed = NamedApps.installed(this@AgentAccessibilityService, phone = true)
+        if (scopedCommand != commandId) lastCursorBody = null
         scopedCommand = commandId
         phoneOperator = operator
         phoneScope = true
@@ -115,6 +129,7 @@ class AgentAccessibilityService : AccessibilityService(), AgentDevice {
         if (scopedCommand == commandId) {
             if (phoneScope) previousApp = null
             observedTarget = null
+            lastCursorBody = null
             phoneOperator = false
             phoneScope = false
             scopedCommand = null
@@ -122,6 +137,7 @@ class AgentAccessibilityService : AccessibilityService(), AgentDevice {
         }
     }
     fun endSession() {
+        lastCursorBody = null
         workerDisplay.clear()
         phoneOperator = false
         phoneScope = false
@@ -157,6 +173,8 @@ class AgentAccessibilityService : AccessibilityService(), AgentDevice {
     override fun observe(): Observation {
         unlocked()
         if (Build.VERSION.SDK_INT >= 33) clearCache()
+        val previousBody = lastCursorBody
+        lastCursorBody = null
         val root = rootInActiveWindow
         val pkg = root?.packageName?.toString().orEmpty()
         val observationId = UUID.randomUUID().toString()
@@ -164,6 +182,7 @@ class AgentAccessibilityService : AccessibilityService(), AgentDevice {
         if (root!=null) observedTarget = scopedCommand?.takeIf { pkg in apps }?.let { it to pkg }
         val body = JSONObject().put("observationId", observationId).put("allowedApps", JSONObject(apps))
         if (pkg !in apps || root == null) {
+            enableComposerIme(false)
             body.put("screen", "APP_SELECTION").put("allowedActions", JSONArray(listOf("LAUNCH_APP", "ASK_USER", "DONE")))
             return Observation(observationId, "", -1, body, "APP_SELECTION", emptyMap())
         }
@@ -191,8 +210,10 @@ class AgentAccessibilityService : AccessibilityService(), AgentDevice {
             val desc = n.contentDescription?.toString().orEmpty().take(120)
             val rid = n.viewIdResourceName.orEmpty().takeLast(96)
             val metadata = listOf(label, desc, rid, n.hintText?.toString().orEmpty(), n.paneTitle?.toString().orEmpty()).joinToString(" ")
-            if (n.isPassword || protectedText.containsMatchIn(metadata) || (phoneScope && privateControls.containsMatchIn(metadata)))
+            if (n.isPassword || protectedText.containsMatchIn(metadata) || (phoneScope && privateControls.containsMatchIn(metadata))) {
+                enableComposerIme(false)
                 throw ManualAction(R.string.sensitive_screen)
+            }
             val rect = Rect().also(n::getBoundsInScreen)
             val input = n.isInputField()
             if (!rect.isEmpty && (label.isNotBlank() || desc.isNotBlank() || n.isClickable || input || n.isScrollable ||
@@ -220,7 +241,13 @@ class AgentAccessibilityService : AccessibilityService(), AgentDevice {
         body.put("package", pkg).put("window", root.windowId).put("nodes", nodes).put("truncated", truncated)
             .put("screenBounds", JSONArray(listOf(screen.left, screen.top, screen.right, screen.bottom)))
         val fingerprint = hash(pkg + "|" + root.windowId + "|" + screen.flattenToString() + "|" + panes + "|" + nodes + "|" + order)
-        return Observation(observationId, pkg, root.windowId, body, fingerprint, byId, rows, panes, order,directPhone)
+        return Observation(observationId, pkg, root.windowId, body, fingerprint, byId, rows, panes, order,directPhone).also { observed ->
+            if (directPhone) {
+                observed.previousCursorBody = previousBody?.takeIf { it.title.windowId == root.windowId && it.title.packageName?.toString() == pkg }
+                lastCursorBody = observed.cursorBody
+                enableComposerIme(lastCursorBody != null || observed.bodyAnchor != null)
+            }
+        }
     }
 
     fun target(action: JSONObject, o: Observation): AccessibilityNodeInfo? {
@@ -233,6 +260,10 @@ class AgentAccessibilityService : AccessibilityService(), AgentDevice {
 
     override fun approvalSummary(action: JSONObject, o: Observation): String? {
         val type = action.getString("type")
+        if (type == "TYPE_BODY") {
+            if (!phoneOperator || o.cursorBody == null || o.operatorNeedsOwner(action, null)) throw ScreenChanged()
+            return null
+        }
         if (type !in setOf("CLICK", "TYPE", "BACK", "SCROLL")) return null
         val node = target(action, o)
         val selected = intendedNodeId(action, o)
@@ -407,6 +438,17 @@ class AgentAccessibilityService : AccessibilityService(), AgentDevice {
                     if (target != n || last.body.optBoolean("truncated") || !target.isClickable) changed()
                     val point = visiblePoint(last.window, target.screenBounds()) ?: changed()
                     if (!last.clearPoint(retry.id, point.x, point.y)) changed()
+                    gesture(Path().apply { moveTo(point.x.toFloat(), point.y.toFloat()) }, 75)
+                }
+            }
+            "TYPE_BODY" -> {
+                if (!phoneOperator || Build.VERSION.SDK_INT < 33 || !currentView.sameCursorComposer(o, true)) changed()
+                typeCursorBody(currentView, live.getString("text")) {
+                    val latest = observe()
+                    if (!latest.sameCursorComposer(currentView, true)) changed()
+                    val point = latest.cursorBody?.point ?: throw ManualAction(R.string.body_not_ready)
+                    val area = Rect(point.x - 1, point.y - 1, point.x + 1, point.y + 1)
+                    if (visiblePoint(latest.window, area) != point) throw ManualAction(R.string.body_not_ready)
                     gesture(Path().apply { moveTo(point.x.toFloat(), point.y.toFloat()) }, 75)
                 }
             }

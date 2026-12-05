@@ -1,6 +1,7 @@
 package dev.pocketworker.agent.core.accessibility
 
 import android.view.accessibility.AccessibilityNodeInfo
+import android.graphics.Point
 import android.graphics.Rect
 import android.os.Build
 import dev.pocketworker.agent.R
@@ -88,6 +89,56 @@ internal fun Observation.isDraftInput(node: AccessibilityNodeInfo): Boolean =
 internal data class BodyAnchor(val id: String, val area: Rect, val marked: Boolean)
 internal fun Observation.safeEditorChrome() = (editorChrome() + panes).none(guardedContext::containsMatchIn)
 
+private val cancelWriting = Regex("""(?:글\s*)?작성\s*취소|cancel (?:writing|post|editing)|discard (?:draft|post)""", RegexOption.IGNORE_CASE)
+private val qualifiedTitle = Regex("""(?:document|blog|post|article|se)title(?:input|field|text)?""")
+internal data class CursorBody(val title: AccessibilityNodeInfo, val chrome: AccessibilityNodeInfo, val point: Point?)
+
+internal fun Observation.findCursorBody(): CursorBody? {
+    if (!bodyImeAllowed || Build.VERSION.SDK_INT < 33 || !safeEditorChrome()) return null
+    val inputs = nodes.filterValues { it.isEnabled && it.isInputField() }
+    if (inputs.isEmpty()) {
+        val previous = previousCursorBody ?: return null
+        return previous.copy(point = null).takeIf {
+            previous.chrome != previous.title && nodes.values.any { node -> node.sameWritingControl(previous.chrome) }
+        }
+    }
+    val (titleId, title) = inputs.entries.singleOrNull()?.takeIf { it.value.titleField() } ?: return null
+    if (pkg != "com.nhn.android.blog" && !qualifiedTitle.matches(editorKey(title.viewIdResourceName).lowercase(Locale.ROOT))) return null
+    val chrome = nodes.values.firstOrNull { node -> node.isEnabled && !node.isInputField() &&
+        listOf(node.text, node.contentDescription).any { value ->
+            val label = value?.toString()?.publishCaption().orEmpty()
+            cancelWriting.matches(label) || isPublishLabel(label) || isDraftLabel(label)
+        }
+    } ?: title.takeIf { pkg == "com.nhn.android.blog" && editorKey(it.viewIdResourceName).equals("documenttitle", ignoreCase = true) }
+        ?: return null
+    if (nodes.any { (id, node) -> id != titleId && node.isInputField() }) return null
+    val screen = body.optJSONArray("screenBounds") ?: return null
+    val bounds = title.screenBounds()
+    val frame = Rect(screen.getInt(0), screen.getInt(1), screen.getInt(2), screen.getInt(3))
+    if (bounds.isEmpty || !frame.contains(bounds.centerX(), bounds.centerY())) return null
+    val x = bounds.left + bounds.width() / 3
+    val stride = (bounds.height() / 2).coerceIn(8, maxOf(8, frame.height() / 16))
+    val y = (1..6).map { bounds.bottom + stride * it }.firstOrNull { y ->
+        y < frame.bottom && nodes.none { (id, node) ->
+            id != titleId && !titleId.startsWith(id + ".") && node.screenBounds().contains(x, y) &&
+                (node.isClickable || node.isInputField() || node.isCheckable || !node.contentDescription.isNullOrBlank() || !node.text.isNullOrBlank())
+        }
+    }
+    return CursorBody(title, chrome, y?.let { Point(x, it) })
+}
+
+private fun AccessibilityNodeInfo.sameWritingControl(other: AccessibilityNodeInfo) = this == other &&
+    text?.toString() == other.text?.toString() && contentDescription?.toString() == other.contentDescription?.toString()
+
+internal fun Observation.sameCursorComposer(source: Observation, requireTitle: Boolean): Boolean {
+    val original = source.cursorBody ?: return false
+    if (pkg != source.pkg || window != source.window || !bodyImeAllowed || !safeEditorChrome() ||
+        nodes.values.none { it.sameWritingControl(original.chrome) }) return false
+    val titles = nodes.values.filter { it.isInputField() && it.titleField() }
+    if (titles.isEmpty()) return original.chrome != original.title && (!requireTitle || cursorBody?.title == original.title)
+    return titles.size == 1 && titles.first() == original.title && titles.first().text?.toString() == original.title.text?.toString()
+}
+
 internal fun Observation.findBodyAnchor(): BodyAnchor? {
     if (!bodyImeAllowed || Build.VERSION.SDK_INT < 33 || pkg.isEmpty() || !hasComposerControls()) return null
     val title = nodes.filterValues { it.isInputField() && it.marked(titleMark) }.values.singleOrNull() ?: return null
@@ -131,6 +182,9 @@ internal fun Observation.hydratedBody(source: Observation, hostId: String): Stri
 }
 
 internal fun AccessibilityNodeInfo.titleField() = marked(titleMark)
+internal fun namedBodyEditor(hint: CharSequence?, name: String?) =
+    listOf(hint, name).any { it != null && bodyMark.matches(editorKey(it)) }
+
 internal fun bodyEditorInfo(hint: CharSequence?, name: String?): Boolean =
     listOf(hint,name).none { value -> value != null && (fieldRisk.containsMatchIn(value) || titleMark.matches(editorKey(value))) }
 
@@ -140,6 +194,7 @@ internal fun Observation.operatorNeedsOwner(action: JSONObject, label: String?):
     if (chrome.any(guardedContext::containsMatchIn) || panes.any(protectedOperation::containsMatchIn)) return true
     val id = intendedNodeId(action, this)
     return when (action.getString("type")) {
+        "TYPE_BODY" -> cursorBody == null
         "TYPE" -> {
             val field = nodes[id] ?: return true
             if (id == bodyAnchor?.id) return false

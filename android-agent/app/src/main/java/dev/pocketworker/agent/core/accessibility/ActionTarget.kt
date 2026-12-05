@@ -130,6 +130,10 @@ internal fun revalidateAction(action: JSONObject, before: Observation, now: Obse
     val type = action.getString("type")
     if (type == "LAUNCH_APP") return action
     if (before.pkg.isEmpty() || before.pkg != now.pkg || before.window != now.window) throw ScreenChanged()
+    if (type == "TYPE_BODY") {
+        if (now.cursorBody == null || !now.sameCursorComposer(before, true)) throw ScreenChanged()
+        return action
+    }
     if (before.fingerprint == now.fingerprint) return action
     if (before.panes != now.panes || before.body.optJSONArray("screenBounds")?.toString() != now.body.optJSONArray("screenBounds")?.toString()) throw ScreenChanged()
     if (type in setOf("SCROLL", "BACK", "HOME")) {

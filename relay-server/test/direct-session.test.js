@@ -114,6 +114,8 @@ test("device-code login replaces the old identity and opens only direct phone co
   const turnId=randomUUID();
   report(job.commandId,"RUNNING",1,{directTurn:{turnId,inApp:true,currentApp:"Blog",controls:[{id:"r.1",kind:"tap",label:"등록"}],text:[]}});
   await take("ACK");
+  const bodyAction={type:"TYPE_BODY",text:"본문 첫 줄\nSecond line"};
+  assert.equal((await data(post(path+"/actions",{turnId,action:bodyAction},controller),409)).code,"CONTROL_NOT_OFFERED");
   const act={turnId,action:{type:"CLICK",nodeId:"r.1"}};
   assert.equal((await post(path+"/actions",act,first)).status,404);
   assert.equal((await post(path+"/actions",{...act,turnId:randomUUID()},controller)).status,409);
@@ -122,7 +124,18 @@ test("device-code login replaces the old identity and opens only direct phone co
   assert.equal((await get("/delegates",{...admin,...external})).status,403);
   await data(post(path+"/actions",act,controller),202);assert.deepEqual((await take("DIRECT_ACTION")).action,act.action);
   assert.equal((await data(post(endpoint,{...open,requestId:randomUUID()},external),409)).code,"DEVICE_BUSY");
-  report(job.commandId,"DONE",2,{result:"Registered"});await take("ACK");
+  const bodyTurn=randomUUID(), cursorRequest={turnId:bodyTurn,action:bodyAction};
+  report(job.commandId,"RUNNING",2,{directTurn:{turnId:bodyTurn,inApp:true,currentApp:"Blog",controls:[{id:"r.1",kind:"field",label:"제목"}],text:["작성취소"],bodyInput:true}});
+  await take("ACK");
+  const screen=(await data(get(path,controller))).directTurn;
+  assert.equal(screen.bodyInput,true);
+  assert.deepEqual(screen.controls.map(c=>c.label),["제목"]);
+  assert.equal((await post(path+"/actions",{...cursorRequest,turnId:randomUUID()},controller)).status,409);
+  assert.equal((await post(path+"/actions",{...cursorRequest,action:{...bodyAction,nodeId:"r.1"}},controller)).status,400);
+  await data(post(path+"/actions",cursorRequest,controller),202);
+  assert.deepEqual((await take("DIRECT_ACTION")).action,bodyAction);
+  await data(post(path+"/actions",cursorRequest,controller),202);
+  report(job.commandId,"DONE",3,{result:"Registered"});await take("ACK");
   assert.equal((await data(get(path,controller))).result,"Registered");
 
   const limited=await data(post("/delegates",{duration:"1h",deviceIds:[b.deviceId]},admin),201);
@@ -141,4 +154,13 @@ test("device-code login replaces the old identity and opens only direct phone co
   const stopped=await data(get(endpoint+"/"+own.commandId,external));
   assert.equal(stopped.state,"CANCELLED");assert.equal(stopped.pendingApproval,undefined);
   await frames.return();
+});
+
+test("cursor input requires a current in-app phone operator turn", async ()=>{
+  const {readTurn}=await import("../src/direct-control.js");
+  const now=Date.now(), view={turnId:randomUUID(),inApp:true,currentApp:"Notes",controls:[],text:[],bodyInput:true};
+  assert.equal(readTurn(view,now,now+60000,true,true).bodyInput,true);
+  assert.throws(()=>readTurn(view,now,now+60000,true,false));
+  assert.throws(()=>readTurn({...view,inApp:false,currentApp:undefined},now,now+60000,true,true));
+  assert.throws(()=>readTurn(view,now,now+60000,false,false));
 });

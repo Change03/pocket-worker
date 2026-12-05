@@ -317,22 +317,23 @@ class DynamicScreenTest {
         val apps=service.selectPhoneApps(job,true)
         for (variant in listOf("web-body","delayed-web-body","opaque-body","native-body","refuse-body")) {
             show(variant)
+            awaitScreen(service, variant) { sc -> entries(sc).any { it.optString("text") == "Rich editor ready · ${variant.hashCode()}" } }
             val title="Title kept "+variant
             val body="첫 줄\nSecond line"
             suspend fun field(titleField: Boolean): Pair<Observation,String> {
-                return withTimeout(12000) {
+                return withTimeoutOrNull(12000) {
                     while(true){
                         val view=service.observe()
                         val controls=dev.pocketworker.agent.core.agent.DirectTurn(view,null,apps).packet().getJSONArray("controls")
                         for(i in 0 until controls.length()){
                             val c=controls.getJSONObject(i)
                             val id=c.getString("id")
-                            if(c.getString("kind")=="field" && view.nodes.getValue(id).titleField()==titleField) return@withTimeout view to id
+                            if(c.getString("kind")=="field" && view.nodes.getValue(id).titleField()==titleField) return@withTimeoutOrNull view to id
                         }
                         delay(100)
                     }
                     error("Missing fixture field")
-                }
+                } ?: error("$variant titleField=$titleField; controls=" + dev.pocketworker.agent.core.agent.DirectTurn(service.observe(),null,apps).packet().optJSONArray("controls"))
             }
             suspend fun type(titleField:Boolean,value:String) {
                 val (view,id)=field(titleField)
@@ -368,6 +369,100 @@ class DynamicScreenTest {
             } }
             android.util.Log.i("PocketWorkerFixture","Verified body target: "+variant)
         }
+    }
+
+    @Test fun titleOnlyComposerUsesTheActualBodyCursor() = fixture { service, show ->
+        val apps = service.selectPhoneApps(job, true)
+        for (variant in listOf("unlisted-body", "unlisted-focused", "unlisted-scrolled", "unlisted-labelled", "unlisted-refused", "unlisted-single", "unlisted-password", "unlisted-covered")) {
+            show(variant)
+            val title = "제목은 그대로"
+            val body = if (variant == "unlisted-labelled") "이름이 있는 본문" else "첫 문단입니다.\nSecond paragraph."
+            val start = awaitScreen(service, variant) { screen ->
+                entries(screen).any { it.optString("text") == "Rich editor ready · ${variant.hashCode()}" } && entries(screen).count { it.optBoolean("editable") } == 1
+            }
+            val titleId = start.nodes.entries.single { it.value.isInputField() }.key
+            val onlyTitle = start.copy(pkg = "com.nhn.android.blog", nodes = mapOf(titleId to start.nodes.getValue(titleId)))
+            assertNotNull("Known blog document title without labelled chrome", onlyTitle.cursorBody)
+            assertNull(onlyTitle.copy(pkg = "unrelated.example").cursorBody)
+            service.perform(JSONObject().put("type", "TYPE").put("nodeId", titleId).put("text", title), start)
+            if (variant == "unlisted-focused") show("focus-unlisted")
+            if (variant == "unlisted-scrolled") { service.observe(); show("scroll-to-cursor") }
+            val current = if (variant == "unlisted-scrolled") awaitScreen(service, "body in view, title scrolled out") { sc ->
+                entries(sc).none { it.optBoolean("editable") } && entries(sc).any { it.optString("text") == "작성취소" }
+            } else service.observe()
+            assertNull(current.bodyAnchor)
+            val turn = dev.pocketworker.agent.core.agent.DirectTurn(current, null, apps)
+            val packet = turn.packet()
+            assertTrue(variant, packet.optBoolean("bodyInput"))
+            val offered = packet.getJSONArray("controls")
+            assertEquals(if (variant == "unlisted-scrolled") 0 else 1, (0 until offered.length()).count { offered.getJSONObject(it).getString("kind") == "field" })
+            val action = turn.action(JSONObject().put("type","TYPE_BODY").put("text",body)) { "Entering body" }
+            assertNull(service.approvalSummary(action, current))
+            val error = runCatching { service.perform(action, current) }.exceptionOrNull()
+            val shouldWrite = variant in setOf("unlisted-body", "unlisted-focused", "unlisted-scrolled", "unlisted-labelled")
+            if (shouldWrite && error != null) {
+                val binding = service.inputMethod?.currentInputEditorInfo
+                show("inspect-focus")
+                val focus = awaitScreen(service,variant) { sc -> entries(sc).any { it.optString("text").startsWith("Title focus") } }
+                throw AssertionError("$variant tap=${current.cursorBody?.point}, inputType=${binding?.inputType}, " +
+                    entries(focus.body).single { it.optString("text").startsWith("Title focus") }.getString("text"), error)
+            }
+            if (!shouldWrite) {
+                assertTrue("$variant: ${error?.javaClass?.simpleName}", error is ManualAction && error.resource == R.string.body_not_ready)
+                assertFalse(service.observe().body.toString().contains("Wrong cover"))
+            }
+            show("inspect-rich")
+            awaitScreen(service, "stored text for $variant") { screen ->
+                entries(screen).any { it.optString("text").trimEnd() == (title + " | " + if (shouldWrite) body else "").trimEnd() }
+            }
+            android.util.Log.i("PocketWorkerFixture","Verified cursor body: $variant")
+        }
+        show("unlisted-body")
+        val stale = awaitScreen(service, "before navigation") { screen -> entries(screen).any { it.optString("text")=="작성취소" } }
+        assertNotNull(stale.cursorBody)
+        show("editor-risk")
+        val changed = awaitScreen(service, "different context") { screen -> entries(screen).any { it.optString("text").contains("송금 금액") } }
+        assertFalse(dev.pocketworker.agent.core.agent.DirectTurn(changed, null, apps).packet().optBoolean("bodyInput"))
+        val attempt = JSONObject().put("type","TYPE_BODY").put("text","Never entered")
+        assertTrue(runCatching { service.perform(attempt, stale) }.exceptionOrNull() is ScreenChanged)
+    }
+
+    @Test fun directSessionRetainsTheBodyRetryAndWritesOnce() = fixture { service, show ->
+        show("unlisted-refused")
+        val value = "직접 입력\n한 번만"
+        val command = JSONObject().put("type","COMMAND").put("commandId",job).put("controlScope","phone").put("language","ko")
+            .put("operator",true).put("directSession",true).put("goal","Write a draft").put("deadline",Instant.now().plusSeconds(90).toString())
+        var turns = 0
+        var state = ""
+        lateinit var engine: AgentEngine
+        engine = AgentEngine(SecureStore(test.targetContext), command, { raw ->
+            val frame = JSONObject(raw)
+            assertEquals("REPORT", frame.getString("type"))
+            state = frame.getString("state")
+            assertTrue(frame.optString("summary"), state == "RUNNING" || state == "DONE")
+            engine.receive(JSONObject().put("type","ACK").put("seq",frame.getInt("seq")))
+            frame.optJSONObject("directTurn")?.let { turn ->
+                assertTrue(turn.optBoolean("bodyInput"))
+                val action = when (++turns) {
+                    1 -> JSONObject().put("type","TYPE_BODY").put("text",value)
+                    2 -> {
+                        assertTrue(frame.getString("display_status").contains("본문 커서"))
+                        show("focus-unlisted")
+                        JSONObject().put("type","TYPE_BODY").put("text",value)
+                    }
+                    3 -> JSONObject().put("type","DONE").put("result","Draft written")
+                    else -> error("Unexpected direct turn")
+                }
+                engine.receive(JSONObject().put("type","DIRECT_ACTION").put("turnId",turn.getString("turnId")).put("action",action))
+            }
+            true
+        }, {}, { service })
+        engine.run()
+        assertEquals("DONE", state)
+        assertEquals(3, turns)
+        service.selectPhoneApps(job, true)
+        show("inspect-rich")
+        awaitScreen(service, "one body insertion") { screen -> entries(screen).any { it.optString("text") == " | " + value } }
     }
 
     private fun pressPowerAndWaitForSleep(service: AgentAccessibilityService) {

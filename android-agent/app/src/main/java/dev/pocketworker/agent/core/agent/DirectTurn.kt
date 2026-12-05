@@ -55,10 +55,14 @@ internal class DirectTurn(private val view: Observation, private val app: String
         for ((id,control) in offered) controls[id]=control
     }
 
+    private val cursorBodyOffered = inApp && phoneApps != null &&
+        view.bodyAnchor?.id !in controls && view.cursorBody != null
+
     fun packet() = JSONObject().put("turnId",view.id).put("inApp",inApp).put("text",JSONArray(text.toList()))
         .put("controls",JSONArray(controls.map { (id, value) ->
             JSONObject().put("id",id).put("kind",value.first).put("label",value.second)
         })).apply {
+            if (cursorBodyOffered) put("bodyInput", true)
             if (phoneApps != null && inApp) put("currentApp", phoneApps.getValue(view.pkg))
             if (phoneApps != null && !inApp) put("apps", JSONArray(NamedApps.chooser(phoneApps)))
         }
@@ -79,6 +83,11 @@ internal class DirectTurn(private val view: Observation, private val app: String
                 }
             }
             "HOME" -> { require(phoneApps != null && inApp); out.put("type",type); R.string.direct_home }
+            "TYPE_BODY" -> {
+                require(cursorBodyOffered)
+                out.put("type", type).put("text", raw.getString("text"))
+                R.string.direct_body
+            }
             "CLICK", "TYPE" -> {
                 val id = raw.getString("nodeId")
                 require(inApp && controls[id]?.first == if (type=="TYPE") "field" else "tap")

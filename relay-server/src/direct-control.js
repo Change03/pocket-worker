@@ -12,10 +12,11 @@ const nodeId = value => {
   return value;
 };
 
-export function readTurn(raw, now, deadline, phone=false) {
-  fields(raw,phone?["turnId","inApp","controls","text","currentApp","apps"]:["turnId","inApp","controls","text"]);
+export function readTurn(raw, now, deadline, phone=false, operator=false) {
+  fields(raw,phone?["turnId","inApp","controls","text","currentApp","apps","bodyInput"]:["turnId","inApp","controls","text"]);
   check(typeof raw.inApp==="boolean" && Array.isArray(raw.controls) && raw.controls.length<=32 &&
     Array.isArray(raw.text) && raw.text.length<=8,400,"INVALID_TURN");
+  if (raw.bodyInput!==undefined) check(phone && operator && raw.inApp && raw.bodyInput===true,400,"INVALID_TURN");
   const controls=raw.controls.map(c=>{
     fields(c,["id","label","kind"]);
     check(c.kind==="tap" || c.kind==="field",400,"INVALID_CONTROL");
@@ -27,7 +28,7 @@ export function readTurn(raw, now, deadline, phone=false) {
   if(phone)check(raw.inApp ? typeof raw.currentApp==="string" : raw.currentApp===undefined,400,"INVALID_TURN");
   if(raw.apps!==undefined)check(phone && !raw.inApp && Array.isArray(raw.apps) && raw.apps.length<=24,400,"INVALID_TURN");
   const apps=raw.apps?.map(name=>string(name,80));
-  return {turnId:id(raw.turnId),...(apps?{apps}:{}),inApp:raw.inApp,controls,text,...(phone && raw.inApp?{currentApp:string(raw.currentApp,80)}:{}),expiresAt:new Date(Math.min(now+180000,deadline)).toISOString()};
+  return {turnId:id(raw.turnId),...(apps?{apps}:{}),inApp:raw.inApp,controls,text,...(raw.bodyInput?{bodyInput:true}:{}),...(phone && raw.inApp?{currentApp:string(raw.currentApp,80)}:{}),expiresAt:new Date(Math.min(now+180000,deadline)).toISOString()};
 }
 
 function readAction(input) {
@@ -35,6 +36,7 @@ function readAction(input) {
   switch(type) {
     case "CLICK": fields(input,["type","nodeId"]); return {type,nodeId:nodeId(input.nodeId)};
     case "TYPE": fields(input,["type","nodeId","text"]); return {type,nodeId:nodeId(input.nodeId),text:string(input.text,2000)};
+    case "TYPE_BODY": fields(input,["type","text"]);return {type,text:string(input.text,2000)};
     case "SCROLL":
       fields(input,["type","dir"]);check(["UP","DOWN","LEFT","RIGHT"].includes(input.dir),400,"INVALID_DIRECTION");return {type,dir:input.dir};
     case "OPEN_APP": fields(input,["type","name"]);return {type,name:string(input.name,80).trim()};
@@ -61,6 +63,7 @@ export async function submitAction(relay,job,data,now) {
   if (action.type==="OPEN") check(!turn.inApp,409,"APP_ALREADY_OPEN");
   else if (action.type==="OPEN_APP") check(action.name.length>0 && !/[\u0000-\u001f\u007f]/u.test(action.name),400,"INVALID_APP");
   else if (!["DONE","REFRESH"].includes(action.type)) check(turn.inApp,403,"APP_SCOPE");
+  if (action.type==="TYPE_BODY") check(phone && job.operator && turn.bodyInput===true,409,"CONTROL_NOT_OFFERED");
   if (action.nodeId) check(turn.controls.some(c=>c.id===action.nodeId && c.kind===(action.type==="TYPE"?"field":"tap")),409,"CONTROL_NOT_OFFERED");
   const ws=relay.socket(job.deviceId);
   const capabilities=ws?.deserializeAttachment();

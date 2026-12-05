@@ -360,6 +360,7 @@
     <string name="model_optional">Optional for Pickle and web direct control</string>
     <string name="post_body">Post body</string>
     <string name="post_title">Post title</string>
-    <string name="body_not_ready">Could not confirm the body editor. No text was entered.</string>
+    <string name="direct_body">Entering text at the post body cursor.</string>
+    <string name="body_not_ready">The body cursor was not found. Tap the body on the spare phone, read the screen again and retry.</string>
     <string name="body_unverified">Text was sent to the editor, but the app did not confirm it. Check the draft before publishing.</string>
 </resources>

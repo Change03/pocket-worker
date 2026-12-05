@@ -508,7 +508,7 @@ export class OwnerRelay extends DurableObject {
           delete job.directTurn;
           if (e.directTurn !== undefined) {
             check(isDirect(job) && peer.direct && (job.controlScope!=="phone" || peer.phoneControl) && (!job.operator || peer.operator) && e.state==="RUNNING" && e.step>(job.directStep || 0),409,"DIRECT_TURN_UNAVAILABLE");
-            const turn=readTurn(e.directTurn,now,job.deadline,job.controlScope==="phone");
+            const turn=readTurn(e.directTurn,now,job.deadline,job.controlScope==="phone",job.operator===true);
             check(job.lastDirect?.turnId!==turn.turnId,409,"TURN_ALREADY_USED");
             job.directTurn=turn; job.directStep=e.step;
           }

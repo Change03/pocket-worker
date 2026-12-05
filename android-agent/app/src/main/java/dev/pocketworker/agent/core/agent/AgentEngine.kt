@@ -40,6 +40,7 @@ class AgentEngine(private val store: SecureStore, private val command: JSONObjec
     private val automaticApps = !isDirect && command.optString("appSelection") == "automatic"
     private val usesPhoneApps = phoneControl || automaticApps
     private val answers = ArrayDeque<String>()
+    private var directRetryHint: String? = null
 
     fun receive(message: JSONObject) {
         if (message.optString("type") == "CANCEL" || message.optString("decision") == "DENY") cancelled = true
@@ -92,7 +93,9 @@ class AgentEngine(private val store: SecureStore, private val command: JSONObjec
     private suspend fun nextDirect(service: AgentDevice, view: Observation, apps: Map<String, String>): JSONObject {
         val turn = DirectTurn(view, if (phoneControl) null else apps.keys.single(), apps.takeIf { phoneControl })
         val until = android.os.SystemClock.elapsedRealtime()+180_000
-        report("RUNNING",t(R.string.direct_ready,directApp ?: apps[view.pkg] ?: t(R.string.direct_phone)),directTurn=turn.packet())
+        val status = directRetryHint ?: t(R.string.direct_ready,directApp ?: apps[view.pkg] ?: t(R.string.direct_phone))
+        directRetryHint = null
+        report("RUNNING",status,directTurn=turn.packet())
         val choice = waitFor("DIRECT_ACTION", (until-android.os.SystemClock.elapsedRealtime()).coerceAtLeast(1), service::ensureDisplayReady) { it.optString("turnId")==view.id }
         guard()
         service.ensureDisplayReady()
@@ -126,6 +129,7 @@ class AgentEngine(private val store: SecureStore, private val command: JSONObjec
         val valid = when (type) {
             "LAUNCH_APP" -> keys == setOf("type","package") && screen.optJSONObject("allowedApps")?.has(a.optString("package")) == true
             "CLICK" -> (keys == setOf("type","nodeId") && text("nodeId",160)) || (keys == setOf("type","x","y") && integer("x",0..32000) && integer("y",0..32000))
+            "TYPE_BODY" -> isDirect && phoneOperator && keys == setOf("type","text") && text("text",2000)
             "TYPE" -> keys == setOf("type","text","nodeId") && text("text",8000) && text("nodeId",160)
             "SCROLL" -> keys == setOf("type","dir") && a.optString("dir") in listOf("UP","DOWN","LEFT","RIGHT")
             "HOME" -> usesPhoneApps && keys == setOf("type")
@@ -316,7 +320,11 @@ class AgentEngine(private val store: SecureStore, private val command: JSONObjec
                         ledger("done")
                         return
                     }
-                    if (isDirect && e.resource in setOf(R.string.missing_item,R.string.unknown_target,
+                    if (isDirect && e.resource == R.string.body_not_ready) {
+                        takingAction = false
+                        ledger("observing")
+                        directRetryHint = t(e.resource)
+                    } else if (isDirect && e.resource in setOf(R.string.missing_item,R.string.unknown_target,
                             R.string.unlabelled,R.string.no_target,R.string.no_field,R.string.wrong_screen)) {
                         takingAction=false
                         ledger("observing")
