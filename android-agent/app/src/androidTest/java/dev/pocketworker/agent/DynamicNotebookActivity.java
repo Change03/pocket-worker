@@ -76,6 +76,15 @@ public class DynamicNotebookActivity extends Activity {
         return view;
     }
 
+    private void showEditorReadout(String value) {
+        getSystemService(android.view.inputmethod.InputMethodManager.class).hideSoftInputFromWindow(content.getWindowToken(), 0);
+        content.removeAllViews();
+        status = label(value);
+        content.addView(status);
+        content.requestFocus();
+        ((ScrollView) content.getParent()).scrollTo(0, 0);
+    }
+
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         String change = intent.getStringExtra("change");
@@ -86,11 +95,16 @@ public class DynamicNotebookActivity extends Activity {
         if ("activate-rich-web".equals(change) && webBody != null) {
             activateRichBody(webBody, 30);
         }
-        if ("inspect-focus".equals(change)) status.setText("Title focus " + draftTitle.hasFocus() + ", body focus " + draftBody.hasFocus());
+        if ("inspect-focus".equals(change)) {
+            final android.view.View body = webBody == null ? draftBody : webBody;
+            int[] pos = new int[2];
+            body.getLocationOnScreen(pos);
+            showEditorReadout("Title focus " + draftTitle.hasFocus() + ", body focus " + body.hasFocus() + ", top " + pos[1] + ", height " + body.getHeight());
+        }
         if ("inspect-rich".equals(change)) {
             if (webBody != null) webBody.evaluateJavascript("document.querySelector('[contenteditable]').innerText",
-                value -> status.setText(draftTitle.getText() + " | " + value));
-            else status.setText(draftTitle.getText() + " | " + draftBody.getText());
+                value -> showEditorReadout(draftTitle.getText() + " | " + value));
+            else showEditorReadout(draftTitle.getText() + " | " + draftBody.getText());
         }
         if ("editor".equals(change)) showEditor();
         if ("long-editor".equals(change)) {
@@ -158,7 +172,9 @@ public class DynamicNotebookActivity extends Activity {
         timer.removeCallbacks(tick);
         content.removeAllViews();
         webBody = null;
-        status = label("Rich editor ready · " + variant.hashCode());
+        boolean webVariant = "web-body".equals(variant) || "delayed-web-body".equals(variant) || "unlisted-web-gap".equals(variant);
+        String readyLabel = "Rich editor ready · " + variant.hashCode();
+        status = label(webVariant ? "Loading editor" : readyLabel);
         Button publish = new Button(this);
         boolean unlisted = variant.startsWith("unlisted-");
         publish.setText(unlisted ? "작성취소" : "등록");
@@ -166,21 +182,43 @@ public class DynamicNotebookActivity extends Activity {
         draftTitle = new EditText(this);
         draftTitle.setSingleLine(true);
         draftTitle.setShowSoftInputOnFocus(false);
-        draftTitle.setAccessibilityDelegate(new android.view.View.AccessibilityDelegate() {
-            @Override public void onInitializeAccessibilityNodeInfo(android.view.View host, android.view.accessibility.AccessibilityNodeInfo node) {
-                super.onInitializeAccessibilityNodeInfo(host,node);
-                node.setViewIdResourceName(getPackageName()+":id/document_title");
-            }
-        });
+        draftTitle.setId(dev.pocketworker.agent.test.R.id.document_title);
         content.addView(draftTitle);
-        if ("web-body".equals(variant) || "delayed-web-body".equals(variant)) {
+        draftTitle.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
+        if ("unlisted-next".equals(variant)) {
+            draftTitle.setShowSoftInputOnFocus(true);
+            draftTitle.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_NEXT);
+            draftTitle.setOnEditorActionListener((v, action, event) -> {
+                if (action != android.view.inputmethod.EditorInfo.IME_ACTION_NEXT) return false;
+                android.util.Log.i("PocketWorkerFixture", "Received title keyboard Next");
+                draftBody.requestFocus();
+                return true;
+            });
+        }
+        if (variant.equals("unlisted-gap") || variant.equals("unlisted-web-gap") || variant.equals("unlisted-placeholder")) {
+            content.addView(new android.view.View(this), new LinearLayout.LayoutParams(-1, 260));
+        }
+        if (webVariant) {
             webBody = new android.webkit.WebView(this);
             webBody.getSettings().setJavaScriptEnabled(true);
+            webBody.setWebViewClient(new android.webkit.WebViewClient() {
+                @Override public void onPageFinished(android.webkit.WebView view, String url) {
+                    view.evaluateJavascript("Boolean(document.getElementById('article'))", result -> {
+                        if (webBody == view && "true".equals(result)) status.setText(readyLabel);
+                    });
+                }
+            });
+            if (unlisted) webBody.setImportantForAccessibility(android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
             String attrs = "delayed-web-body".equals(variant) ? "" : "role='textbox' aria-label='본문' contenteditable='true'";
             webBody.loadDataWithBaseURL("https://fixture.invalid/", "<meta name='viewport' content='width=device-width'><div id='article' "+attrs+" style='min-height:100px'> </div>","text/html","utf-8",null);
             content.addView(webBody,new LinearLayout.LayoutParams(-1,240));
         } else {
-            draftBody = new EditText(this);
+            if (variant.startsWith("unlisted-no-ime")) {
+                draftBody = new EditText(this) {
+                    @Override public android.view.inputmethod.InputConnection onCreateInputConnection(android.view.inputmethod.EditorInfo out) { return null; }
+                };
+                if (variant.endsWith("existing")) draftBody.setText("기존 본문");
+            } else draftBody = new EditText(this);
             draftBody.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE);
             draftBody.setShowSoftInputOnFocus(false);
             if (unlisted) {
@@ -189,13 +227,19 @@ public class DynamicNotebookActivity extends Activity {
                 if (variant.equals("unlisted-labelled")) draftBody.setHint("본문");
                 if (variant.equals("unlisted-password")) draftBody.setInputType(android.text.InputType.TYPE_CLASS_TEXT |
                     android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD | android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE);
-                if (variant.equals("unlisted-refused")) draftBody.setOnTouchListener((v, e) -> { draftTitle.requestFocus(); return true; });
-                if (variant.equals("unlisted-covered")) {
-                    Button cover = new Button(this);
-                    cover.setText("Cover");
-                    cover.setOnClickListener(v -> status.setText("Wrong cover"));
-                    content.addView(cover, new LinearLayout.LayoutParams(-1, 620));
-                }
+                if (variant.equals("unlisted-refused") || variant.equals("unlisted-next")) draftBody.setOnTouchListener((v, e) -> { draftTitle.requestFocus(); return true; });
+                if (variant.equals("unlisted-tall")) draftBody.setOnTouchListener((v, e) -> e.getY() > 70);
+                if (variant.equals("unlisted-next")) draftBody.setOnFocusChangeListener((v, focused) -> {
+                    if (focused) android.util.Log.i("PocketWorkerFixture", "Received next-field focus");
+                });
+                if (variant.equals("unlisted-moving")) draftBody.setOnFocusChangeListener((v, focused) -> {
+                    if (focused) {
+                        v.setImportantForAccessibility(android.view.View.IMPORTANT_FOR_ACCESSIBILITY_YES);
+                        LinearLayout.LayoutParams shifted = (LinearLayout.LayoutParams) v.getLayoutParams();
+                        shifted.topMargin = 280;
+                        v.setLayoutParams(shifted);
+                    }
+                });
             } else draftBody.setAccessibilityDelegate(new android.view.View.AccessibilityDelegate() {
                 @Override public void onInitializeAccessibilityNodeInfo(android.view.View host, android.view.accessibility.AccessibilityNodeInfo node) {
                     super.onInitializeAccessibilityNodeInfo(host,node);
@@ -210,10 +254,31 @@ public class DynamicNotebookActivity extends Activity {
                 }
             });
             if ("refuse-body".equals(variant)) draftBody.setOnTouchListener((view,event)->{draftTitle.requestFocus();return true;});
-            content.addView(draftBody,new LinearLayout.LayoutParams(-1,240));
+            if (variant.equals("unlisted-covered") || variant.equals("unlisted-placeholder")) {
+                FrameLayout layer = new FrameLayout(this);
+                layer.addView(draftBody, new FrameLayout.LayoutParams(-1,-1));
+                if (variant.equals("unlisted-covered")) {
+                    Button cover = new Button(this);
+                    cover.setText("Cover");
+                    cover.setOnClickListener(v -> status.setText("Wrong cover"));
+                    layer.addView(cover, new FrameLayout.LayoutParams(-1,-1));
+                } else {
+                    TextView prompt = label("본문을 입력해 주세요.");
+                    prompt.setGravity(android.view.Gravity.CENTER);
+                    prompt.setOnClickListener(v -> { prompt.setVisibility(android.view.View.GONE); draftBody.requestFocus(); });
+                    draftBody.setOnTouchListener((v,event) -> true);
+                    layer.addView(prompt, new FrameLayout.LayoutParams(-1,100));
+                }
+                content.addView(layer, new LinearLayout.LayoutParams(-1,240));
+            } else content.addView(draftBody,new LinearLayout.LayoutParams(-1,variant.equals("unlisted-tall") ? 540 : 240));
         }
-        content.addView(status);
+        content.addView(status, 0);
         draftTitle.requestFocus();
+        if (variant.equals("unlisted-next")) draftTitle.post(() -> {
+            android.view.inputmethod.InputMethodManager ime = getSystemService(android.view.inputmethod.InputMethodManager.class);
+            ime.restartInput(draftTitle);
+            ime.showSoftInput(draftTitle, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT);
+        });
     }
 
     private void showEditor() {

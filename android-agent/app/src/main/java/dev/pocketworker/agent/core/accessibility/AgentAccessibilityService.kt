@@ -84,6 +84,7 @@ class AgentAccessibilityService : AccessibilityService(), AgentDevice {
     private val price = Regex("""(?:\d[\d,.]*\s*원|[₩$€£]\s*\d)""")
     private val routineButton = Regex("""(?:검색(?:창|하기)?|닫기|광고\s*(?:닫기|건너뛰기)|건너뛰기|search|close|dismiss|skip(?: ad)?|×|✕)""", RegexOption.IGNORE_CASE)
     private val transaction = Regex("""(?:결제|주문|송금|이체|삭제|탈퇴)\s*(?:[₩\d]|금액|확인|정보|수단|예정|하시|할까요)|받는\s*(?:사람|분|계좌)|총\s*결제|checkout|order summary|payment method|amount due|recipient|are you sure|confirm (?:payment|transfer|deletion)""", RegexOption.IGNORE_CASE)
+    @Volatile internal var activeBodyWindow: Pair<String, Int>? = null
     private var composingIme = false
     private fun enableComposerIme(enable: Boolean) {
         if (Build.VERSION.SDK_INT < 33 || composingIme == enable) return
@@ -94,6 +95,7 @@ class AgentAccessibilityService : AccessibilityService(), AgentDevice {
     }
     override fun onServiceConnected() { restrictTo(emptyMap()); current = this }
     private fun restrictTo(apps: Map<String, String>) {
+        activeBodyWindow = null
         enableComposerIme(false)
         val info = serviceInfo
         if (info == null) {
@@ -170,7 +172,7 @@ class AgentAccessibilityService : AccessibilityService(), AgentDevice {
         while (SystemClock.elapsedRealtime() - lastEvent < 200 && SystemClock.elapsedRealtime() - start < 1800) delay(100)
     }
 
-    override fun observe(): Observation {
+    @Synchronized override fun observe(): Observation {
         unlocked()
         if (Build.VERSION.SDK_INT >= 33) clearCache()
         val previousBody = lastCursorBody
@@ -245,7 +247,7 @@ class AgentAccessibilityService : AccessibilityService(), AgentDevice {
             if (directPhone) {
                 observed.previousCursorBody = previousBody?.takeIf { it.title.windowId == root.windowId && it.title.packageName?.toString() == pkg }
                 lastCursorBody = observed.cursorBody
-                enableComposerIme(lastCursorBody != null || observed.bodyAnchor != null)
+                enableComposerIme(activeBodyWindow == (pkg to root.windowId) || lastCursorBody != null || observed.bodyAnchor != null)
             }
         }
     }
@@ -443,14 +445,7 @@ class AgentAccessibilityService : AccessibilityService(), AgentDevice {
             }
             "TYPE_BODY" -> {
                 if (!phoneOperator || Build.VERSION.SDK_INT < 33 || !currentView.sameCursorComposer(o, true)) changed()
-                typeCursorBody(currentView, live.getString("text")) {
-                    val latest = observe()
-                    if (!latest.sameCursorComposer(currentView, true)) changed()
-                    val point = latest.cursorBody?.point ?: throw ManualAction(R.string.body_not_ready)
-                    val area = Rect(point.x - 1, point.y - 1, point.x + 1, point.y + 1)
-                    if (visiblePoint(latest.window, area) != point) throw ManualAction(R.string.body_not_ready)
-                    gesture(Path().apply { moveTo(point.x.toFloat(), point.y.toFloat()) }, 75)
-                }
+                enterCursorBody(currentView, live.getString("text"))
             }
             "TYPE" -> {
                 val requestedId=intendedNodeId(live,currentView) ?: changed()
@@ -485,7 +480,12 @@ class AgentAccessibilityService : AccessibilityService(), AgentDevice {
                 if (!n.supportsSetText() && !bindBodyField()) {
                     try { useBody(verifyOnly=false); return@withContext }
                     catch (pending: ManualAction) {
-                        if (pending.resource!=R.string.body_not_ready || !bindBodyField()) throw pending
+                        if (!pending.bodyFocusFailed()) throw pending
+                        if (!bindBodyField()) {
+                            if (Build.VERSION.SDK_INT < 33 || !phoneOperator || currentView.cursorBody == null) throw pending
+                            enterCursorBody(currentView, expected)
+                            return@withContext
+                        }
                     }
                     catch (changed: ScreenChanged) { if (!bindBodyField()) throw changed }
                 }
@@ -527,6 +527,22 @@ class AgentAccessibilityService : AccessibilityService(), AgentDevice {
             }
         }
     }
+
+    @androidx.annotation.RequiresApi(33)
+    private suspend fun enterCursorBody(source: Observation, text: String) {
+        typeCursorBody(source, text, locate = {
+            val latest = observe()
+            if (!phoneOperator || !latest.sameCursorComposer(source, true)) throw ScreenChanged()
+            val target = detailedBodyTarget(latest) ?: latest.cursorBody?.point?.let { BodyFocusTarget(it) }
+            if (target != null && !bodyPointVisible(latest.window, target.point)) throw ManualAction(R.string.body_covered)
+            target
+        }, tap = { target ->
+            gesture(Path().apply { moveTo(target.point.x.toFloat(), target.point.y.toFloat()) }, 75)
+        })
+    }
+
+    internal fun bodyPointVisible(window: Int, point: Point) =
+        visiblePoint(window, Rect(point.x - 1, point.y - 1, point.x + 1, point.y + 1)) == point
 
     private fun visiblePoint(windowId: Int, bounds: Rect): Point? {
         val windows = this.windows

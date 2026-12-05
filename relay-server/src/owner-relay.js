@@ -135,7 +135,7 @@ export class OwnerRelay extends DurableObject {
       message = {type:"COMMAND", goal:job.goal, language:job.language || "en"};
       if (job.directApp) message.directApp=job.directApp;
       if (job.controlScope==="phone") message.controlScope="phone";
-      if (job.operator) message.operator=true;
+      if (job.operator) {message.operator=true;message.supportsBodyRetry=true;}
       if (job.directSession) message.directSession=true;
       if (!job.delegateId && !isDirect(job) && ws.deserializeAttachment()?.phoneControl) message.appSelection="automatic";
     }
@@ -510,6 +510,7 @@ export class OwnerRelay extends DurableObject {
             check(isDirect(job) && peer.direct && (job.controlScope!=="phone" || peer.phoneControl) && (!job.operator || peer.operator) && e.state==="RUNNING" && e.step>(job.directStep || 0),409,"DIRECT_TURN_UNAVAILABLE");
             const turn=readTurn(e.directTurn,now,job.deadline,job.controlScope==="phone",job.operator===true);
             check(job.lastDirect?.turnId!==turn.turnId,409,"TURN_ALREADY_USED");
+            if (turn.retryBodyTurnId) check(job.lastDirect?.bodyInput && turn.retryBodyTurnId===job.lastDirect.turnId,409,"INVALID_BODY_RETRY");
             job.directTurn=turn; job.directStep=e.step;
           }
           Object.assign(job, { pending, control: null, result, step: e.step, seq: e.seq });

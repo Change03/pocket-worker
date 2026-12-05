@@ -105,7 +105,7 @@ test("device-code login replaces the old identity and opens only direct phone co
   report(prior.commandId,"CANCELLED",2);await take("ACK");
   const job=await data(post(endpoint,open,controller),201), path=endpoint+"/"+job.commandId;
   const command=await take("COMMAND");
-  assert.equal(command.directSession,true);assert.equal(command.controlScope,"phone");assert.equal(command.operator,true);
+  assert.equal(command.directSession,true);assert.equal(command.controlScope,"phone");assert.equal(command.operator,true);assert.equal(command.supportsBodyRetry,true);
   assert.equal((await data(post(endpoint,open,controller))).commandId,job.commandId);
   assert.equal((await data(post(endpoint,{...open,requestId:randomUUID()},controller))).commandId,job.commandId);
   assert.equal((await get(path,first)).status,404);
@@ -135,7 +135,14 @@ test("device-code login replaces the old identity and opens only direct phone co
   await data(post(path+"/actions",cursorRequest,controller),202);
   assert.deepEqual((await take("DIRECT_ACTION")).action,bodyAction);
   await data(post(path+"/actions",cursorRequest,controller),202);
-  report(job.commandId,"DONE",3,{result:"Registered"});await take("ACK");
+  const retry={turnId:randomUUID(),inApp:true,currentApp:"Blog",controls:[],text:[],bodyInput:true};
+  report(job.commandId,"RUNNING",3,{directTurn:{...retry,retryBodyTurnId:randomUUID()}});
+  assert.equal((await take("ERROR")).code,"INVALID_BODY_RETRY");
+  report(job.commandId,"RUNNING",3,{directTurn:{...retry,retryBodyTurnId:bodyTurn}});await take("ACK");
+  assert.equal((await data(get(path,controller))).directTurn.retryBodyTurnId,bodyTurn);
+  const retryAction={turnId:retry.turnId,action:bodyAction};
+  await data(post(path+"/actions",retryAction,controller),202);assert.deepEqual((await take("DIRECT_ACTION")).action,bodyAction);
+  report(job.commandId,"DONE",4,{result:"Registered"});await take("ACK");
   assert.equal((await data(get(path,controller))).result,"Registered");
 
   const limited=await data(post("/delegates",{duration:"1h",deviceIds:[b.deviceId]},admin),201);

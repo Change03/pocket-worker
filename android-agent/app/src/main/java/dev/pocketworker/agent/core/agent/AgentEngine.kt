@@ -41,6 +41,7 @@ class AgentEngine(private val store: SecureStore, private val command: JSONObjec
     private val usesPhoneApps = phoneControl || automaticApps
     private val answers = ArrayDeque<String>()
     private var directRetryHint: String? = null
+    private var lastBodyTurn: String? = null
 
     fun receive(message: JSONObject) {
         if (message.optString("type") == "CANCEL" || message.optString("decision") == "DENY") cancelled = true
@@ -94,13 +95,19 @@ class AgentEngine(private val store: SecureStore, private val command: JSONObjec
         val turn = DirectTurn(view, if (phoneControl) null else apps.keys.single(), apps.takeIf { phoneControl })
         val until = android.os.SystemClock.elapsedRealtime()+180_000
         val status = directRetryHint ?: t(R.string.direct_ready,directApp ?: apps[view.pkg] ?: t(R.string.direct_phone))
+        val screen = turn.packet()
+        if (directRetryHint != null && command.optBoolean("supportsBodyRetry") && screen.optBoolean("bodyInput")) {
+            lastBodyTurn?.let { screen.put("retryBodyTurnId", it) }
+        }
         directRetryHint = null
-        report("RUNNING",status,directTurn=turn.packet())
+        report("RUNNING",status,directTurn=screen)
         val choice = waitFor("DIRECT_ACTION", (until-android.os.SystemClock.elapsedRealtime()).coerceAtLeast(1), service::ensureDisplayReady) { it.optString("turnId")==view.id }
         guard()
         service.ensureDisplayReady()
         check(android.os.SystemClock.elapsedRealtime()<until) { t(R.string.wait_expired) }
-        return turn.action(choice.getJSONObject("action")) { t(it) }
+        val action = turn.action(choice.getJSONObject("action")) { t(it) }
+        lastBodyTurn = view.id.takeIf { action.getString("type") == "TYPE_BODY" }
+        return action
     }
 
     private suspend fun countCall() {
@@ -320,7 +327,7 @@ class AgentEngine(private val store: SecureStore, private val command: JSONObjec
                         ledger("done")
                         return
                     }
-                    if (isDirect && e.resource == R.string.body_not_ready) {
+                    if (isDirect && e.bodyFocusFailed()) {
                         takingAction = false
                         ledger("observing")
                         directRetryHint = t(e.resource)

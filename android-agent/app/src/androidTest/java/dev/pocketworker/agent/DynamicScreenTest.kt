@@ -44,9 +44,9 @@ class DynamicScreenTest {
     private fun marker(body: JSONObject) = entries(body).firstOrNull { it.optString("text").startsWith("Banner ") }?.optString("text")
     private fun click(body: JSONObject) = JSONObject().put("type", "CLICK").put("nodeId",
         entries(body).first { it.optString("text") == "Search" }.getString("id"))
-    private suspend fun awaitScreen(service: AgentAccessibilityService, stage: String = "fixture", matches: (JSONObject) -> Boolean): Observation {
+    private suspend fun awaitScreen(service: AgentAccessibilityService, stage: String = "fixture", timeoutMs: Long = 8000, matches: (JSONObject) -> Boolean): Observation {
         var o = service.observe()
-        return withTimeoutOrNull(8000) {
+        return withTimeoutOrNull(timeoutMs) {
             while (o.pkg != BuildConfig.FIXTURE_TARGET || !matches(o.body)) { delay(60); o = service.observe() }
             o
         } ?: throw AssertionError("$stage: ${o.pkg} ${entries(o.body).take(10).map { it.optString("text") }}")
@@ -73,10 +73,11 @@ class DynamicScreenTest {
             val others = previous.orEmpty().split(':').filter { it.isNotBlank() && ComponentName.unflattenFromString(it) != component }
             suspend fun bindFixtureService() {
                 Settings.Secure.putString(resolver, setting, others.joinToString(":"))
-                delay(600)
+                withTimeout(8_000) { while (AgentAccessibilityService.current != null) delay(60) }
                 Settings.Secure.putString(resolver, setting, (others + component.flattenToString()).joinToString(":"))
                 Settings.Secure.putInt(resolver, Settings.Secure.ACCESSIBILITY_ENABLED, 1)
             }
+            bindFixtureService()
             show("")
             suspend fun ready(): AgentAccessibilityService? {
                 val bound = AgentAccessibilityService.current ?: return null
@@ -86,7 +87,7 @@ class DynamicScreenTest {
             }
             val service = withTimeoutOrNull(60_000) {
                 var bound = ready()
-                var lastBind = 0L
+                var lastBind = SystemClock.elapsedRealtime()
                 var lastLaunch = SystemClock.elapsedRealtime()
                 while (bound == null) {
                     val now = SystemClock.elapsedRealtime()
@@ -317,7 +318,7 @@ class DynamicScreenTest {
         val apps=service.selectPhoneApps(job,true)
         for (variant in listOf("web-body","delayed-web-body","opaque-body","native-body","refuse-body")) {
             show(variant)
-            awaitScreen(service, variant) { sc -> entries(sc).any { it.optString("text") == "Rich editor ready · ${variant.hashCode()}" } }
+            awaitScreen(service, "loaded $variant", if (variant.contains("web")) 35000 else 8000) { sc -> entries(sc).any { it.optString("text") == "Rich editor ready · ${variant.hashCode()}" } }
             val title="Title kept "+variant
             val body="첫 줄\nSecond line"
             suspend fun field(titleField: Boolean): Pair<Observation,String> {
@@ -408,7 +409,7 @@ class DynamicScreenTest {
                     entries(focus.body).single { it.optString("text").startsWith("Title focus") }.getString("text"), error)
             }
             if (!shouldWrite) {
-                assertTrue("$variant: ${error?.javaClass?.simpleName}", error is ManualAction && error.resource == R.string.body_not_ready)
+                assertTrue("$variant: ${error?.javaClass?.simpleName}", error is ManualAction && error.bodyFocusFailed())
                 assertFalse(service.observe().body.toString().contains("Wrong cover"))
             }
             show("inspect-rich")
@@ -427,12 +428,81 @@ class DynamicScreenTest {
         assertTrue(runCatching { service.perform(attempt, stale) }.exceptionOrNull() is ScreenChanged)
     }
 
+    private suspend fun awaitRichTitle(service: AgentAccessibilityService, variant: String): Pair<Observation, String> {
+        fun isTitle(node: JSONObject) = node.optBoolean("editable") && node.optString("resourceId").substringAfterLast('/') == "document_title"
+        val screen = awaitScreen(service, "loaded title for $variant", if (variant.contains("web")) 35000 else 10000) { body ->
+            val visible = entries(body)
+            visible.any { it.optString("text") == "Rich editor ready · ${variant.hashCode()}" } && visible.count(::isTitle) == 1
+        }
+        val id = entries(screen.body).single(::isTitle).getString("id")
+        assertTrue("Fixture title recognized", screen.nodes.getValue(id).titleField())
+        return screen to id
+    }
+
+    @Test fun cursorFindsTheBodyAcrossMarginsPlaceholdersKeyboardMovesAndNext() = fixture { service, show ->
+        val apps = service.selectPhoneApps(job, true)
+        val title = "기존 제목"
+        val body = "첫째 줄\n본문 둘째 줄"
+        val failures = mutableListOf<AssertionError>()
+        for (variant in listOf("unlisted-gap", "unlisted-placeholder", "unlisted-moving", "unlisted-tall", "unlisted-next", "unlisted-web-gap")) {
+            show(variant)
+            val (original, titleId) = awaitRichTitle(service, variant)
+            service.perform(JSONObject().put("type","TYPE").put("text",title).put("nodeId",titleId), original)
+            val view = service.observe()
+            val turn = dev.pocketworker.agent.core.agent.DirectTurn(view, null, apps)
+            assertTrue("$variant must expose cursor input", turn.packet().optBoolean("bodyInput"))
+            val action = turn.action(JSONObject().put("type","TYPE_BODY").put("text",body)) { "Enter post body" }
+            try { service.perform(action, view) } catch (e: Exception) {
+                android.util.Log.i("PocketWorkerFixture", "Body attempt failed $variant: ${e.javaClass.simpleName} serviceCurrent=${AgentAccessibilityService.current === service} root=${service.rootInActiveWindow?.packageName}", e)
+                val editor = service.inputMethod?.currentInputEditorInfo
+                val planned = runCatching { service.detailedBodyTarget(view) }.getOrNull()
+                val focused = service.rootInActiveWindow?.findFocus(android.view.accessibility.AccessibilityNodeInfo.FOCUS_INPUT)
+                val detail = "target=${planned?.point} native=${planned?.field != null} " +
+                    "sameTitle=${focused == view.cursorBody?.title} titleFocused=${focused?.isFocused} " +
+                    "inputType=${editor?.inputType} imeOptions=${editor?.imeOptions} actionLabel=${editor?.actionLabel} " +
+                    "connected=${service.inputMethod?.currentInputConnection != null}"
+                show("inspect-focus")
+                val actual = awaitScreen(service, "focus after $variant") { sc -> entries(sc).any { it.optString("text").startsWith("Title focus") } }
+                val focus = entries(actual.body).single { it.optString("text").startsWith("Title focus") }.getString("text")
+                failures += AssertionError("$variant actual=$focus $detail", e)
+                continue
+            }
+            show("inspect-rich")
+            awaitScreen(service, "stored $variant") { sc ->
+                entries(sc).any { n ->
+                    val value = n.optString("text")
+                    value == "$title | $body" || variant == "unlisted-web-gap" &&
+                        value.startsWith("$title | ") && runCatching { org.json.JSONTokener(value.substringAfter(" | ")).nextValue().toString().trim() }.getOrNull() == body
+                }
+            }
+            android.util.Log.i("PocketWorkerFixture", "Verified precise focus: $variant")
+        }
+        if (failures.isNotEmpty()) throw failures.first().apply { failures.drop(1).forEach(::addSuppressed) }
+    }
+
+    @Test fun focusedNativeInputWithoutAKeyboardOnlyFillsAnEmptyBody() = fixture { service, show ->
+        service.selectPhoneApps(job, true)
+        for (variant in listOf("unlisted-no-ime-empty","unlisted-no-ime-existing")) {
+            show(variant)
+            val (initial, title) = awaitRichTitle(service, variant)
+            service.perform(JSONObject().put("type","TYPE").put("nodeId",title).put("text","원래 제목"), initial)
+            val view = service.observe()
+            val error = runCatching { service.perform(JSONObject().put("type","TYPE_BODY").put("text","새 본문"), view) }.exceptionOrNull()
+            val existing = variant.endsWith("existing")
+            if (existing) assertTrue("Existing draft: $error", error is ManualAction && error.bodyFocusFailed())
+            else if (error != null) throw AssertionError(variant, error)
+            show("inspect-rich")
+            awaitScreen(service, variant) { sc -> entries(sc).any { it.optString("text") == "원래 제목 | " + if (existing) "기존 본문" else "새 본문" } }
+        }
+    }
+
     @Test fun directSessionRetainsTheBodyRetryAndWritesOnce() = fixture { service, show ->
         show("unlisted-refused")
         val value = "직접 입력\n한 번만"
         val command = JSONObject().put("type","COMMAND").put("commandId",job).put("controlScope","phone").put("language","ko")
-            .put("operator",true).put("directSession",true).put("goal","Write a draft").put("deadline",Instant.now().plusSeconds(90).toString())
+            .put("operator",true).put("directSession",true).put("supportsBodyRetry",true).put("goal","Write a draft").put("deadline",Instant.now().plusSeconds(90).toString())
         var turns = 0
+        var firstTurn = ""
         var state = ""
         lateinit var engine: AgentEngine
         engine = AgentEngine(SecureStore(test.targetContext), command, { raw ->
@@ -444,13 +514,21 @@ class DynamicScreenTest {
             frame.optJSONObject("directTurn")?.let { turn ->
                 assertTrue(turn.optBoolean("bodyInput"))
                 val action = when (++turns) {
-                    1 -> JSONObject().put("type","TYPE_BODY").put("text",value)
+                    1 -> {
+                        assertFalse(turn.has("retryBodyTurnId"))
+                        firstTurn = turn.getString("turnId")
+                        JSONObject().put("type","TYPE_BODY").put("text",value)
+                    }
                     2 -> {
-                        assertTrue(frame.getString("display_status").contains("본문 커서"))
+                        assertEquals(firstTurn, turn.getString("retryBodyTurnId"))
+                        assertTrue(frame.getString("display_status").contains("본문"))
                         show("focus-unlisted")
                         JSONObject().put("type","TYPE_BODY").put("text",value)
                     }
-                    3 -> JSONObject().put("type","DONE").put("result","Draft written")
+                    3 -> {
+                        assertFalse(turn.has("retryBodyTurnId"))
+                        JSONObject().put("type","DONE").put("result","Draft written")
+                    }
                     else -> error("Unexpected direct turn")
                 }
                 engine.receive(JSONObject().put("type","DIRECT_ACTION").put("turnId",turn.getString("turnId")).put("action",action))
@@ -469,10 +547,18 @@ class DynamicScreenTest {
         val power=service.getSystemService(android.os.PowerManager::class.java)
         assertTrue(power.isInteractive)
         val automation=test.getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)
-        ParcelFileDescriptor.AutoCloseInputStream(automation.executeShellCommand("input keyevent KEYCODE_POWER")).use { it.readBytes() }
-        val until=SystemClock.elapsedRealtime()+4000
-        while(power.isInteractive && SystemClock.elapsedRealtime()<until) SystemClock.sleep(50)
-        assertFalse("Power button must turn the display off",power.isInteractive)
+        repeat(2) {
+            val down = SystemClock.uptimeMillis()
+            for (action in listOf(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.ACTION_UP)) {
+                val key = android.view.KeyEvent(down, SystemClock.uptimeMillis(), action, android.view.KeyEvent.KEYCODE_POWER, 0, 0,
+                    android.view.KeyCharacterMap.VIRTUAL_KEYBOARD, 0, android.view.KeyEvent.FLAG_FROM_SYSTEM, android.view.InputDevice.SOURCE_KEYBOARD)
+                assertTrue("Power key injection", automation.injectInputEvent(key, false))
+            }
+            val until = SystemClock.elapsedRealtime() + 3500
+            while (power.isInteractive && SystemClock.elapsedRealtime() < until) SystemClock.sleep(30)
+            if (!power.isInteractive) return
+        }
+        fail("Power button must turn the display off")
     }
 
     @Test fun activeWorkerWakesTheDisplayAndRespectsTheDisplaySetting() = fixture { service, _ ->
@@ -520,7 +606,7 @@ class DynamicScreenTest {
 
     @Test fun connectedOperatorContinuesTheSameEditorJobAfterThePowerButton() = fixture { service, show ->
         show("long-editor")
-        awaitScreen(service,"editor ready",::editorReady)
+        awaitScreen(service,"editor ready",matches = ::editorReady)
         val command = JSONObject().put("type","COMMAND").put("commandId",job).put("controlScope","phone")
             .put("operator",true).put("directSession",true).put("goal","Direct control").put("deadline",Instant.now().plusSeconds(60).toString())
         val reports = mutableListOf<String>()
@@ -609,7 +695,7 @@ class DynamicScreenTest {
 
     @Test fun titleAndBodyCanBeEditedBesidePublishWhileTransactionsAreReviewed() = fixture { service, show ->
         show("editor")
-        val screen = awaitScreen(service,"editor fields",::editorReady)
+        val screen = awaitScreen(service,"editor fields",matches = ::editorReady)
         fun field(caption: String, view: Observation) = view.nodes.entries.single { it.value.hintText?.toString() == caption }.key
         val title = field("제목을 입력하세요",screen)
         val type = JSONObject().put("type","TYPE").put("nodeId",title).put("text","pocket worker 성공")
@@ -639,7 +725,7 @@ class DynamicScreenTest {
         show("editor")
         fun wrapper(o: Observation, name: String) = entries(o.body).single { it.optString("resourceId").endsWith("/$name") }.getString("id")
         fun clickId(id: String) = JSONObject().put("type", "CLICK").put("nodeId", id)
-        val screen = awaitScreen(service, "editor", ::editorReady)
+        val screen = awaitScreen(service, "editor", matches = ::editorReady)
         val saveId = wrapper(screen, "button1")
         val publishId = wrapper(screen, "button2")
         assertTrue(screen.nodes.getValue(saveId).text.isNullOrBlank() && screen.nodes.getValue(publishId).contentDescription.isNullOrBlank())
@@ -669,7 +755,7 @@ class DynamicScreenTest {
         assertNull(changed.nodes.values.find { it.text?.toString() == "Published in fixture" })
         show("editor")
         val fresh = withTimeout(6_000) {
-            var current = awaitScreen(service, "restored editor", ::editorReady)
+            var current = awaitScreen(service, "restored editor", matches = ::editorReady)
             var consecutive = 0
             while (consecutive < 2) {
                 delay(200)

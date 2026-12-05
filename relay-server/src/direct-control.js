@@ -13,10 +13,11 @@ const nodeId = value => {
 };
 
 export function readTurn(raw, now, deadline, phone=false, operator=false) {
-  fields(raw,phone?["turnId","inApp","controls","text","currentApp","apps","bodyInput"]:["turnId","inApp","controls","text"]);
+  fields(raw,phone?["turnId","inApp","controls","text","currentApp","apps","bodyInput","retryBodyTurnId"]:["turnId","inApp","controls","text"]);
   check(typeof raw.inApp==="boolean" && Array.isArray(raw.controls) && raw.controls.length<=32 &&
     Array.isArray(raw.text) && raw.text.length<=8,400,"INVALID_TURN");
   if (raw.bodyInput!==undefined) check(phone && operator && raw.inApp && raw.bodyInput===true,400,"INVALID_TURN");
+  if (raw.retryBodyTurnId!==undefined) check(raw.bodyInput===true && id(raw.retryBodyTurnId)!==raw.turnId,400,"INVALID_TURN");
   const controls=raw.controls.map(c=>{
     fields(c,["id","label","kind"]);
     check(c.kind==="tap" || c.kind==="field",400,"INVALID_CONTROL");
@@ -28,7 +29,7 @@ export function readTurn(raw, now, deadline, phone=false, operator=false) {
   if(phone)check(raw.inApp ? typeof raw.currentApp==="string" : raw.currentApp===undefined,400,"INVALID_TURN");
   if(raw.apps!==undefined)check(phone && !raw.inApp && Array.isArray(raw.apps) && raw.apps.length<=24,400,"INVALID_TURN");
   const apps=raw.apps?.map(name=>string(name,80));
-  return {turnId:id(raw.turnId),...(apps?{apps}:{}),inApp:raw.inApp,controls,text,...(raw.bodyInput?{bodyInput:true}:{}),...(phone && raw.inApp?{currentApp:string(raw.currentApp,80)}:{}),expiresAt:new Date(Math.min(now+180000,deadline)).toISOString()};
+  return {turnId:id(raw.turnId),...(apps?{apps}:{}),inApp:raw.inApp,controls,text,...(raw.bodyInput?{bodyInput:true}:{}),...(raw.retryBodyTurnId?{retryBodyTurnId:raw.retryBodyTurnId}:{}),...(phone && raw.inApp?{currentApp:string(raw.currentApp,80)}:{}),expiresAt:new Date(Math.min(now+180000,deadline)).toISOString()};
 }
 
 function readAction(input) {
@@ -68,7 +69,7 @@ export async function submitAction(relay,job,data,now) {
   const ws=relay.socket(job.deviceId);
   const capabilities=ws?.deserializeAttachment();
   check(capabilities?.direct===true && (!phone || capabilities.phoneControl===true) && (!job.operator || capabilities.operator===true),409,"DIRECT_WORKER_UNAVAILABLE");
-  job.lastDirect={turnId,hash:actionHash};
+  job.lastDirect={turnId,hash:actionHash,...(action.type==="TYPE_BODY"?{bodyInput:true}:{})};
   if (job.reviewer==="delegate") job.lastDirect.canRequestApproval=turn.inApp && ["CLICK","TYPE","SCROLL","BACK"].includes(action.type);
   job.directInFlight=true;
   delete job.directTurn;

@@ -10,7 +10,7 @@ Control from iPhone, Android, or PC — run native apps on a spare Android phone
 | Personal phone or computer | iOS Safari or its home-screen PWA, an Android browser, or a desktop browser |
 | Optional agent | Pickle, Muse or Operator/dot with a private direct-control link, or a ChatGPT Custom GPT with Actions |
 
-**Already connected?** Install the update over the existing APK on the spare phone. Start its session if needed, then reopen your existing Pickle link or web controller. [Download the beta 16 APK](https://github.com/Change03/pocket-worker/releases/download/v0.1.0-beta.16/pocket-worker-v0.1.0-beta.16.apk) · [Release notes and checksum](https://github.com/Change03/pocket-worker/releases/tag/v0.1.0-beta.16)
+**Already connected?** Install the update over the existing APK on the spare phone. Start its session if needed, then reopen your existing Pickle link or web controller. [Download the beta 17 APK](https://github.com/Change03/pocket-worker/releases/download/v0.1.0-beta.17/pocket-worker-v0.1.0-beta.17.apk) · [Release notes and checksum](https://github.com/Change03/pocket-worker/releases/tag/v0.1.0-beta.17)
 
 ## First-time setup in three steps
 
@@ -44,7 +44,7 @@ The QR shown **in the browser** registers a spare phone. The QR or six digits sh
 
 Try “Open my blog, title the post ‘First test’, write ‘The body is here’, and save a draft.” The agent opens its link, sees the current phone controls, and acts on each new screen. Publishing an ordinary post needs no separate Pocket Worker approval. The session stops before a protected transaction or account authorization. A reusable phone link can be revoked immediately in **Manage connections**. [Direct-control protocol and token limits](relay-server/protocol.md)
 
-**Writing a post.** Enter the title and body separately. On Android 13 or later, if the blog editor only shares its title, the direct controller can still offer **Post body → Type in post body**. Pickle focuses the body and inserts at its cursor. If the phone cannot find the body cursor, tap the body once on the spare phone, select **Read phone screen again**, and retry. If the app reports that the text was sent but could not be verified, check the draft before sending the same text again.
+**Writing a post.** Enter the title and body separately. On Android 13 or later, use **Post body** even when the writing screen lists only the title. The worker looks for the body field or its placeholder and can use the title keyboard’s **Next** action. It checks the active editor before inserting. If the keyboard is unavailable, it can fill a focused, empty Android text field and read the result back. This preserves existing draft text. If it stops before insertion, the controller explains what it found and keeps the unsent text in the same open tab for retry. If insertion was sent but could not be verified, check the draft before retrying.
 
 ## Keep the spare phone available
 

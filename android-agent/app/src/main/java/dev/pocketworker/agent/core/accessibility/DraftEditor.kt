@@ -182,8 +182,13 @@ internal fun Observation.hydratedBody(source: Observation, hostId: String): Stri
 }
 
 internal fun AccessibilityNodeInfo.titleField() = marked(titleMark)
+private val bodyPrompt = Regex("""(?:글\s*)?(?:본문|내용)(?:을|를)?\s*(?:입력|작성)(?:해\s*주세요|하세요|하기)?[.!…\s]*|(?:start writing|write (?:your|the) (?:post|content)|(?:enter|add) (?:post )?body)(?: here)?[.!…\s]*""", RegexOption.IGNORE_CASE)
+internal fun AccessibilityNodeInfo.hasBodyLabel(): Boolean = marked(bodyMark) ||
+    listOf(hintText, contentDescription?.takeUnless { it == text }, text?.takeIf { !isInputField() || isShowingHintText })
+        .any { it != null && bodyPrompt.matches(it.toString().trim()) }
+
 internal fun namedBodyEditor(hint: CharSequence?, name: String?) =
-    listOf(hint, name).any { it != null && bodyMark.matches(editorKey(it)) }
+    listOf(hint, name).any { it != null && (bodyMark.matches(editorKey(it)) || bodyPrompt.matches(it.toString().trim())) }
 
 internal fun bodyEditorInfo(hint: CharSequence?, name: String?): Boolean =
     listOf(hint,name).none { value -> value != null && (fieldRisk.containsMatchIn(value) || titleMark.matches(editorKey(value))) }

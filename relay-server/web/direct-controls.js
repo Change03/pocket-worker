@@ -1,6 +1,6 @@
 export function directControls(send,serverNow) {
   const panel=document.getElementById("direct"), controls=document.getElementById("screen-controls");
-  let rendered=null;
+  let rendered=null, pendingBody=null;
   const text=(en,ko)=>document.documentElement.lang==="ko"?ko:en;
   function button(label,fn,container=controls) {
     const b=document.createElement("button");b.type="button";b.textContent=label;b.onclick=fn;container.append(b);return b;
@@ -16,6 +16,8 @@ export function directControls(send,serverNow) {
   return function render(job,app,busy,phone) {
     panel.hidden=!app && !phone;document.getElementById("shared-app").textContent=phone?text("Spare phone","공기계"):app||"";
     const turn=job?.state==="RUNNING" && job.directTurn && Date.parse(job.directTurn.expiresAt)>serverNow()?job.directTurn:null;
+    if (pendingBody && (job?.commandId!==pendingBody.job || job.state!=="RUNNING" ||
+      turn && turn.turnId!==pendingBody.turn && turn.retryBodyTurnId!==pendingBody.turn)) pendingBody=null;
     let hint=text("Open direct control to see the phone screen.","직접 제어를 열면 공기계 화면이 표시돼요.");
     if(turn)hint="CURRENT_SCREEN · "+(turn.inApp ? turn.currentApp||app : text("Choose an app to open","열 앱을 선택하세요"));
     else if(job)hint=job.display_status||text("Reading the phone screen…","공기계 화면을 읽고 있어요.");
@@ -48,10 +50,15 @@ export function directControls(send,serverNow) {
             const box=group(text("Enter text on phone","텍스트 입력"));
             const input=entry(text("Post body","본문"),box,2000);
             input.rows=4;
+            if(pendingBody && turn.retryBodyTurnId===pendingBody.turn) input.value=pendingBody.text;
             const hint=document.createElement("p");
-            hint.textContent=text("Pocket Worker focuses the body and types at its cursor.","공기계가 본문에 커서를 놓고 그 위치에 입력해요.");
+            hint.textContent=turn.retryBodyTurnId && job.display_status ? job.display_status : text("Pocket Worker focuses the body and types at its cursor.","공기계가 본문에 커서를 놓고 그 위치에 입력해요.");
             box.append(hint);
-            button(text("Type in post body","본문 입력"),()=>{if(input.value.trim())act({type:"TYPE_BODY",text:input.value});},box);
+            button(text("Type in post body","본문 입력"),()=>{
+              if(!input.value.trim())return;
+              pendingBody={job:job.commandId,turn:turn.turnId,text:input.value};
+              act({type:"TYPE_BODY",text:input.value});
+            },box);
           }
           const nav=group(text("Navigate","화면 이동"));
           for(const dir of ["UP","DOWN","LEFT","RIGHT"])button(text("Scroll "+dir.toLowerCase(),({UP:"위",DOWN:"아래",LEFT:"왼쪽",RIGHT:"오른쪽"})[dir]+"로 스크롤"),()=>act({type:"SCROLL",dir}),nav);
