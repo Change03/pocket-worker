@@ -32,12 +32,13 @@
   <form id="issue-delegate" aria-labelledby="bridge-title">
     <p id="bridge-hint" class="muted"></p>
     <div id="direct-grant"><label for="bridge-app" data-t="sharedApp"></label><input id="bridge-app" maxlength="80" required autocomplete="off"></div>
+    <div id="reviewer-choice"><label for="bridge-reviewer" data-t="reviewerLabel"></label><select id="bridge-reviewer"><option value="delegate" selected data-t="reviewerPickle"></option><option value="owner" data-t="reviewerOwner"></option></select></div>
     <details id="bridge-options"><summary data-t="kitOptions"></summary><div class="bridge-options">
       <label for="bridge-mode" data-t="bridgeMode"></label><select id="bridge-mode"><option value="direct" selected data-t="modeDirect"></option><option value="commands" data-t="modeCommands"></option></select>
       <div id="command-scope" hidden><label for="bridge-device" data-t="bridgeDevice"></label><select id="bridge-device"><option value="selected" data-t="selectedWorker"></option><option value="*" data-t="allDevices"></option></select></div>
       <label for="ttl" data-t="duration"></label><select id="ttl"><option value="1h" data-t="oneHour"></option><option value="24h" data-t="oneDay"></option><option value="manual" data-t="untilRevoked"></option></select>
     </div></details>
-    <button id="issue-key" type="submit" data-t="quickCopy"></button>
+    <button id="issue-key" type="submit" data-t="delegateCopy"></button>
   </form>
   <p id="bridge-notice" role="status" aria-live="polite"></p>
   <div id="kit-fallback" hidden><label for="manual-kit" data-t="copyManually"></label><textarea id="manual-kit" rows="4" readonly autocomplete="off" spellcheck="false"></textarea></div>

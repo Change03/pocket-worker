@@ -27,6 +27,7 @@ function status(job, now) {
     goal: job.goal, summary: job.summary, display_status: job.display_status || job.summary, language: job.language || "en", updatedAt: iso(job.updated), history: job.history };
   if (job.state === "PENDING_APPROVAL") result.pendingApproval = job.pending;
   if (job.state === "PENDING_INPUT") result.pendingQuestion = job.pending;
+  if (job.reviewer === "delegate") result.reviewer = "delegate";
   if (job.state === "DONE") result.result = job.result;
   if (!TERMINAL.has(job.state)) result.retryAfterSeconds = now - job.updated < 60_000 ? 15 : 60;
   return result;
@@ -185,6 +186,7 @@ export class OwnerRelay extends DurableObject {
     check(!active || TERMINAL.has(active.state), 409, "DEVICE_BUSY");
     const job = { id: crypto.randomUUID(), requestId, deviceId, goal, language, started:now, delegateId:delegate?.id ?? null, directApp:delegate?.direct_app ?? null, deadline:Math.min(now + JOB_LIFETIME,delegate?.expires ?? Infinity),
       step: 0, seq: 0, history: [], decisions: [], pending: null, control: null };
+    if (delegate?.direct_app && delegate.reviewer==="delegate") job.reviewer="delegate";
     transition(job, "QUEUED", phrase(job,"Waiting for the worker.","공기계 전달 대기"), now);
     if(delegate) {
       await this.ensureAlarm(due(job));
@@ -195,7 +197,7 @@ export class OwnerRelay extends DurableObject {
     return receipt(job);
   }
 
-  async decide(job, kind, interaction, data, now) {
+  async decide(job, kind, interaction, data, now, actor="owner") {
     const approval = kind === "approvals";
     fields(data, approval ? ["decision", "observationId", "actionDigest"] : ["answer"]);
     if (approval) {
@@ -214,11 +216,13 @@ export class OwnerRelay extends DurableObject {
     check(job.state === (approval ? "PENDING_APPROVAL" : "PENDING_INPUT") &&
       p?.[approval ? "approvalId" : "questionId"] === interaction, 409, "STALE_INTERACTION");
     if (approval) check(p.observationId === data.observationId && p.actionDigest === data.actionDigest, 409, "STALE_OBSERVATION");
-    job.decisions.push({ id: interaction, kind, value });
+    job.decisions.push({ id: interaction, kind, value, actor });
     job.pending = null;
     job.control = { type: approval ? "APPROVAL_DECISION" : "INPUT_ANSWER", ...p, ...data };
     if (approval && data.decision === "DENY") {
       transition(job, "CANCELLED", phrase(job,"You declined this action.","사용자가 거절했습니다."), now);
+    } else if (actor==="delegate") {
+      transition(job,"RUNNING",approval ? phrase(job,"The external agent approved this action.","외부 AI가 이 동작을 승인했습니다.") : phrase(job,"The external agent answered the worker.","외부 AI가 공기계의 질문에 답했습니다."),now);
     } else {
       transition(job, "RUNNING", phrase(job,"Sending your decision to the worker.","사용자 응답을 공기계에 전달합니다."), now);
     }
@@ -384,6 +388,7 @@ export class OwnerRelay extends DurableObject {
           if (e.state === "PENDING_APPROVAL" || e.state === "PENDING_INPUT") {
             const p = e.pending;
             if (e.state === "PENDING_APPROVAL") {
+              if (job.reviewer==="delegate") check(peer.direct && job.directInFlight && job.lastDirect?.canRequestApproval && job.directStep===e.step,409,"DIRECT_ACTION_REQUIRED");
               fields(p, ["approvalId", "observationId", "actionDigest", "summary", "button_label"]);
               check(typeof p.actionDigest === "string" && /^[0-9a-f]{64}$/.test(p.actionDigest), 400, "INVALID_DIGEST");
               pending = { approvalId: id(p.approvalId), observationId: id(p.observationId), actionDigest: p.actionDigest, summary: string(p.summary, 600) };

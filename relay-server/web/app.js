@@ -172,7 +172,7 @@ function renderJobs() {
     const p=j.pendingApproval;
     if(j.state==="PENDING_APPROVAL" && p) {
       const card=node("section",null,"review"), actions=node("div",null,"actions"), expiry=node("small");
-      card.append(node("h2",t("review")),node("small",data?.devices.find(d=>d.deviceId===j.deviceId)?.displayName || j.deviceId));
+      card.append(node("h2",t(j.reviewer==="delegate"?"agentReview":"review")),node("small",data?.devices.find(d=>d.deviceId===j.deviceId)?.displayName || j.deviceId));
       if(j.goal)card.append(node("p",t("kitGoal")+" · "+j.goal));
       card.append(node("p",j.display_status),node("p",p.summary),node("p",t("button")+" · "+(p.button_label||t("untitled"))));
       const yes=control(t("approve"),decision(j,p,"APPROVE")), no=control(t("deny"),decision(j,p,"DENY"),"danger");
@@ -187,6 +187,7 @@ function renderJobs() {
     }
     if(j.result)box.append(node("p",j.result));
     if(j.pendingQuestion){const q=j.pendingQuestion,i=node("input");i.dataset.question=q.questionId;i.value=answers.get(q.questionId)||"";i.maxLength=500;i.setAttribute("aria-label",t("answer"));
+      if(j.reviewer==="delegate")box.append(node("small",t("agentQuestion")));
       box.append(node("p",q.prompt),i,control(t("reply"),async()=>{if(i.value.trim()){await api("/v1/commands/"+j.commandId+"/questions/"+q.questionId,{answer:i.value.trim()});await update();}}));}
     if(!terminal.has(j.state))box.append(control(t("cancel"),async()=>{await api("/v1/commands/"+j.commandId+"/cancel",{});await update();},"ghost"));
     box.append(events);const details=node("details");details.append(node("summary",t("logs")),node("pre",JSON.stringify({state:j.state,step:j.step,commandId:j.commandId},null,2)));box.append(details);list.append(box);

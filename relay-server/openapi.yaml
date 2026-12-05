@@ -381,6 +381,7 @@ components:
       type: object
       required: [commandId, deviceId, state, step, summary, updatedAt]
       properties:
+        reviewer: {type: string, enum: [owner, delegate], default: owner, description: 승인 및 질문 응답을 맡은 주체. 피클에 명시적으로 위임한 직접 조작 작업에서 delegate로 표시된다.}
         goal: {type: string, maxLength: 2000}
         display_status: {type: string, maxLength: 180}
         language: {type: string, enum: [en, ko]}

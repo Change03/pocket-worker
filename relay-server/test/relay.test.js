@@ -1,4 +1,5 @@
 import test from "node:test";
+import { on, once } from "node:events";
 import assert from "node:assert/strict";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { spawn, execFileSync } from "node:child_process";
@@ -481,5 +482,68 @@ test("local Wrangler relay", { timeout: 150000 }, async t => {
     assert.equal(closed.state,"FAILED");assert.equal(closed.directTurn,undefined);
     assert.ok(!(await result(req("/_test/inspect?id="+lost))).data.includes("Temporary fixture text"));
     await result(webAdmin("/delegates/"+second.id,"DELETE"));
+  });
+
+  await t.test("only an explicitly delegated reviewer can approve its own current action and answer its worker",async t=>{
+    const options={duration:"1h",deviceIds:[device],reviewer:"delegate"};
+    assert.equal((await webAdmin("/delegates","POST",options)).status,400);
+    assert.equal((await webAdmin("/delegates","POST",{...options,directApp:"Notes",reviewer:"admin"})).status,400);
+    const grant=()=>result(webAdmin("/delegates","POST",{...options,directApp:"Notebook Lab"}),201);
+    const agent=await grant(), other=await grant(), restricted=await issue();
+    const supported=new WebSocket(base.replace("http:","ws:")+"/v1/worker/socket",{headers:{Authorization:"Bearer "+peer.access_token,"X-Pocket-Direct":"1"}});
+    const messages=on(supported,"message",{signal:AbortSignal.timeout(30000)});
+    t.after(()=>{messages.return();supported.terminate();});
+    await once(supported,"open");
+    const take=async type=>{
+      const {value:[buffer]}=await messages.next(), frame=JSON.parse(String(buffer));
+      assert.equal(frame.type,type,JSON.stringify(frame));return frame;
+    };
+    const report=(job,seq,step,state,extra={})=>supported.send(JSON.stringify({type:"REPORT",commandId:job,seq,step,state,summary:"Fixture",...extra}));
+    const start=async key=>{
+      const {commandId:job}=await result(submit(key),202);await take("COMMAND");
+      const path="/jobs/"+job, turnId=randomUUID();
+      report(job,1,1,"RUNNING",{directTurn:{turnId,inApp:true,controls:[{id:"r.1",label:"블로그씨 질문",kind:"tap"}],text:[]}});await take("ACK");
+      const proof={approvalId:randomUUID(),observationId:randomUUID(),actionDigest:"f".repeat(64)};
+      const pending={...proof,summary:"Notebook Lab · open a question",button_label:"블로그씨 질문"};
+      report(job,2,1,"PENDING_APPROVAL",{pending});assert.equal((await take("ERROR")).code,"DIRECT_ACTION_REQUIRED");
+      await result(req(path+"/actions",key,{turnId,action:{type:"CLICK",nodeId:"r.1"}}),202);await take("DIRECT_ACTION");
+      report(job,2,1,"PENDING_APPROVAL",{pending});await take("ACK");
+      return {job,path,proof,pending};
+    };
+    assert.equal(agent.reviewer,"delegate");assert.equal(restricted.reviewer,"owner");
+    assert.equal((await req("/jobs",restricted.token,{deviceId:device,requestId:randomUUID(),goal:"Test",reviewer:"delegate"})).status,400);
+    assert.equal((await req("/delegates",agent.token,{...options,directApp:"Notebook Lab"})).status,403);
+    const {job,path,proof,pending}=await start(agent.token);
+    const snapshot=await result(req("/status",agent.token));assert.equal(snapshot.reviewer,"delegate");
+    assert.deepEqual(snapshot.jobs[0].pendingApproval,{...pending,expiresAt:snapshot.jobs[0].pendingApproval.expiresAt});
+    assert.equal((await req(path+"/approve",other.token,proof)).status,404);
+    assert.equal((await req(path+"/approve",restricted.token,proof)).status,403);
+    assert.equal((await req("/v1/commands/"+job+"/approvals/"+proof.approvalId,agent.token,proof)).status,403);
+    assert.equal((await req(path+"/approve",agent.token,{...proof,observationId:randomUUID()})).status,409);
+    assert.equal((await req(path+"/approve",agent.token,{...proof,actionDigest:"a".repeat(64)})).status,409);
+    await result(req(path+"/approve",agent.token,proof),202);
+    assert.equal((await take("APPROVAL_DECISION")).actionDigest,proof.actionDigest);
+    await result(req(path+"/approve",agent.token,proof),202);
+    const questionId=randomUUID(), answer={questionId,answer:"Use the regular editor"};
+    report(job,3,2,"PENDING_INPUT",{pending:{questionId,prompt:"Which editor?"}});await take("ACK");
+    assert.equal((await result(req(path,agent.token))).pendingQuestion.prompt,"Which editor?");
+    assert.equal((await req(path+"/answer",restricted.token,answer)).status,403);
+    assert.equal((await req(path+"/answer",other.token,answer)).status,404);
+    assert.equal((await req(path+"/answer",agent.token,{...answer,questionId:randomUUID()})).status,409);
+    await result(req(path+"/answer",agent.token,answer),202);assert.equal((await take("INPUT_ANSWER")).answer,answer.answer);
+    assert.equal((await req(path+"/answer",agent.token,{...answer,answer:"Different answer"})).status,409);
+    report(job,4,3,"DONE",{result:"Finished without an owner response"});await take("ACK");
+    const audit=JSON.parse((await result(req("/_test/inspect?id="+job))).data);
+    assert.deepEqual(audit.decisions.map(d=>d.actor),["delegate","delegate"]);
+    assert.equal(audit.state,"DONE");
+
+    const expired=await start(other.token);
+    await result(req("/_test/age-approval?id="+expired.job));await take("CANCEL");
+    assert.equal((await req(expired.path+"/approve",other.token,expired.proof)).status,410);
+    const revoked=await start(other.token);
+    await result(webAdmin("/delegates/"+other.id,"DELETE"));await take("CANCEL");
+    assert.equal((await req(revoked.path+"/approve",other.token,revoked.proof)).status,401);
+    report(revoked.job,3,1,"CANCELLED");await take("ACK");
+    for(const item of [agent,restricted])await result(webAdmin("/delegates/"+item.id,"DELETE"));
   });
 });

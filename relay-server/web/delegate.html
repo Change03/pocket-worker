@@ -8,7 +8,11 @@
 <dl><dt>DEVICE_STATUS</dt><dd id="device-state">OFFLINE</dd><dt>JOB_ID</dt><dd id="job-id">—</dd>
 <dt>JOB_STATUS</dt><dd id="job-state">IDLE</dd><dt>STEP_PROGRESS</dt><dd id="progress">0 / 20 · 0s</dd>
 <dt>CURRENT_ACTION</dt><dd id="action">—</dd><dt>FINAL_RESULT</dt><dd><pre id="result">—</pre></dd></dl>
-<p id="human" role="status" hidden></p></section>
+<p id="human" role="status" hidden></p>
+<form id="agent-decision" aria-labelledby="review-instructions" hidden>
+<p id="review-instructions"></p><pre id="review-detail"></pre>
+<div id="answer-row" hidden><label for="worker-answer">Answer for the worker</label><textarea id="worker-answer" rows="2" maxlength="500"></textarea></div>
+<button id="send-review" type="submit" disabled></button></form></section>
 <p id="notice" role="status"></p>
 <section id="direct" aria-label="Direct Android controls" hidden>
 <h2>Control <span id="shared-app"></span></h2>

@@ -9,7 +9,9 @@ function connectionKit(grant) {
   ] : ["Open this URL in a separate browser session, press Connect, select the spare phone and run only the task I request."];
   return ["Pocket Worker · External Agent Bridge", location.origin + "/delegate#" + fragment, ...instructions,
     "Check DEVICE_STATUS and JOB_STATUS. Wait 10–15 seconds between manual Refresh Job Status clicks. Run one job at a time.",
-    "For HUMAN_APPROVAL_REQUIRED or HUMAN_INPUT_REQUIRED, pause and ask the owner to review their personal controller. Resume only after the owner's decision. Read FINAL_RESULT and stop.",
+    grant.reviewer==="delegate" ?
+      "You handle DELEGATE_APPROVAL_REQUIRED and DELEGATE_INPUT_REQUIRED for this job. Read the action and original button, then approve it if it matches my request, or cancel the job. Answer worker questions from my instructions. For a device unlock or account sign-in, ask me to complete it on the phone. Read FINAL_RESULT and stop." :
+      "For HUMAN_APPROVAL_REQUIRED or HUMAN_INPUT_REQUIRED, pause and ask the owner to review their personal controller. Resume only after the owner's decision. Read FINAL_RESULT and stop.",
     "Keep the token private. Stop if it expires or is revoked."].join("\n\n");
 }
 
@@ -27,7 +29,7 @@ async function writeKit(text) {
 
 export function mountBridge({api, t, run}) {
   const form = $("issue-delegate"), app = $("bridge-app"), mode = $("bridge-mode"), ttl = $("ttl");
-  const scope = $("bridge-device"), panel = $("bridge-panel"), start = $("issue-key");
+  const scope = $("bridge-device"), reviewer = $("bridge-reviewer"), panel = $("bridge-panel"), start = $("issue-key");
   const grants = new Map();
   let available = [], selected = "", allowed = false, issued = [];
   let session = 0, selection = 0, listRevision = 0, busy = false;
@@ -54,15 +56,17 @@ export function mountBridge({api, t, run}) {
     form.hidden = !allowed || !available.length;
     panel.hidden = !allowed;
     $("direct-grant").hidden = !direct();
+    $("reviewer-choice").hidden = !direct();
     app.required = direct();
     app.placeholder = t("directExample");
     $("command-scope").hidden = direct();
     $("bridge-title").textContent = t(direct() ? "quickDirect" : "quickCommands");
-    $("bridge-hint").textContent = t(direct() ? "quickHint" : "commandHint");
+    const delegatedReview = direct() && reviewer.value==="delegate";
+    $("bridge-hint").textContent = t(delegatedReview ? "delegatedHint" : direct() ? "quickHint" : "commandHint");
     $("bridge-options").querySelector("summary").textContent = t("kitOptions") + " · " + ttl.selectedOptions[0].textContent;
-    start.textContent = t(direct() ? "quickCopy" : "copyCommands");
+    start.textContent = t(delegatedReview ? "delegateCopy" : direct() ? "quickCopy" : "copyCommands");
     start.disabled = busy || !allowed || Boolean(blocked());
-    for (const input of [app, mode, ttl, scope]) input.disabled = busy;
+    for (const input of [app, mode, ttl, scope, reviewer]) input.disabled = busy;
     $("bridge-notice").textContent = allowed ? errorText || (feedback ? t(feedback) : blocked() ? t(blocked()) : "") : "";
   }
   function drawList() {
@@ -74,7 +78,7 @@ export function mountBridge({api, t, run}) {
       const line = document.createElement("p");
       const names = item.deviceIds.map(id => available.find(d => d.deviceId === id)?.displayName || id.slice(0,8));
       line.append(document.createTextNode(item.id.slice(0,8) + " · " +
-        (item.directApp ? t("modeDirect") + " · " + item.directApp : t("modeCommands")) + " · " +
+        (item.directApp ? item.directApp + " · " + t(item.reviewer==="delegate" ? "reviewerPickle" : "reviewerOwner") : t("modeCommands")) + " · " +
         names.join(", ") + " · " + (item.expiresAt ? new Date(item.expiresAt).toLocaleString() : t("untilRevoked")) + " "));
       const remove = document.createElement("button");
       remove.type = "button"; remove.className = "bare"; remove.textContent = t("revoke"); remove.disabled = busy;
@@ -134,7 +138,7 @@ export function mountBridge({api, t, run}) {
     form.reset(); panel.open = false; $("bridge-options").open = false;
     clearFeedback(); render(); drawList();
   }
-  for (const el of [ttl, mode, scope]) el.onchange = () => { clearFeedback(); render(); };
+  for (const el of [ttl, mode, scope, reviewer]) el.onchange = () => { clearFeedback(); render(); };
   app.oninput = () => { clearFeedback(); render(); };
   panel.ontoggle = () => { if (panel.open && allowed) run(reload); };
   form.onsubmit = async event => {
@@ -145,7 +149,7 @@ export function mountBridge({api, t, run}) {
     clearFeedback();
     const owner = session, context = selection;
     const body = {duration:ttl.value, deviceIds:!direct() && scope.value === "*" ? available.map(d => d.deviceId).sort() : [selected]};
-    if (direct()) body.directApp = appName;
+    if (direct()) { body.directApp = appName; body.reviewer = reviewer.value; }
     const current = () => session === owner && selection === context && allowed;
     busy = true; feedback = "issuingKit"; render(); drawList();
     let grantId;

@@ -50,6 +50,7 @@ export async function submitAction(relay,job,data,now) {
   const ws=relay.socket(job.deviceId);
   check(ws?.deserializeAttachment()?.direct===true,409,"DIRECT_WORKER_UNAVAILABLE");
   job.lastDirect={turnId,hash:actionHash};
+  if (job.reviewer==="delegate") job.lastDirect.canRequestApproval=turn.inApp && ["CLICK","TYPE","SCROLL","BACK"].includes(action.type);
   job.directInFlight=true;
   delete job.directTurn;
   relay.write(job);

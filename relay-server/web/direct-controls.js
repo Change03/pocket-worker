@@ -15,8 +15,12 @@ export function directControls(send,serverNow) {
   return function render(job,app,busy) {
     panel.hidden=!app;document.getElementById("shared-app").textContent=app||"";
     const turn=job?.state==="RUNNING" && job.directTurn && Date.parse(job.directTurn.expiresAt)>serverNow()?job.directTurn:null;
-    document.getElementById("screen-state").textContent=turn ? (turn.inApp?"CURRENT_SCREEN · Shared app is open":"CURRENT_SCREEN · Shared app is in the background") :
-      (job?.state==="PENDING_APPROVAL"?"Owner approval pending.":job && !["DONE","FAILED","CANCELLED","EXPIRED","OUTCOME_UNKNOWN"].includes(job.state)?"Waiting for the worker. Refresh Job Status for the next screen.":"Run a task to see the available controls.");
+    let hint="Run a task to see the available controls.";
+    if(turn)hint=turn.inApp?"CURRENT_SCREEN · Shared app is open":"CURRENT_SCREEN · Shared app is in the background";
+    else if(job?.pendingApproval?.approvalId || job?.pendingQuestion?.questionId)hint="Respond to the current request above.";
+    else if(job?.state==="PENDING_APPROVAL")hint="Owner approval pending.";
+    else if(job && !["DONE","FAILED","CANCELLED","EXPIRED","OUTCOME_UNKNOWN"].includes(job.state))hint="Waiting for the worker. Refresh Job Status for the next screen.";
+    document.getElementById("screen-state").textContent=hint;
     if (rendered!==(turn?.turnId||null)) {
       controls.replaceChildren();rendered=turn?.turnId||null;
       if (turn) {
