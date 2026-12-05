@@ -406,6 +406,13 @@ class DynamicScreenTest {
                 val top=shell("dumpsys activity activities").lineSequence().firstOrNull { it.contains("topResumedActivity=") }
                 throw AssertionError("After waking: $top; focus="+service.rootInActiveWindow?.packageName,problem)
             }
+            shell("am start -W -a android.intent.action.MAIN -c android.intent.category.HOME")
+            val homeIntent=android.content.Intent(android.content.Intent.ACTION_MAIN).addCategory(android.content.Intent.CATEGORY_HOME)
+            val homes=service.packageManager.queryIntentActivities(homeIntent,0).map { it.activityInfo.packageName }.toSet()
+            withTimeout(5000) { while(service.rootInActiveWindow?.packageName?.toString() !in homes) delay(80) }
+            service.restoreAfterWake(job) { power.isInteractive && !keyguard.isKeyguardLocked }
+            awaitScreen(service,"resume from Android home"){true}
+            android.util.Log.i("PocketWorkerFixture","Verified return from Android home after wake")
             service.releaseApps(job)
             pressPowerAndWaitForSleep(service)
             assertTrue(runCatching { service.ensureDisplayReady() }.exceptionOrNull() is Locked)

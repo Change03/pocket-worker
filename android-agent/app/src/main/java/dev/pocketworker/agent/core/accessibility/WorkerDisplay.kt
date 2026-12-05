@@ -70,7 +70,11 @@ internal class WorkerDisplay(private val service: AgentAccessibilityService) {
                 result.await()
                 while (!isReady() && !protectedLock() && awaiting(token)) delay(75)
             }
-            if (isReady() && awaiting(token)) service.settle()
+            if (isReady() && awaiting(token)) {
+                service.settle()
+                val activeJob=synchronized(this) { job }
+                if (activeJob!=null) service.restoreAfterWake(activeJob) { isReady() && awaiting(token) }
+            }
         } catch (_: SecurityException) {
             return
         } finally {

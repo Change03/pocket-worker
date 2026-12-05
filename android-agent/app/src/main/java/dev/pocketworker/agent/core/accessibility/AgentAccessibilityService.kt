@@ -70,6 +70,7 @@ class AgentAccessibilityService : AccessibilityService(), AgentDevice {
     private var phoneScope = false
     private var phoneOperator = false
     private var scopedCommand: String? = null
+    @Volatile private var observedTarget: Pair<String,String>? = null
     private var previousApp: String? = null
     private var previousAt = 0L
     @Volatile private var lastEvent = 0L
@@ -113,6 +114,7 @@ class AgentAccessibilityService : AccessibilityService(), AgentDevice {
         workerDisplay.clear(commandId)
         if (scopedCommand == commandId) {
             if (phoneScope) previousApp = null
+            observedTarget = null
             phoneOperator = false
             phoneScope = false
             scopedCommand = null
@@ -124,6 +126,7 @@ class AgentAccessibilityService : AccessibilityService(), AgentDevice {
         phoneOperator = false
         phoneScope = false
         scopedCommand = null
+        observedTarget = null
         previousApp = null
         restrictTo(emptyMap())
     }
@@ -158,6 +161,7 @@ class AgentAccessibilityService : AccessibilityService(), AgentDevice {
         val pkg = root?.packageName?.toString().orEmpty()
         val observationId = UUID.randomUUID().toString()
         val apps = targets
+        if (root!=null) observedTarget = scopedCommand?.takeIf { pkg in apps }?.let { it to pkg }
         val body = JSONObject().put("observationId", observationId).put("allowedApps", JSONObject(apps))
         if (pkg !in apps || root == null) {
             body.put("screen", "APP_SELECTION").put("allowedActions", JSONArray(listOf("LAUNCH_APP", "ASK_USER", "DONE")))
@@ -272,6 +276,28 @@ class AgentAccessibilityService : AccessibilityService(), AgentDevice {
         previousAt = SystemClock.elapsedRealtime()
     }
 
+    private fun homePackages(): Set<String> {
+        val home = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+        return packageManager.queryIntentActivities(home,0).map { it.activityInfo.packageName }.toSet()
+    }
+
+    internal suspend fun restoreAfterWake(commandId: String, ready: () -> Boolean) {
+        val (observedJob,app) = observedTarget ?: return
+        if (observedJob!=commandId || scopedCommand!=commandId || app !in targets || !ready()) return
+        val homes=homePackages()
+        if (foregroundPackage() !in homes) return
+        delay(350)
+        if (!ready() || scopedCommand!=commandId || observedTarget!=(commandId to app) || foregroundPackage() !in homes) return
+        val intent=packageManager.getLaunchIntentForPackage(app) ?: return
+        intent.flags=Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_USER_ACTION or Intent.FLAG_ACTIVITY_NO_ANIMATION
+        try { startActivity(intent) }
+        catch (_: android.content.ActivityNotFoundException) { return }
+        catch (_: SecurityException) { return }
+        kotlinx.coroutines.withTimeoutOrNull(2500) {
+            while (ready() && foregroundPackage() in homes) delay(100)
+        }
+    }
+
     private fun foregroundPackage(): String? {
         val root = rootInActiveWindow ?: return null
         return try { root.packageName?.toString() } finally { if (Build.VERSION.SDK_INT < 33) root.recycle() }
@@ -281,7 +307,9 @@ class AgentAccessibilityService : AccessibilityService(), AgentDevice {
         withContext(Dispatchers.Main.immediate) {
             require(packageName in targets)
             var launched = false
-            val until = SystemClock.elapsedRealtime() + 8000
+            var retriedFromHome = false
+            val start = SystemClock.elapsedRealtime()
+            val until = start + 11000
             do {
                 checkActive()
                 val foreground = withContext(Dispatchers.IO) { foregroundPackage() }
@@ -299,6 +327,9 @@ class AgentAccessibilityService : AccessibilityService(), AgentDevice {
                 if (!launched) {
                     launchSelected(packageName)
                     launched = true
+                } else if (!retriedFromHome && SystemClock.elapsedRealtime()-start>=5500 && foreground in homePackages()) {
+                    retriedFromHome = true
+                    launchSelected(packageName)
                 }
                 delay(100)
             } while (SystemClock.elapsedRealtime() < until)
@@ -339,8 +370,8 @@ class AgentAccessibilityService : AccessibilityService(), AgentDevice {
         when (type) {
             "HOME" -> {
                 check(phoneScope)
-                val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
-                val homes = packageManager.queryIntentActivities(launcher, 0).map { it.activityInfo.packageName }.toSet()
+                observedTarget = null
+                val homes = homePackages()
                 check(performGlobalAction(GLOBAL_ACTION_HOME))
                 val reached = kotlinx.coroutines.withTimeoutOrNull(5000) {
                     while (true) {
