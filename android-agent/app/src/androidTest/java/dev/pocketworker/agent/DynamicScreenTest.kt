@@ -2,7 +2,6 @@ package dev.pocketworker.agent
 
 import android.app.UiAutomation
 import android.content.ComponentName
-import android.content.Intent
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.provider.Settings
@@ -64,29 +63,41 @@ class DynamicScreenTest {
         try {
             automation.adoptShellPermissionIdentity(android.Manifest.permission.WRITE_SECURE_SETTINGS)
             val others = previous.orEmpty().split(':').filter { it.isNotBlank() && ComponentName.unflattenFromString(it) != component }
-            if (AgentAccessibilityService.current?.serviceInfo == null) {
+            suspend fun bindFixtureService() {
                 Settings.Secure.putString(resolver, setting, others.joinToString(":"))
-                delay(450)
+                delay(600)
                 Settings.Secure.putString(resolver, setting, (others + component.flattenToString()).joinToString(":"))
                 Settings.Secure.putInt(resolver, Settings.Secure.ACCESSIBILITY_ENABLED, 1)
             }
+            show("")
             suspend fun ready(): AgentAccessibilityService? {
                 val bound = AgentAccessibilityService.current ?: return null
-                return bound.takeIf { runCatching { it.selectApps(job, "Search Notebook Lab", false).isNotEmpty() }.getOrDefault(false) }
+                return bound.takeIf { runCatching {
+                    it.selectApps(job, "Search Notebook Lab", false).isNotEmpty() && it.observe().pkg == BuildConfig.FIXTURE_TARGET
+                }.getOrDefault(false) }
             }
             val service = withTimeout(30_000) {
                 var bound = ready()
-                while (bound == null) { delay(100); bound = ready() }
+                var lastBind = 0L
+                while (bound == null) {
+                    if (SystemClock.elapsedRealtime() - lastBind >= 6000) {
+                        bindFixtureService()
+                        lastBind = SystemClock.elapsedRealtime()
+                    }
+                    delay(200)
+                    bound = ready()
+                }
                 bound
             }
-            show("")
             awaitScreen(service) { marker(it) != null && entries(it).any { n -> n.optString("text") == "Search" } }
             block(service, ::show)
         } finally {
             AgentAccessibilityService.current?.releaseApps(job)
-            context.startActivity(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            Settings.Secure.putString(resolver, setting, previous)
-            Settings.Secure.putInt(resolver, Settings.Secure.ACCESSIBILITY_ENABLED, enabled)
+            val home = ComponentName(context, MainActivity::class.java).flattenToShortString()
+            ParcelFileDescriptor.AutoCloseInputStream(automation.executeShellCommand("am start -W -n $home")).use { it.readBytes() }
+            if (Settings.Secure.getString(resolver, setting) != previous) Settings.Secure.putString(resolver, setting, previous)
+            if (Settings.Secure.getInt(resolver, Settings.Secure.ACCESSIBILITY_ENABLED, 0) != enabled)
+                Settings.Secure.putInt(resolver, Settings.Secure.ACCESSIBILITY_ENABLED, enabled)
             automation.dropShellPermissionIdentity()
         }
     }
