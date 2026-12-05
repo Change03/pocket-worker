@@ -24,7 +24,7 @@
     <string name="expired_code">The pairing code expired.</string>
     <string name="match_phrase">%1$s · Match this phrase on both devices: %2$s</string>
     <string name="pair_done">Pairing complete.</string>
-    <string name="confirm_pair">Pair with this controller</string>
+    <string name="confirm_pair">Confirm web connection</string>
     <string name="model_heading">Model connection</string>
     <string name="plan_connected">ChatGPT plan connected</string>
     <string name="plan_intro">Sign in on the worker and approve plan usage.</string>
@@ -46,7 +46,7 @@
     <string name="stop_worker">Stop worker session</string>
     <string name="long_settings">Extended operation settings</string>
     <string name="charging_tip">Review display and battery settings while charging. Unlock a secure screen on the worker.</string>
-    <string name="battery_settings">Battery optimization settings</string>
+    <string name="battery_settings">Display and battery</string>
     <string name="display_settings">Display settings</string>
     <string name="unlock_request">Unlock this phone</string>
     <string name="activity_history">Activity timeline</string>
@@ -115,7 +115,7 @@
     <string name="model_object">Expected one JSON action.</string>
     <string name="need_reauth">Sign in to ChatGPT on the worker.</string>
     <string name="reauth_ok">ChatGPT sign-in confirmed.</string>
-    <string name="locked">Unlock the worker on the device.</string>
+    <string name="locked">Unlock the spare phone with its PIN, pattern or biometrics. The task will resume when the screen is available.</string>
     <string name="wrong_screen">The screen changed. Observe it again.</string>
     <string name="sensitive_screen">Complete the verification directly on the worker.</string>
     <string name="missing_item">The selected item is no longer visible.</string>
@@ -159,7 +159,7 @@
     <string name="setup_access">Accessibility permission</string>
     <string name="setup_battery">Battery optimization exemption</string>
     <string name="setup_model">ChatGPT sign-in or API settings</string>
-    <string name="setup_pair">Pair iPhone, Android or web</string>
+    <string name="setup_pair">Connect to the web controller</string>
     <string name="setup_step">%1$d. %2$s · %3$s</string>
     <string name="ready">Ready</string>
     <string name="setup_needed">Set up</string>
@@ -213,14 +213,14 @@
     <string name="hero_working">Working on your request</string>
     <string name="hero_online">Ready for a message</string>
     <string name="hero_connecting">Connecting to the relay</string>
-    <string name="hero_pair">Connect your other phone</string>
+    <string name="hero_pair">Connect this phone to the web</string>
     <string name="hero_access">Enable app control</string>
     <string name="hero_model">Choose your AI connection</string>
     <string name="hero_ready">Ready to start</string>
-    <string name="pair_phone">Pair a controller</string>
+    <string name="pair_phone">Connect to the web</string>
     <string name="show_code">Show pairing code</string>
     <string name="connections">Device connections</string>
-    <string name="phone_paired">Controller paired</string>
+    <string name="phone_paired">Worker registered</string>
     <string name="code_waiting">Waiting for confirmation</string>
     <string name="battery_done">Battery exemption enabled</string>
     <string name="battery_optional">Optional for long sessions</string>
@@ -240,8 +240,8 @@
     <string name="login_unverified">Could not verify the connection. Return to the app and try again.</string>
     <string name="login_interrupted">The previous sign-in was interrupted. Check the connection below or try again.</string>
     <string name="pair_compare">Do both phones show this phrase? Confirm here to let the controller send commands.</string>
-    <string name="scan_from_phone">On your other Android, open Pocket Worker → Controller. On iPhone, scan using the Camera app.</string>
-    <string name="pair_manual">Enter the code or scan in the Android app. For Safari or desktop, open the address below. Confirm the matching phrase here within five minutes.</string>
+    <string name="scan_from_phone">Scan with the camera on your personal phone, or open the relay on your computer.</string>
+    <string name="pair_manual">In the browser, choose Sign in with device code and enter these six digits. Confirm the matching phrase here within five minutes.</string>
     <string name="copy_controller_address">Copy web address</string>
     <string name="controller_address_copied">Controller address copied.</string>
     <string name="which_app">Which installed app should I use? Reply with its name as shown on your worker. If two apps share a name, use the package ID.</string>
@@ -280,7 +280,7 @@
     <string name="auth_scope_help">Your identity was verified. To run the model, sign in again and allow ChatGPT plan usage, or configure an API key.</string>
     <string name="auth_storage_help">The phone could not save the credentials securely. Unlock the phone and sign in again.</string>
     <string name="auth_new_registration">Connect a different ChatGPT account</string>
-    <string name="setup_progress">Worker setup · %1$d of 4 ready</string>
+    <string name="setup_progress">Required setup · %1$d of 2 complete</string>
     <string name="test_connection">Test connection</string>
     <string name="connection_address">Check the address. Enter the relay hostname shown in Cloudflare.</string>
     <string name="connection_deploy">The Pocket Worker relay is not responding at this address yet. Check deployment status and the workers.dev address in Cloudflare.</string>
@@ -350,4 +350,16 @@
     <string name="direct_home">Returned to the Home screen.</string>
     <string name="direct_no_apps">Install an app you want to use on the spare phone.</string>
     <string name="direct_app_unavailable">Could not identify one available app by that name. Check the installed app name.</string>
+    <string name="display_asleep">The spare phone screen is off. Wake the screen to resume this task.</string>
+    <string name="display_waking">Waking the spare phone…</string>
+    <string name="lock_during_action">The phone locked during an action. Check its result before trying again.</string>
+    <string name="display_ready">Keep screen ready during work</string>
+    <string name="display_ready_help">If the power button turns off the screen during a job, the worker wakes it to continue. Unlock locally when Android asks for a credential. Use Stop in the notification to end the job.</string>
+    <string name="charging_settings">Open charging display settings</string>
+    <string name="charging_help">For long waits on power, turn on Stay awake in Android Developer options. To enable the menu, tap Build number seven times under About phone (on Galaxy, Software information).</string>
+    <string name="model_optional">Optional for Pickle and web direct control</string>
+    <string name="post_body">Post body</string>
+    <string name="post_title">Post title</string>
+    <string name="body_not_ready">Could not confirm the body editor. No text was entered.</string>
+    <string name="body_unverified">Text was sent to the editor, but the app did not confirm it. Check the draft before publishing.</string>
 </resources>

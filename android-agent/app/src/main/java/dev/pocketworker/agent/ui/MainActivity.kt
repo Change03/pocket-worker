@@ -22,12 +22,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.res.painterResource
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
@@ -44,7 +40,6 @@ class MainActivity : ComponentActivity() {
     internal val deviceSettings by lazy { DeviceSettings(this) }
     private var foreground by mutableStateOf(false)
     private var enabled by mutableStateOf(false)
-    private var role by mutableStateOf("worker")
     private var navigation by mutableIntStateOf(0)
     var batteryExempt by mutableStateOf(false)
         private set
@@ -54,15 +49,15 @@ class MainActivity : ComponentActivity() {
         val store = SecureStore(this)
         val api = RelayApi(store)
         if (api.base.isEmpty() && BuildConfig.DEFAULT_RELAY_ORIGIN.isNotEmpty()) api.configure(BuildConfig.DEFAULT_RELAY_ORIGIN)
-        role=store.get("role","worker")
-        acceptNotification(intent,store)
+        if (store.get("migration.workerOnly").isEmpty()) {
+            store.putAll(listOf("role","relay.controller","relay.nativePair","relay.job","relay.draft").associateWith { "" } + ("migration.workerOnly" to "done"))
+        }
         setContent {
             var origin by remember { mutableStateOf(api.base) }
             var base by remember(origin) { mutableStateOf(origin) }
             var message by remember { mutableStateOf("") }
             val scope=rememberCoroutineScope()
             val worker by WorkerForegroundService.running.collectAsState()
-            val watch by ControllerWatchService.active.collectAsState()
             var settings by rememberSaveable { mutableStateOf(origin.isEmpty()) }
             MaterialTheme(colorScheme = if (isSystemInDarkTheme()) NightPalette else DayPalette) {
                 Surface(Modifier.fillMaxSize(),color=MaterialTheme.colorScheme.background) {
@@ -73,25 +68,10 @@ class MainActivity : ComponentActivity() {
                             Text(tr(R.string.app_name),Modifier.weight(1f),style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold)
                             TextButton(onClick={settings=true}) {Text(tr(R.string.app_settings))}
                         }
-                        Surface(shape=RoundedCornerShape(14.dp),color=MaterialTheme.colorScheme.surfaceContainer) {
-                            Row(Modifier.fillMaxWidth().padding(4.dp)) {
-                                listOf("worker" to R.string.role_worker,"controller" to R.string.role_controller).forEach { (value,label) ->
-                                    val active = role == value
-                                    Surface(Modifier.weight(1f),shape=RoundedCornerShape(11.dp),
-                                        color=if(active)MaterialTheme.colorScheme.surface else Color.Transparent) {
-                                        Box(Modifier.selectable(active,role=Role.Tab) { role=value;store.put("role",value) }
-                                            .heightIn(min=44.dp),contentAlignment=Alignment.Center) {
-                                            Text(tr(label),fontWeight=if(active)FontWeight.Bold else FontWeight.Normal)
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        key(role,origin,navigation) {
+                        key(origin,navigation) {
                             Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(vertical=14.dp),
                                 verticalArrangement=Arrangement.spacedBy(14.dp)) {
-                                if(role=="worker") WorkerScreen(this@MainActivity,api,enabled,foreground) { origin=api.base; navigation++ }
-                                else ControllerScreen(this@MainActivity,api,foreground){ origin=api.base }
+                                WorkerScreen(this@MainActivity,api,enabled,foreground) { origin=api.base; navigation++ }
                             }
                         }
                     }
@@ -106,13 +86,13 @@ class MainActivity : ComponentActivity() {
                                 },label={Text(tr(label))})
                             }
                         }
-                        if(role=="worker") InviteScanner(api,!worker && !watch) {origin=api.base;settings=false;navigation++}
+                        InviteScanner(api,!worker) {origin=api.base;settings=false;navigation++}
                         Field(tr(R.string.relay_address),base,{base=it;message=""})
                         var testing by remember { mutableStateOf(false) }
                         OutlinedButton(enabled=!testing && base.isNotBlank(),onClick={
                             testing=true; scope.action({message=it}) {try{message=api.testConnection(base)}finally{testing=false}}
                         }) {Text(tr(R.string.test_connection))}
-                        if(base!=origin) Button(enabled=!worker && !watch && loginState.pending==null,onClick={
+                        if(base!=origin) Button(enabled=!worker && loginState.pending==null,onClick={
                             runCatching { api.configure(base);origin=api.base;message=tr(R.string.address_saved) }
                                 .onFailure {message=tr(R.string.invalid_address)}
                         }) { Text(tr(R.string.save_address)) }
@@ -121,18 +101,6 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
-    }
-    override fun onNewIntent(intent: Intent) {
-        super.onNewIntent(intent)
-        if(intent.action!=Intent.ACTION_VIEW) {
-            setIntent(intent)
-            acceptNotification(intent,SecureStore(this))
-        }
-    }
-    private fun acceptNotification(intent: Intent,store: SecureStore) {
-        if(intent.action==Intent.ACTION_VIEW || !intent.getBooleanExtra("controller",false)) return
-        role="controller";store.put("role",role)
-        intent.getStringExtra("job")?.let { store.put("relay.job",it);navigation++ }
     }
     override fun onStart() { super.onStart(); foreground=true }
     override fun onStop() { foreground=false;super.onStop() }

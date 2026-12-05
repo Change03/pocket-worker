@@ -17,6 +17,10 @@ internal class DeviceSettings(private val activity: Activity) {
 
     fun accessibility() = open(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
     fun appInfo() = open(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, appUri))
+    fun chargingDisplay(): Boolean {
+        val enabled = Settings.Global.getInt(activity.contentResolver, Settings.Global.DEVELOPMENT_SETTINGS_ENABLED, 0) == 1
+        return if (enabled) open(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)) else open(Intent(Settings.ACTION_DEVICE_INFO_SETTINGS))
+    }
     fun battery(): Boolean {
         if (activity.getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(activity.packageName)) return true
         return open(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, appUri)) || appInfo()

@@ -2,147 +2,103 @@
 
 # Pocket Worker
 
-**Control from iPhone, Android, or PC — Run on any spare Android phone.**
+Control from iPhone, Android, or PC — run native apps on a spare Android phone. The APK goes on the spare phone. Use a browser on your everyday device, or tell Pickle what to do in its chat.
 
-In the Android controller or a Custom GPT, “Open Naver” opens the app locally with zero model calls. The worker reports completion after verifying the foreground app.
+| Where | What you need |
+| --- | --- |
+| Spare phone that runs the apps | Android 10 or later, Wi-Fi and Pocket Worker |
+| Personal phone or computer | iOS Safari or its home-screen PWA, an Android browser, or a desktop browser |
+| Optional agent | Pickle, Muse or Operator/dot with a private direct-control link, or a ChatGPT Custom GPT with Actions |
 
-On the web, sign in with the code on the spare phone to open its current screen. Give a connected Pickle agent a goal in its own chat. It can open a blog, enter a title and body, and tap Publish.
+**Already connected?** Install the update over the existing APK on the spare phone. Start its session if needed, then reopen your existing Pickle link or web controller. [Download the beta 15 APK](https://github.com/Change03/pocket-worker/releases/download/v0.1.0-beta.15/pocket-worker-v0.1.0-beta.15.apk) · [Release notes and checksum](https://github.com/Change03/pocket-worker/releases/tag/v0.1.0-beta.15)
 
-| Role | Supported platforms | Entry point |
-| --- | --- | --- |
-| Controller | iPhone / iPad | Safari or the home-screen PWA |
-| Controller | Android | Mobile web, PWA or controller mode in the APK |
-| Controller | Desktop | Current desktop browser |
-| Controller | ChatGPT app or web | A Custom GPT with Actions configured for this relay |
-| Worker | **Spare Android 10+ phone required** | Worker mode in the APK with the user-enabled accessibility service |
-| Optional worker vision | Android 11+ | Owner-enabled screen capture in supported windows |
+## First-time setup in three steps
 
-## Quick start · three steps
+### 1. Open your relay in a browser
+
+The relay is the website that connects your devices. If you already have its address, open it. If the spare phone is already registered and showing a code, skip to step 3.
+
+To create your own relay, verify your Cloudflare account email, click the deployment button, and connect GitHub. A free Workers account is sufficient. In the deployment form, save a private setup code of at least 20 characters as `SETUP_CODE`. Open the generated `workers.dev` address, enter that code once, and choose an administrator password of at least 12 characters. The registration QR appears in the administrator dashboard. Allow extra time for email and deployment.
 
 [![Deploy to Cloudflare Workers](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/Change03/pocket-worker/tree/main/relay-server)
 
-<!-- Cloudflare copies the self-contained relay-server directory when Change03/pocket-worker is public. -->
-The button becomes available to other people when this repository is public. With this private repository, its owner can already use the Cloudflare dashboard to import it from GitHub, set the root directory to `relay-server`, and add the `SETUP_CODE` secret. Allow roughly three minutes of hands-on setup. Email delivery, the cloud build and Android updates can take longer. [Cloudflare deploy buttons](https://developers.cloudflare.com/workers/platform/deploy-buttons/)
+The public deployment button requires a public source repository. While this repository is private, an authorized account can import it from GitHub in Cloudflare and set the root directory to `relay-server`. GitHub also requires repository access to download private release assets. [Cloudflare deploy buttons](https://developers.cloudflare.com/workers/platform/deploy-buttons/)
 
-1. **Start your free relay · about two minutes.** Sign up for Cloudflare Workers Free, which does not require a payment card. Verify your email, click the badge and connect GitHub. In the setup-code field, enter a private 20-character or longer code from your password manager. Open the new `workers.dev` address, enter that code once and choose a different administrator password of at least 12 characters. A registration QR appears. Keep the Cloudflare secret saved in this deployment.
-2. **Prepare the spare phone · about one minute.** Install the signed APK on Android 10 or newer. Open **Worker → Scan controller QR** and scan the code on your own relay. The app saves the address and registers the device together. Follow the four setup cards for Accessibility, optional battery exemption, ChatGPT or an API key, and pairing. Start the worker session. [Download the latest APK](https://github.com/Change03/pocket-worker/releases)
-3. **Open the phone controls.** Visit the relay on your iPhone, Android phone or PC and select **Sign in with device code**. Enter the code on the spare phone and confirm the matching phrase there for this pairing. A single online phone opens directly at `/control`. On iPhone choose **Share → Add to Home Screen** for later visits. Two Android phones can also pair in the APK. Natural-language commands are available in the Android controller and Custom GPT Actions.
+### 2. Prepare the spare Android
 
-The two QR codes have different scan directions. The web registration QR goes **into the spare phone**. The worker’s QR goes **into another controller**. Each expires after five minutes. Without a camera, open **Settings**, enter the same relay address on both phones and choose **Test connection**. The app accepts a hostname with surrounding spaces or a trailing slash. The controller can also enter the six digits shown by the worker. To replace a code, open **Pair a controller → Get a new pairing code** on the spare. The six digits and QR change together, and the timer shows the time left on the relay. Enter the new code on the controller and match the phrase on both phones. Existing connections stay online.
+1. Install the release APK. On the spare phone tap **Scan controller QR** and scan the registration QR shown on the administrator’s website. This fills the relay address and registers the phone. If you already registered it, keep that connection.
+2. In Pocket Worker tap **Accessibility permission**, open Android settings, turn on **Pocket Worker device control**, and return to the app.
+3. Tap **Start worker session → Allow and start session**. Leave the phone connected to Wi-Fi. You are ready when Pocket Worker shows **Online**. Pickle and browser direct control can start with just device registration and Accessibility. Configure a model only if the spare phone will interpret natural-language jobs itself.
 
-The controller picks up the browser or Android language automatically. Use its language button to switch between English and Korean. New jobs retain the language selected when created. Dates and countdowns use the controller's local time zone.
+### 3. Connect the browser or Pickle
 
-## Watch the spare phone live
+| What you want to do | How to connect |
+| --- | --- |
+| Control the phone from a browser | On the spare phone open **Connect to the web controller** and show a pairing code. In the other browser open your relay, choose **Sign in with device code**, enter the six digits, and confirm the matching phrase on the spare phone. One online phone opens directly. |
+| Tell Pickle what to do | In the administrator dashboard, select the spare phone and choose **Copy Pickle connection link**. Send the private link to Pickle once. Give your instructions in Pickle’s chat. |
+| Add an icon on iPhone | Open the relay in Safari and choose **Share → Add to Home Screen**. |
 
-1. On the paired Android worker, tap **Live screen → Share screen**. In Android’s prompt, select the app or display to share. Choose the whole display to follow the agent between apps.
-2. On the Android controller or personal web controller on iPhone or PC, select that device and tap **Watch live**. You can keep sending commands while watching.
-3. Tap **Stop watching** on the controller or **Stop sharing** on the worker. The Android notification also has a stop button. Each new session asks for consent on the worker. Locking the worker or closing the viewer ends the stream. Android protects secure windows from capture. [Android screen sharing](https://developer.android.com/media/grow/media-projection)
-
-The stream is view-only, video-only WebRTC. The relay matches one personal controller to its paired worker and exchanges the connection details. Video goes directly between devices, outside the Workers request and storage paths. Direct connections work on compatible Wi-Fi and mobile networks. If the video cannot connect, try both devices on the same Wi-Fi. Relay administrators can optionally configure Cloudflare Realtime TURN using the Worker secrets `TURN_KEY_ID` and `TURN_KEY_API_TOKEN`. The relay issues temporary ICE credentials when both participants join. TURN usage follows the Realtime service’s separate pricing. [Cloudflare TURN credentials](https://developers.cloudflare.com/realtime/turn/generate-credentials/) · [Cloudflare TURN pricing](https://developers.cloudflare.com/realtime/turn/faq/)
-
-Only a signed-in personal controller can watch. Delegate tokens and Custom GPT Actions cannot open the video channel.
-
-## How it runs
-
-```mermaid
-flowchart LR
-  P["iOS / Android / desktop PWA"] <-->|"HTTPS and WSS"| R["Cloudflare Worker"]
-  C["Android controller / ChatGPT Actions"] -->|"OAuth and HTTPS"| R
-  R --> O["Owner-scoped SQLite Durable Object"]
-  R --> A["Pairing and OAuth registry"]
-  W["Spare Android phone"] <-->|"Hibernating WSS"| O
-  W <-->|"Screen tree / optional vision → one action"| L["ChatGPT plan / OpenAI API / Gemini"]
-  W <-->|"AccessibilityService"| N["Foreground and installed apps on the spare phone"]
-```
-
-The web app and relay share one origin. Browser credentials stay in Secure, HttpOnly cookies. The service worker caches the public app shell. Commands, profiles and approval data come from authenticated requests. The Android worker connects outbound and can run behind a home router.
-
-When a banner rotates or a timer ticks, the worker looks for the same control in the current screen. If it loses the target twice in a row, your controller asks you to check the phone and reply to resume.
-
-The model returns one action and a short `display_status` per step. The worker independently validates the app, screen and target. A sensitive action requires a single-use decision bound to that job, observation and action digest. Approval expires after 180 seconds or at the job deadline. The worker re-reads the original node and button label immediately before clicking. A changed label, amount or screen cancels the run. Runs stop at 20 steps or 15 minutes. During a job, pull down the worker’s notification shade to see its progress or tap **Stop**. You can also end the session in Pocket Worker. The editor stays fully visible. If an editor puts its caption inside a clickable container, the worker reads that caption and identifies **Publish** before acting. A connected phone operator can perform ordinary publishing. **Save draft** remains available as a separate action. With vision enabled, Android 14+ captures the selected app window. On Android 11–13 the worker crops the display capture and skips frames when another window overlaps the app. The worker pauses at protected fields and asks the owner to handle verification directly on the device.
-
-## Model access and device operation
-
-- **ChatGPT plan.** The worker uses the official local OSS Sign in with ChatGPT flow with a system browser, dynamic registration, PKCE, an on-device loopback callback and validated ID token. Eligible accounts can authorize plan usage without a separate API key. The worker requests its authorized model list and sends a non-stored, streamed Responses request. OpenAI offers plan usage to eligible Plus and Pro accounts in participating apps, including open-source partners and selected private clients. Eligibility for this private distribution has not been confirmed. [Integration eligibility](https://developers.openai.com/siwc/quickstart) [Official sign-in](https://developers.openai.com/siwc/token-sharing-open-source/sign-in) · [Model inference](https://developers.openai.com/siwc/token-sharing-open-source/models-and-inference)
-- **API key.** OpenAI and Gemini accept a key and a model available to its owner. Android Keystore protects keys and refresh tokens. Model input goes directly from the worker to the provider. Provider billing and quotas apply. For independent controller identity, register the relay's HTTPS callback and configure its Identity credentials. [Identity options](https://developers.openai.com/siwc/quickstart)
-- **Spare phone.** Enable Accessibility from the checklist. For prolonged use, review battery optimization and the developer option to keep the display on while charging. Secure keyguard requires local unlock. The foreground worker takes a bounded partial wake lock during a job. The dim, shifting standby screen shows charge and battery temperature. The owner can use the manufacturer's 80% charge protection if available. Third-party Android battery policies affect background availability. [Android accessibility](https://developer.android.com/guide/topics/ui/accessibility/service)
-
-## Connect a Custom GPT in about five minutes
-
-1. Pair the worker, then open the GPT editor on the web. Select **Actions → Import from URL** and enter the schema link above.
-2. Select **OAuth**, set `GPT_CLIENT_ID` and `GPT_CLIENT_SECRET` under your Cloudflare Worker’s **Settings → Variables and Secrets**, enter the same values in the editor, enter the relay origin plus `/oauth/authorize` and `/oauth/token`, and set the scopes to `devices.read commands.read commands.write approvals.write`.
-3. Copy the exact callback URL shown in the editor and register it using the relay operator key. Open your own relay address followed by `/setup/gpt`.
-4. Instruct the GPT to select the requested paired worker, pass the user's preferred `language`, keep the returned command ID, and show the proposed effect and original button before requesting an explicit approval or denial.
-5. Ask it to list your workers, submit a harmless search, then check the result. Actions return HTTP 202 for long-running work. The PWA shows live updates while open. [Actions authentication](https://developers.openai.com/api/docs/actions/authentication) · [Production limits](https://developers.openai.com/api/docs/actions/production)
+The QR shown **in the browser** registers a spare phone. The QR or six digits shown **on the spare phone** sign another browser into its controls. Pairing codes last five minutes. To replace one, tap **Get a new pairing code**. To switch phones in an existing browser session, open your relay with `/?pair=1`. Administrators can find device management at `/?manage=1`.
 
 ## Using with External Cloud Agents (Pickle, Muse, Operator/dot)
 
-Install the signed beta 14 APK over the existing version and start the worker session. In the administrator’s web dashboard (`/?manage=1`), select the phone and open **Control your spare phone with Pickle**.
+Try “Open my blog, title the post ‘First test’, write ‘The body is here’, and save a draft.” The agent opens its link, sees the current phone controls, and acts on each new screen. Publishing an ordinary post needs no separate Pocket Worker approval. The session stops before a protected transaction or account authorization. A reusable phone link can be revoked immediately in **Manage connections**. [Direct-control protocol and token limits](relay-server/protocol.md)
 
-1. Choose **Copy Pickle connection link** and give that private link to the external agent once. An existing direct-control link can be reopened.
-2. Tell the agent what to do in its chat. Opening its link starts or resumes direct control of the paired phone. The page shows the foreground app, available buttons and text fields. With several eligible phones, select one first.
-3. For example, ask it to open your blog, write “Pocket Worker success”, and publish. The agent types into the editor and taps its native Publish button. An ordinary post proceeds without a Pocket Worker approval or a second command. A protected action such as confirming a transfer or authorizing account access stops that session.
-4. The administrator can revoke a reusable link from **Manage connections → Disconnect link**. One-app and timed grants keep their original device and app scope. Command-only integrations remain available through the API.
+**Writing a post.** Title and body are separate fields. Accessible text fields and WebView editors use Android’s text action. On Android 13 or newer a supported custom body editor can also receive text through its active input connection. Pocket Worker checks that the selected body has focus before typing and checks the result before continuing. Editors that conceal the target or cannot confirm inserted text may require a draft check.
 
-| Action | Personal controller | Delegate |
-| --- | --- | --- |
-| Status and timeline | Paired devices and jobs | Granted devices and this token’s jobs |
-| Create or cancel a job | Own devices | One active job per token, cancel own jobs |
-| Read current app controls and send a single action | Share one spare phone or one app | Direct token, own active job only |
-| Protected action | Human approval in Android and Custom GPT job flows | The direct-control session ends before executing it |
-| Pair or remove devices | Yes | HTTP 403 |
-| List, create or revoke delegate tokens | Authenticated admin web session | HTTP 403 |
+## Keep the spare phone available
 
-The direct page uses `GET /v1/direct-sessions` to list eligible devices, `POST /v1/direct-sessions` to start or resume a session, and `GET /v1/direct-sessions/{id}` to read its current screen. An action uses `POST /v1/direct-sessions/{id}/actions` with its turn ID. A screen exposes up to 32 labeled controls and eight short text excerpts. The phone checks the selected control again before acting. Use `POST /v1/direct-sessions/{id}/cancel` to stop. Only the bound device and session are available. Each external token allows one active session, 12 requests per minute and 10 new sessions per UTC day. Refresh makes a bounded status check. Hidden tabs stop checking. Existing command API clients can continue to use `/jobs`. Full wire formats and limits are in [the protocol](relay-server/protocol.md).
-
-## Relay usage and retention
-
-`GET /status` reports owner-scoped counters, estimates against the free request and SQLite-write allowances, ChatGPT/OpenAI call attempts, recent jobs and the next UTC midnight. Android device tokens see their own device. A connected socket with at least 60 seconds without business activity is shown as **Hibernating · idle estimate**. The browser prioritizes WebSocket updates. Visible running or approval jobs can request a fallback update after 2.5 quiet seconds. Idle dashboards refresh every five minutes or on demand. Hidden pages suspend reads and close the socket. Returning to the foreground fetches one snapshot.
-
-The relay uses `acceptWebSocket`, hibernation event handlers and `setWebSocketAutoResponse`. Application ping/pong needs no SQLite write. Midnight rollover uses UTC day keys without a timer that wakes every idle owner. Due alarms expire jobs and delete terminal records after 24 hours. The database stores bounded summaries and at most 48 recent transitions per job. Raw screenshots and full UI trees stay out of the relay. Account-level metering is available in Cloudflare. [Protocol and self-hosting](relay-server/protocol.md) · [Cloudflare free quotas](https://developers.cloudflare.com/durable-objects/platform/pricing/)
-
-## Build and verify
-
-| Directory | Contents |
+| What you see | What to do |
 | --- | --- |
-| [android-agent](android-agent/) | Kotlin, Compose Material 3, AccessibilityService, providers, approval engine, WebSocket clients, EN/KO resources |
-| [relay-server](relay-server/) | Durable Objects, pairing, OAuth, [OpenAPI](relay-server/openapi.yaml), local integration tests |
-| [relay-server/web](relay-server/web/) | Mobile-first PWA, icons, manifest, constrained offline cache, EN/KO dictionaries |
-| [Design](docs/controller-design.ko.md) · [Implementation prompt](docs/implementation-prompt.ko.md) | Controller screens, status contract and development requirements in Korean |
+| The display times out while another app is open | Keep **Display and battery → Keep screen ready during work** enabled. This is on by default. The worker wakes an unsecured phone when a new or active job needs its screen. |
+| The phone sleeps between jobs on a charger | Open **Display and battery → Open charging display settings**. Enable **Stay awake** in Developer options. To reveal Developer options, tap **Build number** seven times under About phone (on Galaxy, under Software information). |
+| You press the power button during a job | The screen turns off, then wakes for the next interaction. The same job continues. Use **Stop** in the spare phone notification to end it. |
+| Android asks for a PIN, pattern or biometric | Unlock the spare phone locally. An active job resumes from the current screen within its deadline. |
+| A 24-hour worker spends most of its time charging | Use an 80% charge limit if the phone offers it. The dim standby dashboard shows charge and temperature. Review battery optimization if the session goes offline. |
 
-Use JDK 17 or 21, Android SDK 36.1 and Build Tools 36.0.0. On Windows use `gradlew.bat`.
+Power controls vary across manufacturers. The worker releases its job wake locks when work ends. Android still enforces the device lock. [Android power management](https://developer.android.com/reference/android/os/PowerManager) · [Charging display setting](https://developer.android.com/studio/debug/dev-options)
 
-```sh
-cd android-agent
-./gradlew :app:assembleDebug :app:testDebugUnitTest
-```
+## Live view and model options
 
-Run `:app:connectedDebugAndroidTest` on a dedicated emulator for the approval and step-limit tests. To exercise real native touch, text and scroll, build the debug and test APKs with `-PpocketWorkerInstrumentFixture=true`, install them on a disposable emulator, enable Pocket Worker Accessibility, and run the instrumentation suite. The release target excludes the fixture package. Override the prefilled relay with `-PpocketWorkerRelayUrl=https://YOUR-WORKER.workers.dev`.
-
-```sh
-cd relay-server
-npm ci
-npm test
-npm run dev
-```
-
-Node 22.12+ is required. Tests start a local Wrangler runtime with temporary SQLite storage and generated test credentials. Production wiring excludes the test harness. The dashboard deploy button configures a fresh SQLite relay. Operators can also deploy with Wrangler. [Relay operations](relay-server/protocol.md)
-
-### Beta verification
-
-The local Wrangler suite covers native and web login, pairing, tenant isolation, hibernation auto-response, accounting, UTC rollover, expiration and cleanup. Android tests cover reconnect policy, rejected, duplicate and expired approvals, target changes and the step limit. The optional `pocketWorkerSecondFixture` instrumentation argument takes the package of an installed second test app. The manifest under `android-agent/test-fixtures/atlas` defines the offline Atlas Lab fixture used to verify native app switching and Home. A dedicated emulator exercises text entry, clicks and scrolling beside a changing banner. It also checks that covered, replaced or ambiguous targets receive no click. Mobile WebKit and Chromium tests cover pairing via a QR link and approving an actual relay job. Physical iPhone installation, end-user model inference, third-party app accounts and 24-hour endurance require device-specific testing.
-
-## License, funding and disclaimer
-
-Pocket Worker is licensed under the **GNU Affero General Public License v3.0 only**. The Gradle Wrapper retains its upstream Apache-2.0 license. Funding entries can be enabled by adding the maintainer's actual GitHub Sponsors, Buy Me a Coffee or custom links to the template. [License](LICENSE) · [Third-party notice](NOTICE) · [Funding template](.github/FUNDING.yml)
-
-This project is for personal research and automation on devices and accounts you control. Follow the terms of the apps and model providers you use, review actions before authorizing them, and take responsibility for their results. This distribution is a sideloaded Android APK. Google Play restricts autonomous accessibility use in general-purpose apps. The project uses official sign-in through the system browser. [OpenAI terms](https://openai.com/policies/terms-of-use/) · [Google Play accessibility policy](https://support.google.com/googleplay/android-developer/answer/10964491)
+- **Watch live.** On the spare phone choose **Live screen → Share screen** and confirm Android’s capture prompt. In the personal administrator dashboard select the phone and choose **Watch live**. WebRTC carries the video. Stop sharing from the spare phone or stop watching in the browser. Locking the phone ends the stream. Secure windows and capture permissions are controlled by Android. The external-agent page receives labeled controls.
+- **Worker model.** Under model settings, eligible users can sign in with ChatGPT in the system browser, or enter their own OpenAI or Gemini API key and model. Credentials are protected with Android Keystore. The worker sends model requests directly to the chosen provider. Plan access depends on account and client eligibility. [OpenAI integration guide](https://developers.openai.com/siwc/quickstart)
+- **Custom GPT Actions.** Import `https://YOUR-RELAY/openapi.yaml` in the GPT editor. Select OAuth, set the same `GPT_CLIENT_ID` and `GPT_CLIENT_SECRET` on the relay and in the editor, use your relay’s `/oauth/authorize` and `/oauth/token`, and enter `devices.read commands.read commands.write approvals.write`. Register the exact callback shown by the editor at `/setup/gpt`. Ask the GPT to list your devices, then try “Open Naver.” [Action schema](relay-server/openapi.yaml) · [Actions authentication](https://developers.openai.com/api/docs/actions/authentication)
 
 ## Troubleshooting
 
-- **Cloudflare reports 10034.** Open the verification email for the account you deployed to. Resend it from your profile if needed, then retry the deployment. If that same verified account continues to return 10034, contact Cloudflare account support. [Verify an email address](https://developers.cloudflare.com/fundamentals/setup/account/verify-email-address/)
-- **The workers.dev address does not open.** In Workers & Pages, set **Your subdomain**. Open your Worker, enable its workers.dev route under **Settings → Domains & Routes** and copy the full address into the app’s connection test. [Configure workers.dev](https://developers.cloudflare.com/workers/configuration/routing/workers-dev/)
-- **The accessibility switch is grey on Android 13+.** On the worker, open **Accessibility → Switch unavailable? → Open Pocket Worker app info**. For a trusted APK, choose **⋮ → Allow restricted settings**, then return to Accessibility and enable the service. Availability depends on the phone and its management policy. [Android restricted settings](https://support.google.com/android/answer/12623953)
-- **The phone stays plugged in.** If your phone offers a charge limit, choose 80% in its battery protection settings. The idle dashboard shows battery temperature and charge level. [Pixel charging options](https://support.google.com/pixelphone/answer/6090612)
+| Symptom | First check |
+| --- | --- |
+| Cloudflare error 10034 or missing relay address | Verify the deploying account’s email and retry. In Workers & Pages configure **Your subdomain** and enable the Worker’s route under **Settings → Domains & Routes**. [workers.dev setup](https://developers.cloudflare.com/workers/configuration/routing/workers-dev/) |
+| Accessibility is greyed out on Android 13+ | In the worker’s Accessibility setup open **Switch unavailable? → Open Pocket Worker app info**. For an APK you trust, choose **⋮ → Allow restricted settings**, then return to Accessibility. Managed-device policies can restrict this option. [Android restricted settings](https://support.google.com/android/answer/12623953) |
+| A pairing code is expired or the phone is offline | Get a new code on the spare phone. Check both devices use the same relay address, run **Test connection**, then check the worker session and Wi-Fi. |
+| ChatGPT login returns to 127.0.0.1 | Tap **Return to Pocket Worker** on the spare phone and check for **ChatGPT plan connected**. For a token-exchange error use **Check connection** and try a fresh login on that phone. |
 
-On the `127.0.0.1` page, tap **Return to Pocket Worker**. You can also switch back from recent apps. The worker exchanges the one-time code when the app is in the foreground. **ChatGPT plan connected** appears after the app verifies your account and granted permissions. Before signing in, **Test OpenAI sign-in connection** checks the phone’s access to OpenAI and its public signing keys. For `HTTP 400 / invalid_grant`, start a fresh sign-in in the app. For `DNS`, `TLS` or `TIMEOUT`, follow the guidance above the diagnostic. If you need help, share only that diagnostic line. [OpenAI sign-in flow](https://developers.openai.com/siwc/token-sharing-open-source/sign-in)
+<details>
+<summary><strong>Architecture, quotas and developer setup</strong></summary>
+
+```mermaid
+flowchart LR
+  Browser["Personal browser / PWA"] --> Relay["Cloudflare Worker"]
+  Pickle["External agent / delegate page"] --> Relay
+  GPT["Custom GPT Actions"] --> Relay
+  Relay --> DO["Owner-scoped SQLite Durable Object"]
+  DO <-->|Hibernating WebSocket| Phone["Spare Android · AccessibilityService"]
+  Phone --> Apps["Native apps and editors"]
+  Phone -->|Optional model calls| LLM["ChatGPT plan / OpenAI / Gemini"]
+```
+
+Jobs run for up to 20 steps or 15 minutes. Model-job approvals bind to the observed action and expire after 180 seconds. The relay reports estimated usage and GPT calls through `/status`, rolls over its counters at UTC midnight and removes terminal jobs after 24 hours. It keeps bounded summaries and uses WebSocket auto-response for keepalives. Raw screenshots and full UI trees stay out of SQLite. [Protocol](relay-server/protocol.md) · [Cloudflare quotas](https://developers.cloudflare.com/durable-objects/platform/pricing/)
+
+| Component | Build or test from its directory |
+| --- | --- |
+| [Android worker](android-agent/) | JDK 17 or 21, Android SDK 36.1, Build Tools 36.0.0. Run `./gradlew :app:assembleDebug :app:testDebugUnitTest` (Windows uses `gradlew.bat`). |
+| [Relay and PWA](relay-server/) | Node 22.12+. Run `npm ci`, then `npm test`. Use `npm run dev` for local Wrangler. |
+| Android device tests | Use a disposable emulator with Accessibility enabled. Build with `-PpocketWorkerInstrumentFixture=true`, then run instrumentation with the `pocketWorkerDisposable=true` argument. |
+
+A release build can prefill a self-hosted relay using `-PpocketWorkerRelayUrl=https://YOUR-WORKER.workers.dev`. Physical phones, third-party editors and overnight battery management can behave differently from the fixtures.
+
+</details>
+
+## License and use
+
+AGPL-3.0-only. Use the project for personal research and automation on devices and accounts you control. Follow your apps’ and providers’ terms, including any terms that apply to browser-session access. You are responsible for the actions you authorize. [License](LICENSE) · [Third-party notices](NOTICE) · [Funding](.github/FUNDING.yml)

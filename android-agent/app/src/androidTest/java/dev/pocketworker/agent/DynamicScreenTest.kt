@@ -313,7 +313,102 @@ class DynamicScreenTest {
         }
     }
 
-    @Test fun connectedOperatorCompletesAnEditorTaskFromTheFirstTurn() = fixture { service, show ->
+    @Test fun semanticWebBodyAndOpaqueFocusedBodyKeepTheTitleIntact() = fixture { service, show ->
+        val apps=service.selectPhoneApps(job,true)
+        for (variant in listOf("web-body","opaque-body","native-body","refuse-body")) {
+            show(variant)
+            val title="Title kept "+variant
+            val body="첫 줄\nSecond line"
+            suspend fun field(titleField: Boolean): Pair<Observation,String> {
+                return withTimeout(12000) {
+                    while(true){
+                        val view=service.observe()
+                        val controls=dev.pocketworker.agent.core.agent.DirectTurn(view,null,apps).packet().getJSONArray("controls")
+                        for(i in 0 until controls.length()){
+                            val c=controls.getJSONObject(i)
+                            val id=c.getString("id")
+                            if(c.getString("kind")=="field" && view.nodes.getValue(id).titleField()==titleField) return@withTimeout view to id
+                        }
+                        delay(100)
+                    }
+                    error("Missing fixture field")
+                }
+            }
+            suspend fun type(titleField:Boolean,value:String) {
+                val (view,id)=field(titleField)
+                val action=JSONObject().put("type","TYPE").put("nodeId",id).put("text",value)
+                assertNull(service.approvalSummary(action,view))
+                try {
+                    service.perform(action,view)
+                } catch (error: Exception) {
+                    if (variant=="refuse-body" && !titleField) throw error
+                    val node=view.nodes.getValue(id)
+                    val current=runCatching { service.observe() }.getOrNull()
+                    val inputs=current?.nodes?.values?.filter { it.isInputField() }?.map { it.text?.toString() to it.hintText?.toString() }
+                    show("inspect-rich")
+                    val stored=awaitScreen(service,"fixture editor inspection"){ entries(it).any { n-> n.optString("text").contains(" |") } }
+                    val result=entries(stored.body).first { it.optString("text").contains(" |") }.getString("text")
+                    throw AssertionError("$variant titleField=$titleField class=${node.className} inputs=$inputs stored=$result",error)
+                }
+            }
+            type(true,title)
+            if (variant=="refuse-body") {
+                assertTrue(runCatching { type(false,body) }.exceptionOrNull() is ManualAction)
+            } else type(false,body)
+            show("inspect-rich")
+            awaitScreen(service,"stored draft "+variant) { screen -> entries(screen).any {
+                val value=it.optString("text")
+                if(variant=="refuse-body") value.trimEnd()==title+" |"
+                else value.startsWith(title+" | ") && value.contains("첫 줄") && value.contains("Second line")
+            } }
+            android.util.Log.i("PocketWorkerFixture","Verified body target: "+variant)
+        }
+    }
+
+    private fun pressPowerAndWaitForSleep(service: AgentAccessibilityService) {
+        val power=service.getSystemService(android.os.PowerManager::class.java)
+        assertTrue(power.isInteractive)
+        val automation=test.getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)
+        ParcelFileDescriptor.AutoCloseInputStream(automation.executeShellCommand("input keyevent KEYCODE_POWER")).use { it.readBytes() }
+        val until=SystemClock.elapsedRealtime()+4000
+        while(power.isInteractive && SystemClock.elapsedRealtime()<until) SystemClock.sleep(50)
+        assertFalse("Power button must turn the display off",power.isInteractive)
+    }
+
+    @Test fun activeWorkerWakesTheDisplayAndRespectsTheDisplaySetting() = fixture { service, _ ->
+        val automation=test.getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)
+        val power=service.getSystemService(android.os.PowerManager::class.java)
+        val keyguard=service.getSystemService(android.app.KeyguardManager::class.java)
+        check(!keyguard.isDeviceSecure)
+        fun shell(command:String) = ParcelFileDescriptor.AutoCloseInputStream(automation.executeShellCommand(command)).use { it.readBytes().decodeToString() }
+        try {
+            shell("input keyevent KEYCODE_SLEEP")
+            withTimeout(5000){while(power.isInteractive) delay(80)}
+            service.prepareDisplay(job,System.currentTimeMillis()+60_000)
+            service.ensureDisplayReady()
+            withTimeout(7000){while(!power.isInteractive || keyguard.isKeyguardLocked) delay(100)}
+            service.unlocked()
+            awaitScreen(service,"original app restored"){true}
+            assertTrue(shell("dumpsys power").contains("PocketWorker:active-display"))
+            service.workerDisplay.setEnabled(false)
+            pressPowerAndWaitForSleep(service)
+            assertTrue(runCatching { service.ensureDisplayReady() }.exceptionOrNull() is Locked)
+            delay(1100);assertFalse(power.isInteractive)
+            service.workerDisplay.setEnabled(true)
+            service.ensureDisplayReady()
+            assertTrue(power.isInteractive)
+            awaitScreen(service,"original app after power key"){true}
+            service.releaseApps(job)
+            pressPowerAndWaitForSleep(service)
+            assertTrue(runCatching { service.ensureDisplayReady() }.exceptionOrNull() is Locked)
+            assertFalse(power.isInteractive)
+            val locks=shell("dumpsys power").lineSequence().filter { it.contains("SCREEN_DIM_WAKE_LOCK") }
+            assertTrue(locks.none { it.contains("PocketWorker:active-display") })
+            android.util.Log.i("PocketWorkerFixture","Verified new-job wake, setting change and no wake after session end")
+        } finally { shell("input keyevent KEYCODE_WAKEUP");shell("wm dismiss-keyguard") }
+    }
+
+    @Test fun connectedOperatorContinuesTheSameEditorJobAfterThePowerButton() = fixture { service, show ->
         show("long-editor")
         awaitScreen(service,"editor ready",::editorReady)
         val command = JSONObject().put("type","COMMAND").put("commandId",job).put("controlScope","phone")
@@ -343,6 +438,7 @@ class DynamicScreenTest {
                     }
                     else -> error("Unexpected direct turn")
                 }
+                if (choices==1) pressPowerAndWaitForSleep(service)
                 engine.receive(JSONObject().put("type","DIRECT_ACTION").put("turnId",turn.getString("turnId")).put("action",action))
             }
             true
@@ -350,6 +446,7 @@ class DynamicScreenTest {
         engine.run()
         assertEquals("DONE",reports.last())
         assertEquals(4,choices)
+        android.util.Log.i("PocketWorkerFixture","Verified same direct job after power key: title, body, fixture publish, done")
     }
 
     @Test fun operatorCannotObserveRecoveryCodes() = fixture { service, show ->

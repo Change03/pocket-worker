@@ -24,7 +24,7 @@
     <string name="expired_code">페어링 코드가 만료되었습니다.</string>
     <string name="match_phrase">%1$s · 두 폰의 확인 문구 %2$s</string>
     <string name="pair_done">페어링을 완료했습니다.</string>
-    <string name="confirm_pair">이 원래 폰과 연결</string>
+    <string name="confirm_pair">웹 연결 확인</string>
     <string name="model_heading">모델 연결</string>
     <string name="plan_connected">ChatGPT 플랜 연결됨</string>
     <string name="plan_intro">공기계에서 한 번 로그인하고 플랜 사용에 동의하세요.</string>
@@ -46,7 +46,7 @@
     <string name="stop_worker">공기계 세션 중지</string>
     <string name="long_settings">장시간 운영 설정</string>
     <string name="charging_tip">충전 중 화면 켜짐과 배터리 설정을 확인하세요. 보안 잠금은 공기계에서 직접 해제합니다.</string>
-    <string name="battery_settings">배터리 최적화 설정</string>
+    <string name="battery_settings">화면 및 배터리</string>
     <string name="display_settings">디스플레이 설정</string>
     <string name="unlock_request">기기 잠금 해제 요청</string>
     <string name="activity_history">실행 기록</string>
@@ -115,7 +115,7 @@
     <string name="model_object">단일 JSON 동작이 필요합니다.</string>
     <string name="need_reauth">공기계 GPT 재로그인 필요</string>
     <string name="reauth_ok">GPT 재로그인 확인</string>
-    <string name="locked">공기계에서 화면 잠금을 해제해 주세요.</string>
+    <string name="locked">공기계의 PIN·패턴·생체 인증으로 잠금을 풀면 현재 작업이 이어집니다.</string>
     <string name="wrong_screen">실행 직전에 화면이 바뀌었습니다. 새 화면을 확인해 주세요.</string>
     <string name="sensitive_screen">인증 정보가 표시된 화면입니다. 공기계에서 직접 처리해 주세요.</string>
     <string name="missing_item">선택한 항목이 화면에서 사라졌습니다.</string>
@@ -159,7 +159,7 @@
     <string name="setup_access">접근성 권한</string>
     <string name="setup_battery">배터리 최적화 제외</string>
     <string name="setup_model">GPT 로그인 또는 API 설정</string>
-    <string name="setup_pair">iPhone·Android·웹 페어링</string>
+    <string name="setup_pair">웹 컨트롤러 연결</string>
     <string name="setup_step">%1$d. %2$s · %3$s</string>
     <string name="ready">완료</string>
     <string name="setup_needed">설정하기</string>
@@ -213,14 +213,14 @@
     <string name="hero_working">요청을 실행하고 있어요</string>
     <string name="hero_online">명령을 기다리고 있어요</string>
     <string name="hero_connecting">중계 서버에 연결 중</string>
-    <string name="hero_pair">원래 폰을 연결하세요</string>
+    <string name="hero_pair">이 공기계를 웹에 연결하세요</string>
     <string name="hero_access">앱 제어를 켜 주세요</string>
     <string name="hero_model">AI 연결을 설정하세요</string>
     <string name="hero_ready">실행할 준비가 됐어요</string>
-    <string name="pair_phone">원래 폰 연결</string>
+    <string name="pair_phone">웹 연결</string>
     <string name="show_code">페어링 코드 보기</string>
     <string name="connections">기기 연결 상태</string>
-    <string name="phone_paired">원래 폰 연결됨</string>
+    <string name="phone_paired">공기계 등록됨</string>
     <string name="code_waiting">원래 폰 확인 대기</string>
     <string name="battery_done">배터리 최적화 제외됨</string>
     <string name="battery_optional">장시간 사용 시 선택</string>
@@ -240,8 +240,8 @@
     <string name="login_unverified">연결을 확인하지 못했어요. 앱으로 돌아가 다시 시도하세요.</string>
     <string name="login_interrupted">이전 로그인이 중단됐습니다. 연결 상태를 확인한 뒤 필요하면 다시 시도하세요.</string>
     <string name="pair_compare">두 폰의 확인 문구가 같나요? 확인하면 이 원래 폰에서 공기계로 명령을 보낼 수 있어요.</string>
-    <string name="scan_from_phone">다른 Android에서는 Pocket Worker의 ‘원래 폰’을 여세요. iPhone에서는 기본 카메라로 QR을 스캔하세요.</string>
-    <string name="pair_manual">원래 폰 앱에서 6자리를 입력하거나 QR을 스캔하세요. Safari나 PC에서는 아래 주소를 여세요. 5분 안에 두 폰의 문구를 비교하고 이 공기계에서 확인하세요.</string>
+    <string name="scan_from_phone">원래 폰의 기본 카메라로 QR을 스캔하거나 PC 브라우저에서 아래 주소를 여세요.</string>
+    <string name="pair_manual">브라우저에서 ‘기기 코드로 로그인’을 누르고 6자리를 입력하세요. 5분 안에 두 화면의 문구를 비교하고 이 공기계에서 확인하세요.</string>
     <string name="copy_controller_address">웹 주소 복사</string>
     <string name="controller_address_copied">원래 폰에서 열 주소를 복사했습니다.</string>
     <string name="which_app">공기계에 설치된 어떤 앱을 사용할까요? 홈 화면에 표시된 앱 이름으로 답해 주세요. 같은 이름이 둘이면 패키지 ID를 입력해 주세요.</string>
@@ -280,7 +280,7 @@
     <string name="auth_scope_help">계정 본인 확인은 끝났습니다. 모델을 실행하려면 앱에서 다시 로그인해 ChatGPT 플랜 사용에 동의하거나 API 키를 설정하세요.</string>
     <string name="auth_storage_help">공기계의 보안 저장소에 연결 정보를 저장하지 못했습니다. 잠금을 해제하고 다시 로그인하세요.</string>
     <string name="auth_new_registration">다른 ChatGPT 계정 연결</string>
-    <string name="setup_progress">공기계 준비 · 4개 중 %1$d개 완료</string>
+    <string name="setup_progress">필수 설정 · 2개 중 %1$d개 완료</string>
     <string name="test_connection">연결 테스트</string>
     <string name="connection_address">주소를 확인하세요. Cloudflare에 표시된 Relay 주소를 입력하세요.</string>
     <string name="connection_deploy">이 주소에서 Pocket Worker가 아직 응답하지 않습니다. Cloudflare 배포 완료 여부와 workers.dev 주소를 확인하세요.</string>
@@ -350,4 +350,16 @@
     <string name="direct_home">홈 화면으로 돌아갔어요.</string>
     <string name="direct_no_apps">공기계에 사용할 앱을 설치해 주세요.</string>
     <string name="direct_app_unavailable">그 이름에 맞는 앱을 하나로 찾지 못했어요. 설치된 앱 이름을 확인해 주세요.</string>
+    <string name="display_asleep">공기계 화면이 꺼져 있습니다. 화면을 켜면 현재 작업이 이어집니다.</string>
+    <string name="display_waking">공기계 화면을 켜고 있습니다…</string>
+    <string name="lock_during_action">동작 도중 공기계가 잠겼습니다. 다시 시도하기 전에 결과를 확인하세요.</string>
+    <string name="display_ready">작업 중 화면 유지</string>
+    <string name="display_ready_help">작업 중 전원 버튼으로 화면이 꺼져도 다시 켜서 이어갑니다. PIN이나 패턴으로 잠기면 공기계에서 잠금을 풀어 주세요. 작업을 끝내려면 알림의 정지를 누르세요.</string>
+    <string name="charging_settings">충전 대기 설정 열기</string>
+    <string name="charging_help">충전 중 대기할 때도 화면을 유지하려면 개발자 옵션에서 ‘충전 중 화면 켜짐 유지’를 켜세요. 메뉴가 없으면 휴대전화 정보(갤럭시는 소프트웨어 정보)의 빌드번호를 7번 누르세요.</string>
+    <string name="model_optional">피클·웹 직접 제어에서는 선택 사항</string>
+    <string name="post_body">본문</string>
+    <string name="post_title">제목</string>
+    <string name="body_not_ready">본문 입력 위치를 확인할 수 없어 글을 입력하지 않았습니다.</string>
+    <string name="body_unverified">본문 입력을 보냈지만 앱에서 결과를 확인할 수 없습니다. 게시하기 전에 초안을 확인하세요.</string>
 </resources>

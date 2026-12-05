@@ -64,14 +64,10 @@
                 android:resource="@xml/accessibility_service_config" />
         </service>
 
+        <activity android:name=".ui.WakeScreenActivity" android:exported="false"
+            android:excludeFromRecents="true" android:taskAffinity="${applicationId}.wake"
+            android:theme="@android:style/Theme.Material.NoActionBar" />
         <service android:name=".core.mirror.ScreenShareService" android:exported="false" android:foregroundServiceType="mediaProjection" />
-        <service
-            android:name=".core.network.ControllerWatchService"
-            android:exported="false"
-            android:foregroundServiceType="specialUse">
-            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="User-enabled live status and approval notifications for the owner's paired phone." />
-        </service>
         <service
             android:name=".core.network.WorkerForegroundService"
             android:exported="false"

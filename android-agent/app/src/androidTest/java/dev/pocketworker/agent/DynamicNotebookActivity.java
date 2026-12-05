@@ -20,6 +20,8 @@ public class DynamicNotebookActivity extends Activity {
     private FrameLayout page;
     private Button cover;
     private TextView publishLabel;
+    private EditText draftTitle, draftBody;
+    private android.webkit.WebView webBody;
     private int ticks;
     private int clicks;
     private final Runnable tick = new Runnable() {
@@ -77,6 +79,12 @@ public class DynamicNotebookActivity extends Activity {
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         String change = intent.getStringExtra("change");
+        if ("web-body".equals(change) || "opaque-body".equals(change) || "native-body".equals(change) || "refuse-body".equals(change)) showRichEditor(change);
+        if ("inspect-rich".equals(change)) {
+            if (webBody != null) webBody.evaluateJavascript("document.querySelector('[contenteditable]').innerText",
+                value -> status.setText(draftTitle.getText() + " | " + value));
+            else status.setText(draftTitle.getText() + " | " + draftBody.getText());
+        }
         if ("editor".equals(change)) showEditor();
         if ("long-editor".equals(change)) {
             showEditor();
@@ -130,6 +138,53 @@ public class DynamicNotebookActivity extends Activity {
         }
         row.addView(button, new LinearLayout.LayoutParams(140, 96));
         return button;
+    }
+
+    private void showRichEditor(String variant) {
+        timer.removeCallbacks(tick);
+        content.removeAllViews();
+        webBody = null;
+        status = label("Rich editor ready");
+        Button publish = new Button(this);
+        publish.setText("등록");
+        content.addView(publish);
+        draftTitle = new EditText(this);
+        draftTitle.setSingleLine(true);
+        draftTitle.setShowSoftInputOnFocus(false);
+        draftTitle.setAccessibilityDelegate(new android.view.View.AccessibilityDelegate() {
+            @Override public void onInitializeAccessibilityNodeInfo(android.view.View host, android.view.accessibility.AccessibilityNodeInfo node) {
+                super.onInitializeAccessibilityNodeInfo(host,node);
+                node.setViewIdResourceName(getPackageName()+":id/document_title");
+            }
+        });
+        content.addView(draftTitle);
+        if ("web-body".equals(variant)) {
+            webBody = new android.webkit.WebView(this);
+            webBody.getSettings().setJavaScriptEnabled(true);
+            webBody.loadDataWithBaseURL("https://fixture.invalid/", "<meta name='viewport' content='width=device-width'><div role='textbox' aria-label='본문' contenteditable='true' style='min-height:100px'> </div>","text/html","utf-8",null);
+            content.addView(webBody,new LinearLayout.LayoutParams(-1,240));
+        } else {
+            draftBody = new EditText(this);
+            draftBody.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+            draftBody.setShowSoftInputOnFocus(false);
+            draftBody.setAccessibilityDelegate(new android.view.View.AccessibilityDelegate() {
+                @Override public void onInitializeAccessibilityNodeInfo(android.view.View host, android.view.accessibility.AccessibilityNodeInfo node) {
+                    super.onInitializeAccessibilityNodeInfo(host,node);
+                    if ("native-body".equals(variant)) {
+                        node.setClassName("android.view.View");
+                        node.setViewIdResourceName(getPackageName()+":id/document_editor");
+                    } else node.setClassName("android.webkit.WebView");
+                    node.setEditable(false);
+                    node.setText(null);
+                    node.setHintText(null);
+                    node.removeAction(android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_TEXT);
+                }
+            });
+            if ("refuse-body".equals(variant)) draftBody.setOnTouchListener((view,event)->{draftTitle.requestFocus();return true;});
+            content.addView(draftBody,new LinearLayout.LayoutParams(-1,240));
+        }
+        content.addView(status);
+        draftTitle.requestFocus();
     }
 
     private void showEditor() {

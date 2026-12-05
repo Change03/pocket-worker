@@ -37,7 +37,7 @@ README의 배포 버튼은 `relay-server`를 독립 저장소로 복사한다. �
 
 | 항목 | Cloudflare 무료 플랜 기준 | 이 구현의 처리 |
 | --- | --- | --- |
-| Workers HTTP 요청 | 100,000/일 | 원래 폰은 푸시 소켓을 사용한다. 화면이 보일 때만 대체 조회한다. |
+| Workers HTTP 요청 | 100,000/일 | 웹 화면이 보이고 작업이 진행 중일 때만 주기적으로 조회한다. |
 | Durable Objects 요청 | 100,000/일 | 일반 명령은 소유자 Object 하나에서 처리한다. 수신 WebSocket 데이터 메시지의 과금 환산은 20:1이다. |
 | Durable Objects 실행 시간 | 13,000 GB-s/일 | `acceptWebSocket`와 휴면 이벤트 핸들러를 사용한다. 일반 `server.accept()`, 상시 타이머를 사용하지 않는다. |
 | SQLite 데이터 | 읽기 500만 행/일, 쓰기 10만 행/일, 계정 합계 5GB | 작업당 최근 전이 48건만 보관한다. 프레임은 24 KiB까지, 알람 1회에 최대 64개 작업을 처리한다. |
@@ -46,7 +46,7 @@ Workers 한도와 Durable Objects 한도는 별도다. 계정에 배포된 다�
 
 **연결 유지.** 정적 텍스트 `ping`에는 `setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"))`가 응답한다. 앱 핸들러나 SQLite를 거치지 않는다. Android는 120초 간격 WebSocket 프로토콜 ping을 사용한다. 별도의 텍스트 heartbeat를 동시에 보내지 않는다. 재연결은 2초부터 최대 5분까지 지수 백오프와 지터를 사용하고, 안정적으로 60초 연결된 뒤에만 실패 횟수를 초기화한다. [Cloudflare 휴면 API](https://developers.cloudflare.com/durable-objects/best-practices/websockets/)
 
-**조회.** 알림 WSS가 연결된 원래 폰은 상태를 푸시로 받는다. 화면에 열려 있는 작업의 대체 조회는 15초 → 30초 → 60초로 늦춘다. 종료 또는 사람의 입력 대기에 들어가면 자동 조회를 멈춘다. 429 응답에서는 `Retry-After`를 따른다. 원래 폰 앱을 닫으면 HTTP 조회도 멈춘다.
+**조회.** 웹 대시보드는 화면이 보이고 작업이 `RUNNING` 또는 `PENDING_APPROVAL`일 때 2.5초 간격으로 조회한다. 대기 중이거나 탭을 숨기면 주기적인 조회를 멈추고, 탭으로 돌아오면 상태를 한 번 갱신한다. 피클의 `/delegate` 페이지에서는 작업 상태를 수동으로 갱신한다. 429 응답에서는 `Retry-After`를 따른다.
 
 **보존.** SQLite에는 목표, 제한된 진행 요약·질문·승인 자료·결과와 전이 기록만 저장한다. 원본 이미지, UI 트리, 임의 JSON 필드는 거절한다. `due` 인덱스와 `alarm()`이 기한이 지난 활성 작업을 `EXPIRED`로 바꾼다. 종료·만료 시각에서 24시간이 지난 행을 삭제하면서 이력과 요청 중복 방지 기록도 함께 정리한다. 다음 정리 시각이 있으면 알람 하나를 예약한다. 활성 기기 등록 자체는 사용자가 페어링을 해제할 때까지 유지한다. [DO 알람](https://developers.cloudflare.com/durable-objects/api/alarms/)
 

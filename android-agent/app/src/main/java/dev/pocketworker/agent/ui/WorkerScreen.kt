@@ -66,6 +66,7 @@ private enum class WorkerPanel { ACCESS, POWER, MODEL, PAIR, SESSION, USAGE }
     }
     val modelReady = if(mode=="plan") plan else configured
     val paired = device.isNotBlank()
+    var readyDisplay by remember { mutableStateOf(store.get("display.ready","on") == "on") }
     var standby by remember { mutableStateOf(false) }
     val notify = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
         if (!it) info = tr(R.string.notification_tip)
@@ -144,9 +145,8 @@ private enum class WorkerPanel { ACCESS, POWER, MODEL, PAIR, SESSION, USAGE }
 
     val next = when {
         running -> WorkerPanel.SESSION
-        !paired -> WorkerPanel.PAIR
         !enabled -> WorkerPanel.ACCESS
-        !modelReady -> WorkerPanel.MODEL
+        !paired -> WorkerPanel.PAIR
         else -> WorkerPanel.SESSION
     }
     val headline = when {
@@ -178,16 +178,16 @@ private enum class WorkerPanel { ACCESS, POWER, MODEL, PAIR, SESSION, USAGE }
     if(!paired) InviteScanner(api,!running && !busy,onRegistration)
     if(info.isNotBlank() && panel==null) Text(info,color=MaterialTheme.colorScheme.primary)
     if(login.lastRole=="plan" && login.message.isNotEmpty() && !plan && panel!=WorkerPanel.MODEL) Text(login.message)
-    Text(tr(R.string.setup_progress,listOf(enabled,activity.batteryExempt,modelReady,paired).count {it}),style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.Bold)
+    Text(tr(R.string.setup_progress,listOf(enabled,paired).count {it}),style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.Bold)
     CardGroup {
         SetupRow("1",tr(R.string.setup_access),tr(if(enabled)R.string.access_on else R.string.access_off),enabled){open(WorkerPanel.ACCESS)}
         HorizontalDivider(Modifier.padding(horizontal=16.dp),color=MaterialTheme.colorScheme.outlineVariant)
-        SetupRow("2",tr(R.string.battery_settings),tr(if(activity.batteryExempt)R.string.battery_done else R.string.battery_optional),activity.batteryExempt){open(WorkerPanel.POWER)}
+        SetupRow("2",tr(R.string.setup_pair),tr(if(paired)R.string.phone_paired else if(pair!=null)R.string.code_waiting else R.string.pair_phone),paired){pairPanel()}
         HorizontalDivider(Modifier.padding(horizontal=16.dp),color=MaterialTheme.colorScheme.outlineVariant)
-        SetupRow("3",if(mode=="plan") tr(R.string.provider_plan) else tr(if(mode=="openai")R.string.provider_openai else R.string.provider_gemini),
-            if(modelReady) tr(if(mode=="plan")R.string.plan_connected else R.string.ready) else tr(R.string.model_heading),modelReady){open(WorkerPanel.MODEL)}
+        SetupRow("+",tr(R.string.battery_settings),tr(if(activity.batteryExempt)R.string.battery_done else R.string.battery_optional),activity.batteryExempt){open(WorkerPanel.POWER)}
         HorizontalDivider(Modifier.padding(horizontal=16.dp),color=MaterialTheme.colorScheme.outlineVariant)
-        SetupRow("4",tr(R.string.role_controller),tr(if(paired)R.string.phone_paired else if(pair!=null)R.string.code_waiting else R.string.pair_phone),paired){pairPanel()}
+        SetupRow("+",if(mode=="plan") tr(R.string.provider_plan) else tr(if(mode=="openai")R.string.provider_openai else R.string.provider_gemini),
+            if(modelReady) tr(if(mode=="plan")R.string.plan_connected else R.string.ready) else tr(R.string.model_optional),modelReady){open(WorkerPanel.MODEL)}
     }
     if(paired) ShareScreenPanel(activity,device)
     if(timeline.isNotEmpty()) Panel { Section(tr(R.string.activity_history)); Timeline(timeline) }
@@ -221,6 +221,18 @@ private enum class WorkerPanel { ACCESS, POWER, MODEL, PAIR, SESSION, USAGE }
                 if(enabled) Text(tr(R.string.access_on),color=MaterialTheme.colorScheme.primary)
             }
             WorkerPanel.POWER -> {
+                Row(verticalAlignment=Alignment.CenterVertically) {
+                    Text(tr(R.string.display_ready),Modifier.weight(1f))
+                    Switch(checked=readyDisplay,onCheckedChange={ enabled ->
+                        readyDisplay=enabled
+                        store.put("display.ready",if(enabled) "on" else "off")
+                        dev.pocketworker.agent.core.accessibility.AgentAccessibilityService.current?.workerDisplay?.setEnabled(enabled)
+                    })
+                }
+                Text(tr(R.string.display_ready_help))
+                Text(tr(R.string.charging_help))
+                OutlinedButton(onClick={if(!activity.deviceSettings.chargingDisplay()) info=tr(R.string.settings_unavailable)}) {Text(tr(R.string.charging_settings))}
+                HorizontalDivider()
                 Text(tr(if(activity.batteryExempt)R.string.battery_done else R.string.battery_help))
                 if(!activity.batteryExempt) Button(onClick={if(!activity.deviceSettings.battery())info=tr(R.string.settings_unavailable)}) {Text(tr(R.string.battery_allow))}
                 OutlinedButton(onClick={activity.startActivity(Intent(Settings.ACTION_DISPLAY_SETTINGS))}) {Text(tr(R.string.display_settings))}
@@ -321,7 +333,7 @@ private enum class WorkerPanel { ACCESS, POWER, MODEL, PAIR, SESSION, USAGE }
                         Text(tr(R.string.vision),Modifier.weight(1f))
                         Switch(checked=vision,enabled=Build.VERSION.SDK_INT>=30,onCheckedChange={vision=it;store.put("vision",if(it)"on" else "off")})
                     }
-                    Button(enabled=enabled && modelReady && paired,onClick={
+                    Button(enabled=enabled && paired,onClick={
                         if(Build.VERSION.SDK_INT>=33) notify.launch(Manifest.permission.POST_NOTIFICATIONS)
                         activity.toggleService(WorkerForegroundService::class.java,true);panel=null
                     }) { Text(tr(R.string.agree_start)) }

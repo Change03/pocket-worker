@@ -1,11 +1,15 @@
 package dev.pocketworker.agent.core.accessibility
 
 import android.view.accessibility.AccessibilityNodeInfo
+import android.graphics.Rect
+import android.os.Build
+import dev.pocketworker.agent.R
+import dev.pocketworker.agent.tr
 import org.json.JSONObject
 import java.util.Locale
 
 private val fieldCaption = Regex("""(?:글\s*)?(?:제목|본문|내용)(?:\s*(?:을|를)?\s*입력(?:해\s*주세요|해주세요|하세요|란|창)?[.!…]*)?|(?:(?:post|blog|article)\s+)?(?:title|body|content)(?:\s+field)?|(?:enter|add|write)\s+(?:a\s+|the\s+)?(?:title|body|content)""", RegexOption.IGNORE_CASE)
-private val fieldResource = Regex("""(?:(?:post|blog|article|se|editor|edittext|edit|input|et|text))*(?:title|body|content)(?:(?:edittext|edit|editor|input|field|text|area|view))*""")
+private val fieldResource = Regex("""(?:(?:post|blog|article|document|se|editor|edittext|edit|input|et|text))*(?:title|body|content)(?:(?:edittext|edit|editor|input|field|text|area|view))*""")
 private val fieldRisk = Regex("""비밀번호|인증|계좌|금액|수취|받는\s*사람|수신인|카드|password|verification|recipient|amount|account|card|email|phone|주소|연락처""",RegexOption.IGNORE_CASE)
 private val guardedContext = Regex(listOf(
     """결제\s*(?:수단|정보|비밀번호|금액)|총\s*결제|주문\s*(?:서|정보|확인)|송금\s*(?:금액|확인)|이체\s*(?:금액|확인)|수취인|받는\s*(?:사람|분|계좌)|계좌\s*번호""",
@@ -21,9 +25,30 @@ private val composerSettings = listOf(
     Regex("""댓글\s*허용|공감\s*허용|allow comments""",RegexOption.IGNORE_CASE)
 )
 
+internal fun AccessibilityNodeInfo.supportsSetText() = AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_TEXT in actionList
+internal fun AccessibilityNodeInfo.isInputField() = !isPassword && (isEditable || supportsSetText())
+
+private val customEditor = Regex("""(?:richtext|document|smart|block|text|html|post|content)editor(?:view|surface|layout)?""",RegexOption.IGNORE_CASE)
+internal fun AccessibilityNodeInfo.isEditorSurface(): Boolean {
+    val type=className?.toString()?.substringAfterLast('.').orEmpty()
+    return type.endsWith("WebView") || isFocusable && (customEditor.matches(type) || customEditor.matches(editorKey(viewIdResourceName)))
+}
+
+private val titleMark = Regex("""(?:document|post|blog|article|editor|se)?(?:title|제목)(?:field|input|text|을?입력(?:하세요|해주세요)?)?""",RegexOption.IGNORE_CASE)
+private val bodyMark = Regex("""(?:document|post|blog|article|editor|se)?(?:body|content|본문|내용)(?:field|input|area|text|(?:을|를)?입력(?:하세요|해주세요)?)?""",RegexOption.IGNORE_CASE)
+private fun editorKey(s: CharSequence?) = s?.toString().orEmpty().substringAfterLast('/').replace(Regex("""[\s_.…!·-]+"""),"")
+private fun AccessibilityNodeInfo.marked(pattern: Regex): Boolean =
+    listOf(hintText,labeledBy?.text,viewIdResourceName,contentDescription?.takeUnless { it == text },
+        text?.takeIf { isShowingHintText || !isInputField() }).any { pattern.matches(editorKey(it)) }
+
+internal fun writingLabel(node: AccessibilityNodeInfo) = when {
+    node.marked(titleMark) -> tr(R.string.post_title)
+    node.marked(bodyMark) -> tr(R.string.post_body)
+    else -> null
+}
+
 internal fun isWritingField(node: AccessibilityNodeInfo): Boolean {
-    if (!node.isEditable || !node.isEnabled || !node.isVisibleToUser || node.isPassword ||
-        AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_TEXT !in node.actionList) return false
+    if (!node.isInputField() || !node.isEnabled || !node.isVisibleToUser) return false
     val resource = node.viewIdResourceName.orEmpty().substringAfterLast('/')
     val hints = listOfNotNull(node.hintText?.toString(), node.labeledBy?.text?.toString(), node.contentDescription?.toString()?.takeUnless { it == node.text?.toString() },
         node.text?.toString()?.takeIf { node.isShowingHintText })
@@ -33,7 +58,7 @@ internal fun isWritingField(node: AccessibilityNodeInfo): Boolean {
 }
 
 private fun Observation.editorChrome(): List<String> {
-    val fields = nodes.filterValues { it.isEditable }.keys
+    val fields = nodes.filterValues { it.isInputField() }.keys
     val labels = nodes.filterKeys { key -> fields.none { key == it || key.startsWith("$it.") } }.values
         .flatMap { listOfNotNull(it.text?.toString(),it.contentDescription?.toString()) }
     return labels + fields.flatMap { id -> nodes.getValue(id).let { node -> listOfNotNull(node.hintText?.toString(),
@@ -60,6 +85,43 @@ private val genericConsent = Regex("""(?:확인|동의|허용|승인|제출|등�
 internal fun Observation.isDraftInput(node: AccessibilityNodeInfo): Boolean =
     isWritingField(node) && hasComposerControls() && editorChrome().none(guardedContext::containsMatchIn)
 
+internal data class BodyAnchor(val id: String, val area: Rect, val marked: Boolean)
+internal fun Observation.safeEditorChrome() = (editorChrome() + panes).none(guardedContext::containsMatchIn)
+
+internal fun Observation.findBodyAnchor(): BodyAnchor? {
+    if (!bodyImeAllowed || Build.VERSION.SDK_INT < 33 || pkg.isEmpty() || !hasComposerControls()) return null
+    val title = nodes.filterValues { it.isInputField() && it.marked(titleMark) }.values.singleOrNull() ?: return null
+    if (!safeEditorChrome()) return null
+    val named = nodes.filterValues { it != title && it.isEnabled && !it.isPassword && it.marked(bodyMark) &&
+        listOf(it.hintText,it.contentDescription,it.viewIdResourceName?.substringAfterLast('/')).none { v -> v != null && fieldRisk.containsMatchIn(v) } }
+    val surfaces = nodes.filterValues { it.isEnabled && !it.isPassword && it.isEditorSurface() }
+    fun innermost(items: Map<String,AccessibilityNodeInfo>) = items.entries.filter { (id,_) -> items.keys.none { it.startsWith("$id.") } }.singleOrNull()
+    val marker=innermost(named)
+    if (named.isNotEmpty() && marker==null) return null
+    val target=when {
+        marker==null -> innermost(surfaces)
+        marker.value.isInputField() || marker.value.isFocusable || marker.key in surfaces -> marker
+        else -> surfaces.entries.filter { marker.key.startsWith(it.key+".") }.maxByOrNull { it.key.length }
+    } ?: return null
+    val (id,node)=target
+    val area=node.screenBounds()
+    if (marker!=null && !area.intersect(marker.value.screenBounds())) return null
+    val screen = body.optJSONArray("screenBounds") ?: return null
+    if (!area.intersect(Rect(screen.getInt(0),screen.getInt(1),screen.getInt(2),screen.getInt(3)))) return null
+    if (named.isEmpty()) {
+        val titleBounds=title.screenBounds()
+        area.top=maxOf(area.top,titleBounds.bottom)
+        if (area.height()<titleBounds.height() || area.width()<titleBounds.width()/2) return null
+    }
+    if (area.isEmpty || !clearPoint(id,area.centerX(),area.centerY())) return null
+    if (nodes.any { (other,n) -> other != marker?.key && other.startsWith(id+".") && (n.isClickable || n.isInputField()) && n.screenBounds().contains(area.centerX(),area.centerY()) }) return null
+    return BodyAnchor(id,area,marker?.key==id)
+}
+
+internal fun AccessibilityNodeInfo.titleField() = marked(titleMark)
+internal fun bodyEditorInfo(hint: CharSequence?, name: String?): Boolean =
+    listOf(hint,name).none { value -> value != null && (fieldRisk.containsMatchIn(value) || titleMark.matches(editorKey(value))) }
+
 internal fun Observation.operatorNeedsOwner(action: JSONObject, label: String?): Boolean {
     if (pkg.isEmpty()) return true
     val chrome = editorChrome() + panes
@@ -68,9 +130,9 @@ internal fun Observation.operatorNeedsOwner(action: JSONObject, label: String?):
     return when (action.getString("type")) {
         "TYPE" -> {
             val field = nodes[id] ?: return true
+            if (id == bodyAnchor?.id) return false
             val hints = listOfNotNull(field.hintText, field.contentDescription?.takeUnless { it == field.text }, field.viewIdResourceName?.substringAfterLast('/'))
-            !field.isEditable || !field.isEnabled || field.isPassword ||
-                AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_TEXT !in field.actionList ||
+            !field.isInputField() || !field.isEnabled || field.isPassword || !field.supportsSetText() ||
                 hints.any { fieldRisk.containsMatchIn(it) || protectedOperation.containsMatchIn(it) } ||
                 (body.optBoolean("truncated") && !isDraftInput(field) && hints.none { navigationLabel.matches(it) })
         }

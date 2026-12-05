@@ -154,10 +154,11 @@ internal fun revalidateAction(action: JSONObject, before: Observation, now: Obse
     val newId = now.equivalentIds(oldId, before).singleOrNull() ?: throw ScreenChanged()
     if (type == "CLICK" && before.clickControl(oldId)?.label != now.clickControl(newId)?.label) throw ScreenChanged()
     val current = now.nodes.getValue(newId)
-    if (!current.isEnabled || !current.isVisibleToUser || !now.clearCenter(newId)) throw ScreenChanged()
+    val anchor = if (type=="TYPE" && before.bodyAnchor?.id==oldId) now.bodyAnchor?.takeIf { it.id==newId } else null
+    if (!current.isEnabled || !current.isVisibleToUser || (anchor==null && !now.clearCenter(newId))) throw ScreenChanged()
     if (original != current && (original.viewIdResourceName.isNullOrBlank() ||
             before.body.optBoolean("truncated") || now.body.optBoolean("truncated"))) throw ScreenChanged()
-    if (type == "TYPE" && (!current.isEditable || current.isPassword)) throw ScreenChanged()
+    if (type == "TYPE" && (current.isPassword || (!current.isInputField() && !(oldId==before.bodyAnchor?.id && newId==now.bodyAnchor?.id)))) throw ScreenChanged()
     return JSONObject(action.toString()).apply {
         remove("x")
         remove("y")

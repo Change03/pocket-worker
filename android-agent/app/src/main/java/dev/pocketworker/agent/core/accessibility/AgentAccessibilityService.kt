@@ -4,7 +4,6 @@ import dev.pocketworker.agent.R
 import dev.pocketworker.agent.tr
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
-import android.app.KeyguardManager
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Path
@@ -39,18 +38,22 @@ data class ApprovalBinding(val rawLabel: String?,val expiresAt: Long,val elapsed
         if (System.currentTimeMillis() >= expiresAt || SystemClock.elapsedRealtime() >= elapsedDeadline || !fingerprintMatches || label != rawLabel) throw StaleApproval()
     }
 }
-class Locked : Exception(tr(R.string.locked))
+class Locked(val reason: Int = R.string.locked) : Exception(tr(reason))
 fun hash(text: String) = MessageDigest.getInstance("SHA-256").digest(text.toByteArray()).joinToString("") { "%02x".format(it) }
 data class Observation(val id: String, val pkg: String, val window: Int, val body: JSONObject, val fingerprint: String, val nodes: Map<String, AccessibilityNodeInfo>,
                        val rows: Map<String, String> = emptyMap(), val panes: List<String> = emptyList(),
-                       val drawingOrder: Map<String,Int> = emptyMap())
+                       val drawingOrder: Map<String,Int> = emptyMap(), val bodyImeAllowed: Boolean = false) {
+    internal val bodyAnchor by lazy { findBodyAnchor() }
+}
 
 interface AgentDevice {
+    suspend fun prepareDisplay(commandId: String, deadline: Long) {}
     suspend fun selectApps(commandId: String, ownerText: String, continuation: Boolean): Map<String, String>
     suspend fun selectPhoneApps(commandId: String, operator: Boolean = false): Map<String, String> = emptyMap()
     suspend fun openAndConfirm(packageName: String, checkActive: () -> Unit): Boolean
     suspend fun releaseApps(commandId: String)
     fun unlocked()
+    suspend fun ensureDisplayReady() = unlocked()
     suspend fun settle()
     fun observe(): Observation
     fun approvalSummary(action: JSONObject, o: Observation): String?
@@ -61,6 +64,8 @@ interface AgentDevice {
 
 class AgentAccessibilityService : AccessibilityService(), AgentDevice {
     companion object { @Volatile var current: AgentAccessibilityService? = null; private set }
+    internal val workerDisplay by lazy { WorkerDisplay(this) }
+    override suspend fun prepareDisplay(commandId: String, deadline: Long) = workerDisplay.prepare(commandId,deadline)
     @Volatile private var targets: Map<String, String> = emptyMap()
     private var phoneScope = false
     private var phoneOperator = false
@@ -105,6 +110,7 @@ class AgentAccessibilityService : AccessibilityService(), AgentDevice {
         targets
     }
     override suspend fun releaseApps(commandId: String) = withContext(Dispatchers.Main.immediate) {
+        workerDisplay.clear(commandId)
         if (scopedCommand == commandId) {
             if (phoneScope) previousApp = null
             phoneOperator = false
@@ -114,6 +120,7 @@ class AgentAccessibilityService : AccessibilityService(), AgentDevice {
         }
     }
     fun endSession() {
+        workerDisplay.clear()
         phoneOperator = false
         phoneScope = false
         scopedCommand = null
@@ -128,13 +135,15 @@ class AgentAccessibilityService : AccessibilityService(), AgentDevice {
     }
     override fun onInterrupt() { lastEvent = SystemClock.elapsedRealtime() }
     override fun onDestroy() {
+        workerDisplay.clear()
         if (current === this) current = null
         super.onDestroy()
     }
 
+    override suspend fun ensureDisplayReady() = workerDisplay.ensureReady()
+
     override fun unlocked() {
-        if (getSystemService(KeyguardManager::class.java).isDeviceLocked ||
-            !getSystemService(android.os.PowerManager::class.java).isInteractive) throw Locked()
+        workerDisplay.requireReady()
     }
     override suspend fun settle() {
         val start = SystemClock.elapsedRealtime()
@@ -181,13 +190,15 @@ class AgentAccessibilityService : AccessibilityService(), AgentDevice {
             if (n.isPassword || protectedText.containsMatchIn(metadata) || (phoneScope && privateControls.containsMatchIn(metadata)))
                 throw ManualAction(R.string.sensitive_screen)
             val rect = Rect().also(n::getBoundsInScreen)
-            if (!rect.isEmpty && (label.isNotBlank() || desc.isNotBlank() || n.isClickable || n.isEditable || n.isScrollable)) {
+            val input = n.isInputField()
+            if (!rect.isEmpty && (label.isNotBlank() || desc.isNotBlank() || n.isClickable || input || n.isScrollable ||
+                    directPhone && (n.isEditorSurface() || rid.isNotEmpty() && n.isFocusable))) {
                 val item = JSONObject().put("id", path).put("bounds", JSONArray(listOf(rect.left, rect.top, rect.right, rect.bottom)))
                 if (label.isNotBlank()) item.put("text", label)
                 if (desc.isNotBlank()) item.put("description", desc)
                 if (rid.isNotBlank()) item.put("resourceId", rid)
                 item.put("clickable", n.isClickable)
-                if (n.isEditable) item.put("editable", true)
+                if (input) item.put("editable", true)
                 if (n.isScrollable) item.put("scrollable", true)
                 nodes.put(item)
                 byId[path] = n
@@ -205,7 +216,7 @@ class AgentAccessibilityService : AccessibilityService(), AgentDevice {
         body.put("package", pkg).put("window", root.windowId).put("nodes", nodes).put("truncated", truncated)
             .put("screenBounds", JSONArray(listOf(screen.left, screen.top, screen.right, screen.bottom)))
         val fingerprint = hash(pkg + "|" + root.windowId + "|" + screen.flattenToString() + "|" + panes + "|" + nodes + "|" + order)
-        return Observation(observationId, pkg, root.windowId, body, fingerprint, byId, rows, panes, order)
+        return Observation(observationId, pkg, root.windowId, body, fingerprint, byId, rows, panes, order,directPhone)
     }
 
     fun target(action: JSONObject, o: Observation): AccessibilityNodeInfo? {
@@ -276,7 +287,7 @@ class AgentAccessibilityService : AccessibilityService(), AgentDevice {
                 val foreground = withContext(Dispatchers.IO) { foregroundPackage() }
                 checkActive()
                 if (current !== this@AgentAccessibilityService || packageName !in targets) return@withContext false
-                try { unlocked() } catch (locked: Locked) {
+                try { ensureDisplayReady() } catch (locked: Locked) {
                     if (launched) return@withContext false
                     throw locked
                 }
@@ -320,8 +331,9 @@ class AgentAccessibilityService : AccessibilityService(), AgentDevice {
             val expected = node.identity()
             if (!node.refresh() || !node.isVisibleToUser || !node.isEnabled) changed("Target unavailable")
             if (node.windowId != view.window || node.packageName?.toString() != view.pkg || node.identity() != expected) changed("Target identity changed")
-            if (!view.clearCenter(id)) changed("Another control covers the target")
-            if (visiblePoint(view.window, node.screenBounds()) == null) changed("Another window covers the target")
+            val area = if (type=="TYPE") view.bodyAnchor?.takeIf { it.id==id }?.area ?: node.screenBounds() else node.screenBounds()
+            if (!view.clearPoint(id,area.centerX(),area.centerY())) changed("Another control covers the target")
+            if (visiblePoint(view.window, area) == null) changed("Another window covers the target")
             return node
         }
         when (type) {
@@ -368,15 +380,37 @@ class AgentAccessibilityService : AccessibilityService(), AgentDevice {
                 }
             }
             "TYPE" -> {
-                val n = liveTarget(currentView, intendedNodeId(live, currentView) ?: changed())
-                check(n.isEditable && !n.isPassword)
-                val args = Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, live.getString("text")) }
-                check(n.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args))
+                val id=intendedNodeId(live,currentView) ?: changed()
+                val n=liveTarget(currentView,id)
                 val expected = live.getString("text")
+                val args=Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,expected) }
+                if(n.isPassword) changed()
+                suspend fun useBody(verifyOnly: Boolean) {
+                    if (Build.VERSION.SDK_INT<33 || !phoneOperator || currentView.bodyAnchor?.id!=id) throw ManualAction(R.string.no_field)
+                    useFocusedBody(currentView,id,expected,verifyOnly) {
+                        val latest=observe()
+                        val anchor=latest.bodyAnchor
+                        if(anchor==null || latest.pkg!=currentView.pkg || latest.window!=currentView.window ||
+                            anchor.id!=id || latest.nodes[id]!=n || !latest.safeEditorChrome()) changed()
+                        val point=visiblePoint(latest.window,anchor.area) ?: changed()
+                        if(point.x!=anchor.area.centerX() || point.y!=anchor.area.centerY() || !latest.clearPoint(id,point.x,point.y)) changed()
+                        gesture(Path().apply { moveTo(point.x.toFloat(),point.y.toFloat()) },75)
+                    }
+                }
+                if (!n.supportsSetText() || !n.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT,args)) {
+                    useBody(verifyOnly=false)
+                    return@withContext
+                }
                 val limit = SystemClock.elapsedRealtime() + 2200
-                while (rootInActiveWindow?.windowId == o.window && n.refresh() && !n.isPassword && n.text?.toString() != expected && SystemClock.elapsedRealtime() < limit) delay(100)
-                if (rootInActiveWindow?.windowId != o.window || !n.refresh() || n.isPassword || n.text?.toString() != expected)
-                    throw ManualAction(R.string.text_unconfirmed)
+                do {
+                    val root=rootInActiveWindow
+                    if (root!=null && (root.windowId!=o.window || root.packageName?.toString()!=o.pkg)) throw ManualAction(R.string.text_unconfirmed)
+                    if (root!=null && n.refresh() && !n.isPassword && n.text?.toString()==expected) return@withContext
+                    delay(100)
+                } while (SystemClock.elapsedRealtime()<limit)
+                try { useBody(verifyOnly=true) }
+                catch (_: ScreenChanged) { throw ManualAction(R.string.text_unconfirmed) }
+                catch (_: ManualAction) { throw ManualAction(R.string.text_unconfirmed) }
             }
             "SCROLL" -> {
                 val id = currentView.primaryScrollId()

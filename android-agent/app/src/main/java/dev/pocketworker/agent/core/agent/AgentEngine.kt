@@ -59,14 +59,15 @@ class AgentEngine(private val store: SecureStore, private val command: JSONObjec
         check(System.currentTimeMillis() < end) { t(R.string.job_timeout) }
     }
 
-    private suspend fun waitFor(type: String, max: Long, match: (JSONObject) -> Boolean): JSONObject {
+    private suspend fun waitFor(type: String, max: Long, screenCheck: (suspend () -> Unit)? = null, match: (JSONObject) -> Boolean): JSONObject {
         return withTimeout(minOf(max,(end-System.currentTimeMillis()).coerceAtLeast(1))) {
             val index = held.indexOfFirst { it.optString("type") == type && match(it) }
             if (index >= 0) return@withTimeout held.removeAt(index)
             var result: JSONObject? = null
             while (result == null) {
                 guard()
-                val v = inbox.receive()
+                screenCheck?.invoke()
+                val v = if (screenCheck == null) inbox.receive() else kotlinx.coroutines.withTimeoutOrNull(1000) { inbox.receive() } ?: continue
                 guard()
                 require(v.optString("type") != "ERROR") { v.optString("code",t(R.string.relay_error)) }
                 if (v.optString("type") == type && match(v)) result = v
@@ -88,12 +89,13 @@ class AgentEngine(private val store: SecureStore, private val command: JSONObjec
         if (ack) waitFor("ACK",12_000) { it.optInt("seq") == seq }
     }
 
-    private suspend fun nextDirect(view: Observation, apps: Map<String, String>): JSONObject {
+    private suspend fun nextDirect(service: AgentDevice, view: Observation, apps: Map<String, String>): JSONObject {
         val turn = DirectTurn(view, if (phoneControl) null else apps.keys.single(), apps.takeIf { phoneControl })
         val until = android.os.SystemClock.elapsedRealtime()+180_000
         report("RUNNING",t(R.string.direct_ready,directApp ?: apps[view.pkg] ?: t(R.string.direct_phone)),directTurn=turn.packet())
-        val choice = waitFor("DIRECT_ACTION", (until-android.os.SystemClock.elapsedRealtime()).coerceAtLeast(1)) { it.optString("turnId")==view.id }
+        val choice = waitFor("DIRECT_ACTION", (until-android.os.SystemClock.elapsedRealtime()).coerceAtLeast(1), service::ensureDisplayReady) { it.optString("turnId")==view.id }
         guard()
+        service.ensureDisplayReady()
         check(android.os.SystemClock.elapsedRealtime()<until) { t(R.string.wait_expired) }
         return turn.action(choice.getJSONObject("action")) { t(it) }
     }
@@ -140,7 +142,7 @@ class AgentEngine(private val store: SecureStore, private val command: JSONObjec
     private fun ledger(phase: String) = store.put("relay.ledger",JSONObject().put("id",id).put("phase",phase).toString())
 
     private suspend fun openNamedApp(service: AgentDevice, pkg: String, label: String) {
-        service.unlocked()
+        service.ensureDisplayReady()
         report("RUNNING", t(R.string.opening_named_app,label), ack = false)
         guard()
         ledger("acting")
@@ -177,10 +179,12 @@ class AgentEngine(private val store: SecureStore, private val command: JSONObjec
         try {
             guard()
             report("RUNNING",t(R.string.agent_received))
+            device()?.prepareDisplay(id,end)
             while (step < 20) {
                 guard()
                 val service = device() ?: error(t(R.string.enable_service))
                 try {
+                    service.ensureDisplayReady()
                     step++
                     if (scopedDevice !== service) {
                         selectedApps = if (usesPhoneApps) service.selectPhoneApps(id,phoneOperator) else
@@ -202,7 +206,7 @@ class AgentEngine(private val store: SecureStore, private val command: JSONObjec
                     }
                     service.settle()
                     val o = service.observe()
-                    val action = if (isDirect) nextDirect(o,selectedApps) else {
+                    val action = if (isDirect) nextDirect(service,o,selectedApps) else {
                         if (automaticApps) {
                             val names = suggestedApps.keys + listOf(o.pkg) + selectedApps.keys
                             val choices = names.filter(selectedApps::containsKey).take(32).associateWith(selectedApps::getValue)
@@ -215,6 +219,7 @@ class AgentEngine(private val store: SecureStore, private val command: JSONObjec
                         model.next(input,image)
                     }
                     val type = validate(action, o.body)
+                    service.ensureDisplayReady()
                     guard()
                     if (o.pkg.isEmpty() && type !in setOf("LAUNCH_APP","ASK_USER","DONE") && !(phoneControl && type=="WAIT")) throw ManualAction(R.string.choose_first)
                     val description = action.getString("display_status")
@@ -259,6 +264,8 @@ class AgentEngine(private val store: SecureStore, private val command: JSONObjec
                                 if(runCatching{service.approvalSummary(live,confirmed)}.getOrNull()!=summary) throw StaleApproval()
                             }
                             guard()
+                            service.ensureDisplayReady()
+                            guard()
                             ledger("acting"); takingAction = true
                             if ((isDirect || automaticApps) && type=="LAUNCH_APP") {
                                 val pkg=live.getString("package")
@@ -290,8 +297,12 @@ class AgentEngine(private val store: SecureStore, private val command: JSONObjec
                         staleAttempts = 0
                     }
                 } catch (e: Locked) {
-                    report("DEVICE_LOCKED",t(R.string.locked))
-                    while (true) { guard(); delay(2000); if (runCatching { service.unlocked() }.isSuccess) break }
+                    if (takingAction) { report("OUTCOME_UNKNOWN",t(R.string.lock_during_action)); return }
+                    report("DEVICE_LOCKED",t(e.reason))
+                    while (true) {
+                        guard(); delay(1000)
+                        try { service.ensureDisplayReady(); break } catch (_: Locked) { }
+                    }
                     report("RUNNING",t(R.string.unlocked))
                 } catch (e: Reauth) {
                     store.put("plan.reauth", "required")
@@ -300,6 +311,11 @@ class AgentEngine(private val store: SecureStore, private val command: JSONObjec
                     while (store.get("plan.profile") == old) { guard(); delay(2000) }
                     report("RUNNING",t(R.string.reauth_ok))
                 } catch (e: ManualAction) {
+                    if (e.resource == R.string.body_unverified || e.resource == R.string.text_unconfirmed) {
+                        report("OUTCOME_UNKNOWN",t(e.resource))
+                        ledger("done")
+                        return
+                    }
                     if (isDirect && e.resource in setOf(R.string.missing_item,R.string.unknown_target,
                             R.string.unlabelled,R.string.no_target,R.string.no_field,R.string.wrong_screen)) {
                         takingAction=false

@@ -28,7 +28,8 @@ class AgentGuardTest {
         var amount=100
         var touches=0
         var label="원문 결제"
-        override fun unlocked() = Unit
+        var lockedByOwner = false
+        override fun unlocked() { if (lockedByOwner) throw Locked(R.string.locked) }
         override suspend fun settle() = Unit
         override fun observe() = Observation(UUID.randomUUID().toString(),"com.coupang.mobile",1,JSONObject(),"amount="+amount,emptyMap())
         override fun approvalSummary(action:JSONObject,o:Observation) = "테스트 상품 " + amount + "원 결제"
@@ -108,6 +109,20 @@ class AgentGuardTest {
         .put("decision",value).put("expiresAt",Instant.now().plusSeconds(60).toString())
     private fun click()=JSONObject().put("type","CLICK").put("nodeId","r.1")
     private fun done()=JSONObject().put("type","DONE").put("result","테스트 완료")
+
+    @Test fun aCredentialLockKeepsTheJobUntilTheOwnerUnlocks() {
+        val screen=Screen().apply { lockedByOwner=true }
+        val reports=exercise(screen,"네이버 열어줘",{ error("Unexpected model call") }) { frame,_ ->
+            if (frame.getString("state")=="DEVICE_LOCKED") {
+                assertEquals(0,screen.launches)
+                assertEquals(0,screen.touches)
+                screen.lockedByOwner=false
+            }
+        }
+        assertEquals(1,reports.count { it.getString("state")=="DEVICE_LOCKED" })
+        assertEquals(1,screen.launches)
+        assertEquals("DONE",reports.last().getString("state"))
+    }
 
     @Test fun plainLaunchResolvesLocallyAndRequiresForegroundConfirmation() {
         for (confirmed in listOf(true,false)) {

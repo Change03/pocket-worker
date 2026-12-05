@@ -19,6 +19,7 @@ export function directControls(send,serverNow) {
     let hint=text("Open direct control to see the phone screen.","직접 제어를 열면 공기계 화면이 표시돼요.");
     if(turn)hint="CURRENT_SCREEN · "+(turn.inApp ? turn.currentApp||app : text("Choose an app to open","열 앱을 선택하세요"));
     else if(job)hint=job.display_status||text("Reading the phone screen…","공기계 화면을 읽고 있어요.");
+    if(job?.state==="DEVICE_LOCKED") hint+=" "+text("Wake and unlock the spare phone, then refresh its status.", "공기계 화면을 켜고 잠금을 해제한 뒤 상태를 새로고침하세요.");
     document.getElementById("screen-state").textContent=hint;
     const key=turn?turn.turnId+document.documentElement.lang:null;
     if (rendered!==key) {

@@ -7,6 +7,8 @@ import dev.pocketworker.agent.core.accessibility.clearCenter
 import dev.pocketworker.agent.core.accessibility.clickControl
 import dev.pocketworker.agent.core.accessibility.isDraftLabel
 import dev.pocketworker.agent.core.accessibility.isPublishLabel
+import dev.pocketworker.agent.core.accessibility.writingLabel
+import dev.pocketworker.agent.tr
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -21,13 +23,18 @@ internal class DirectTurn(private val view: Observation, private val app: String
         val items = (0 until nodes.length()).map(nodes::getJSONObject)
         val clickable = items.filter { it.optBoolean("clickable") }.map { it.getString("id") }.toSet()
         val editors = items.filter { it.optBoolean("editable") }.map { it.getString("id") }.toSet()
+        val bodyId = view.bodyAnchor?.id
         val candidates = linkedMapOf<String, Pair<String,String>>()
         if (inApp) for (item in items) {
             val id = item.getString("id")
-            if (!view.clearCenter(id) || view.nodes[id]?.isEnabled==false || editors.any { id.startsWith("$it.") }) continue
-            val field = id in editors
+            if ((id != bodyId && !view.clearCenter(id)) || view.nodes[id]?.isEnabled==false) continue
+            val field = id == bodyId || id in editors
+            if (id!=bodyId && (if (field) editors.any { it.startsWith("$id.") } else editors.any { id.startsWith("$it.") })) continue
             val label = if (field) {
-                view.nodes[id]?.hintText?.toString().orEmpty().ifBlank { item.optString("description").takeUnless { it == item.optString("text") }.orEmpty() }.ifBlank {
+                val n=view.nodes[id]
+                n?.hintText?.toString().orEmpty().ifBlank { n?.labeledBy?.text?.toString().orEmpty() }
+                    .ifBlank { if(id==bodyId) tr(R.string.post_body) else n?.let(::writingLabel).orEmpty() }
+                    .ifBlank { item.optString("description").takeUnless { it == item.optString("text") }.orEmpty() }.ifBlank {
                     item.optString("resourceId").substringAfterLast('/').ifBlank { "Text field" }
                 }
             } else if (id in clickable) {
