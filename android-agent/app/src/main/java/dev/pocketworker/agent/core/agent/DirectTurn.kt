@@ -3,6 +3,7 @@ package dev.pocketworker.agent.core.agent
 import dev.pocketworker.agent.R
 import dev.pocketworker.agent.core.accessibility.Observation
 import dev.pocketworker.agent.core.accessibility.clearCenter
+import dev.pocketworker.agent.core.accessibility.clickControl
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -25,9 +26,14 @@ internal class DirectTurn(private val view: Observation, private val app: String
                 view.nodes[id]?.hintText?.toString().orEmpty().ifBlank { item.optString("description").takeUnless { it == item.optString("text") }.orEmpty() }.ifBlank {
                     item.optString("resourceId").substringAfterLast('/').ifBlank { "Text field" }
                 }
-            } else item.optString("text").ifBlank { item.optString("description") }
+            } else if (id in clickable) {
+                view.clickControl(id)?.label ?: continue
+            } else {
+                if (clickable.any { id.startsWith("$it.") }) continue
+                item.optString("text").ifBlank { item.optString("description") }
+            }
             if (label.isBlank() || approvalButton.matches(label.trim())) continue
-            if (field || id in clickable || clickable.any { id.startsWith("$it.") }) {
+            if (field || id in clickable) {
                 if (controls.size<32) controls[id]=(if (field) "field" else "tap") to label.take(80)
             } else if (text.size<8) text.add(label.take(100))
         }

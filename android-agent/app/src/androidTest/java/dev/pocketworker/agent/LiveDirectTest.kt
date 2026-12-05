@@ -1,11 +1,17 @@
 package dev.pocketworker.agent
 
+import android.Manifest
+import android.app.Notification
+import android.app.NotificationManager
+import android.os.Build
+import android.view.accessibility.AccessibilityWindowInfo
 import android.app.UiAutomation
 import android.content.ComponentName
 import android.content.Intent
 import android.util.Log
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.pocketworker.agent.core.SecureStore
+import dev.pocketworker.agent.core.accessibility.AgentAccessibilityService
 import dev.pocketworker.agent.core.network.RelayApi
 import dev.pocketworker.agent.core.network.WorkerForegroundService
 import dev.pocketworker.agent.ui.MainActivity
@@ -38,6 +44,18 @@ class LiveDirectTest {
             BuildConfig.FIXTURE_TARGET==test.context.packageName && BuildConfig.DEFAULT_RELAY_ORIGIN.isNotBlank())
         val context=test.targetContext
         val automation=test.getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)
+        if (Build.VERSION.SDK_INT >= 33) automation.grantRuntimePermission(context.packageName, Manifest.permission.POST_NOTIFICATIONS)
+        val notices = context.getSystemService(NotificationManager::class.java)
+        suspend fun progressNotice(step: Int): Notification = withTimeout(6_000) {
+            var notice: Notification?
+            do {
+                notice = notices.activeNotifications.map { it.notification }.firstOrNull {
+                    it.extras.getCharSequence(Notification.EXTRA_TEXT)?.toString() == tr(R.string.worker_step, step)
+                }
+                if (notice == null) delay(100)
+            } while (notice == null)
+            notice
+        }
         val store=SecureStore(context)
         require(store.get("relay.worker").isEmpty() && store.get("relay.controller").isEmpty())
         val original=listOf("relay.base","relay.worker","relay.pair","relay.ledger").associateWith { store.get(it) }
@@ -104,6 +122,8 @@ class LiveDirectTest {
                         JSONObject().put("type","TYPE").put("nodeId",entries.single { it.getString("kind")=="field" }.getString("id")).put("text","fixture query")
                     }
                     3 -> {
+                        assertTrue(requireNotNull(AgentAccessibilityService.current).windows.none { it.type == AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY })
+                        assertTrue(progressNotice(step).flags and Notification.FLAG_ONLY_ALERT_ONCE != 0)
                         assertFalse(turn.toString().contains("fixture query"))
                         JSONObject().put("type","CLICK").put("nodeId",entries.single { it.getString("label")=="검증 버튼" }.getString("id"))
                     }
@@ -117,6 +137,14 @@ class LiveDirectTest {
             withTimeout(10_000) { WorkerForegroundService.timeline.first { list -> list.any { it.optString("commandId")==job && it.optString("state")=="DONE" } } }
             assertEquals(before,api.status("worker").getInt("daily_gpt_calls"))
             Log.i("PocketWorkerFixture","Live direct grant opened the Android fixture, entered text and clicked a verified button with zero worker model calls")
+            val next = JSONObject(request.toString()).put("requestId", UUID.randomUUID().toString())
+            val nextJob = JSONObject(call("/jobs", 202, json(next), delegate = true).second).getString("commandId")
+            withTimeout(18_000) { WorkerForegroundService.timeline.first { list -> list.any {
+                it.optString("commandId") == nextJob && it.optInt("step") == 1 && it.optString("display_status").contains("external agent")
+            } } }
+            progressNotice(1).actions.single { it.title.toString() == tr(R.string.stop) }.actionIntent.send()
+            withTimeout(6_000) { WorkerForegroundService.running.first { !it } }
+            Log.i("PocketWorkerFixture", "Unobstructed editor, quiet progress notification and manual stop verified during direct jobs")
         } finally {
             context.stopService(worker)
             try {

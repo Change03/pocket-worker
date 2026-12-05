@@ -33,7 +33,7 @@
     <string name="vision">Also send an image of the requested app screen</string>
     <string name="access_on">Accessibility service on</string>
     <string name="access_off">Accessibility service off</string>
-    <string name="consent_details">During this session, the worker sends screen text from apps named in your messages to your model and can tap or type in them. Publishing, payments and other sensitive actions ask for approval. You can stop on the worker at any time.</string>
+    <string name="consent_details">During this session, the worker sends screen text from apps named in your messages to your model and can tap or type in them. Publishing, payments and other sensitive actions ask for approval. Stop from the Pocket Worker notification or the worker session screen.</string>
     <string name="open_accessibility">Open accessibility settings</string>
     <string name="consent_allow">Allow this control on my worker</string>
     <string name="start_worker">Start worker session</string>
@@ -44,7 +44,7 @@
     <string name="display_settings">Display settings</string>
     <string name="unlock_request">Unlock this phone</string>
     <string name="activity_history">Activity timeline</string>
-    <string name="notification_tip">You can enable notifications in system settings.</string>
+    <string name="notification_tip">Enable notifications to see progress and stop from the notification shade. You can also stop in the app.</string>
     <string name="notification_permission">Allow notifications in system settings.</string>
     <string name="controller_connect">Connect controller</string>
     <string name="relay_signed">Signed in to relay</string>
@@ -114,7 +114,7 @@
     <string name="sensitive_screen">Complete the verification directly on the worker.</string>
     <string name="missing_item">The selected item is no longer visible.</string>
     <string name="unknown_target">The touch target could not be identified.</string>
-    <string name="unlabelled">This button has no label. Review and operate it on the worker.</string>
+    <string name="unlabelled">Paused because the button name is unclear. Check which action you want on the worker.</string>
     <string name="install_app">Install the selected app on your worker.</string>
     <string name="no_target">No touch target found.</string>
     <string name="no_field">Choose an editable field.</string>
@@ -171,7 +171,7 @@
     <string name="standby">Standby dashboard</string>
     <string name="exit_standby">Return to controls</string>
     <string name="standby_title">Worker on standby</string>
-    <string name="stop_pill">AI running · %1$d/20   Stop</string>
+    <string name="worker_step">AI running · Step %1$d of 20</string>
     <string name="timeline_step">Step %1$d · %2$s · %3$s</string>
     <string name="detected_button">Detected button · %1$s</string>
     <string name="action_target">Screen action</string>

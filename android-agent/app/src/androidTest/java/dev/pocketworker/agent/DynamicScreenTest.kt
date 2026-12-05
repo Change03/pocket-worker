@@ -246,6 +246,57 @@ class DynamicScreenTest {
         }
     }
 
+    @Test fun editorSavesDraftAndRequiresBoundApprovalForTheWrappedPublishButton() = fixture { service, show ->
+        show("editor")
+        fun wrapper(o: Observation, name: String) = entries(o.body).single { it.optString("resourceId").endsWith("/$name") }.getString("id")
+        fun clickId(id: String) = JSONObject().put("type", "CLICK").put("nodeId", id)
+        val screen = awaitScreen(service, "editor") { it.toString().contains("Editor ready") }
+        val saveId = wrapper(screen, "button1")
+        val publishId = wrapper(screen, "button2")
+        assertTrue(screen.nodes.getValue(saveId).text.isNullOrBlank() && screen.nodes.getValue(publishId).contentDescription.isNullOrBlank())
+        val controls = dev.pocketworker.agent.core.agent.DirectTurn(screen, screen.pkg).packet().getJSONArray("controls")
+        val offered = (0 until controls.length()).map(controls::getJSONObject).associate { it.getString("label") to it.getString("id") }
+        assertEquals(mapOf("임시저장 버튼" to saveId, "등록" to publishId), offered)
+        for (unknown in listOf("button3", "custom")) {
+            val failure = runCatching { service.perform(clickId(wrapper(screen, unknown)), screen) }.exceptionOrNull()
+            assertEquals(dev.pocketworker.agent.R.string.unlabelled, (failure as? ManualAction)?.resource)
+        }
+        val bounds = screen.nodes.getValue(saveId).screenBounds()
+        val save = JSONObject().put("type", "CLICK").put("x", bounds.centerX()).put("y", bounds.centerY())
+        assertEquals("임시저장 버튼", service.buttonLabel(save, screen))
+        assertNull(service.approvalSummary(save, screen))
+        service.perform(save, screen)
+        val saved = awaitScreen(service) { it.toString().contains("Draft saved") }
+        val caption = entries(saved.body).single { it.optString("text") == "등록" }.getString("id")
+        assertNotEquals(publishId, caption)
+        val publish = clickId(caption)
+        assertEquals("등록", service.buttonLabel(publish, saved))
+        assertNotNull(service.approvalSummary(publish, saved))
+        assertTrue(runCatching { service.perform(publish, saved) }.exceptionOrNull() is ScreenChanged)
+        val grant = ApprovalBinding("등록", System.currentTimeMillis() + 30000, SystemClock.elapsedRealtime() + 30000)
+        show("rename-publish")
+        val changed = awaitScreen(service) { it.toString().contains("삭제") }
+        assertTrue(runCatching { service.perform(clickId(publishId), saved, grant) }.exceptionOrNull() is StaleApproval)
+        assertNull(changed.nodes.values.find { it.text?.toString() == "Published in fixture" })
+        show("editor")
+        fun ready(body: JSONObject) = entries(body).any { it.optString("text") == "Editor ready" } &&
+            entries(body).any { it.optString("text") == "등록" } && entries(body).none { it.optString("text") == "삭제" }
+        val fresh = withTimeout(6_000) {
+            var current = awaitScreen(service, "restored editor", ::ready)
+            var consecutive = 0
+            while (consecutive < 2) {
+                delay(200)
+                val next = service.observe()
+                consecutive = if (current.fingerprint == next.fingerprint && ready(next.body)) consecutive + 1 else 0
+                current = next
+            }
+            current
+        }
+        val freshCaption = entries(fresh.body).single { it.optString("text") == "등록" }.getString("id")
+        service.perform(clickId(freshCaption), fresh, ApprovalBinding("등록", System.currentTimeMillis()+30000, SystemClock.elapsedRealtime()+30000))
+        awaitScreen(service) { it.toString().contains("Published in fixture") }
+    }
+
     @Test fun newPaymentContextAndStaleApprovalStopBeforeDispatch() = fixture { service, show ->
         val before = service.observe()
         val action = click(before.body)

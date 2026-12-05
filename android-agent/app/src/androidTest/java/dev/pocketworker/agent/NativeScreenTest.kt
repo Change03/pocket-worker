@@ -83,24 +83,20 @@ class NativeScreenTest {
             service.settle()
             assertNotEquals(o.fingerprint,screen().fingerprint)
             if(android.os.Build.VERSION.SDK_INT>=30){
-                service.showStop(3)
-                withTimeout(8000) {
-                    while(service.windows.none {it.type==android.view.accessibility.AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY})delay(100)
-                }
+                assertFalse(service.windows.any { it.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY })
                 service.settle()
                 val encoded = service.vision(screen())
-                assertNotNull("Selected-app screenshot with the stop pill visible",encoded)
+                assertNotNull("Unobstructed selected-app screenshot",encoded)
                 val jpeg=android.util.Base64.decode(encoded,android.util.Base64.NO_WRAP)
                 val bitmap=android.graphics.BitmapFactory.decodeByteArray(jpeg,0,jpeg.size)
                 assertNotNull(bitmap);assertTrue(bitmap.width in 1..640 && bitmap.height in 1..640);bitmap.recycle()
-                android.util.Log.i("PocketWorkerFixture","Selected Android window capture with stop pill verified")
+                android.util.Log.i("PocketWorkerFixture","Unobstructed selected Android window capture verified")
             }
             service.releaseApps(job)
             assertEquals("",service.observe().pkg)
             assertTrue(service.selectApps("followup","이어서 거기서 내용을 편집해 줘",true).isNotEmpty())
             service.releaseApps("followup")
         } finally {
-            AgentAccessibilityService.current?.showStop(null)
             AgentAccessibilityService.current?.releaseApps(job)
             if(disposable){
                 Settings.Secure.putString(resolver,setting,previousServices)

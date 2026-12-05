@@ -30,6 +30,7 @@ class WorkerForegroundService : Service() {
         val activeStep = MutableStateFlow<Int?>(null)
         val connected = MutableStateFlow(false)
         private const val channel = "worker-session"
+        private const val notificationId = 80
     }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var connection: Job? = null
@@ -43,19 +44,25 @@ class WorkerForegroundService : Service() {
             (same + entry).takeLast(48)
         }
         activeStep.value = frame.getInt("step")
-        dev.pocketworker.agent.core.accessibility.AgentAccessibilityService.current?.showStop(activeStep.value)
     }
     private fun log(message: String) { logs.update { (it + message).takeLast(60) } }
     override fun onCreate() {
         super.onCreate()
-        getSystemService(NotificationManager::class.java).createNotificationChannel(NotificationChannel(channel,tr(R.string.worker_channel),NotificationManager.IMPORTANCE_LOW))
+        val manager = getSystemService(NotificationManager::class.java)
+        manager.createNotificationChannel(NotificationChannel(channel,tr(R.string.worker_channel),NotificationManager.IMPORTANCE_LOW))
+        scope.launch(Dispatchers.Main.immediate) {
+            activeStep.collect { step ->
+                if (running.value) manager.notify(notificationId, notification(step))
+            }
+        }
     }
-    private fun notification(): Notification {
+    private fun notification(step: Int?): Notification {
         val flags = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         val open = PendingIntent.getActivity(this,0,Intent(this,MainActivity::class.java),flags)
         val stop = PendingIntent.getService(this,1,Intent(this,WorkerForegroundService::class.java).setAction("STOP"),flags)
         return Notification.Builder(this,channel).setSmallIcon(android.R.drawable.ic_dialog_info).setContentTitle(tr(R.string.app_name))
-            .setContentText(tr(R.string.worker_notification)).setOngoing(true).setContentIntent(open)
+            .setContentText(if (step != null && step > 0) tr(R.string.worker_step,step) else tr(R.string.worker_notification))
+            .setOnlyAlertOnce(true).setOngoing(true).setContentIntent(open)
             .addAction(Notification.Action.Builder(null,tr(R.string.stop),stop).build()).build()
     }
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -64,7 +71,7 @@ class WorkerForegroundService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
-        startForeground(80,notification())
+        startForeground(notificationId,notification(activeStep.value))
         if (connection?.isActive == true) return START_NOT_STICKY
         running.value = true
         val store = SecureStore(this)
@@ -82,7 +89,6 @@ class WorkerForegroundService : Service() {
                         finally {
                             currentEngine = null
                             activeStep.value = null
-                            dev.pocketworker.agent.core.accessibility.AgentAccessibilityService.current?.showStop(null)
                             if (lock.isHeld) lock.release()
                         }
                     }
@@ -98,7 +104,6 @@ class WorkerForegroundService : Service() {
         running.value = false
         connected.value = false
         activeStep.value = null
-        dev.pocketworker.agent.core.accessibility.AgentAccessibilityService.current?.showStop(null)
         scope.cancel()
         stopForeground(STOP_FOREGROUND_REMOVE)
         super.onDestroy()

@@ -106,36 +106,7 @@ class AgentAccessibilityService : AccessibilityService(), AgentDevice {
         }
     }
     override fun onInterrupt() { lastEvent = SystemClock.elapsedRealtime() }
-    private var stopButton: android.widget.Button? = null
-    private val main = android.os.Handler(android.os.Looper.getMainLooper())
-    fun showStop(step: Int?) {
-        main.post {
-            if (current !== this) return@post
-            val manager = getSystemService(android.view.WindowManager::class.java)
-            if (step == null) {
-                stopButton?.let { runCatching { manager.removeView(it) } }; stopButton = null
-            } else {
-                val button = stopButton ?: android.widget.Button(this).apply {
-                    isAllCaps = false
-                    setTextColor(android.graphics.Color.WHITE)
-                    background = android.graphics.drawable.GradientDrawable().apply { setColor(0xee175d50.toInt()); cornerRadius = 50f }
-                    setPadding(24,4,24,4)
-                    setOnClickListener {
-                        startService(android.content.Intent(this@AgentAccessibilityService,dev.pocketworker.agent.core.network.WorkerForegroundService::class.java).setAction("STOP"))
-                    }
-                    val params = android.view.WindowManager.LayoutParams(-2,-2,android.view.WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-                        android.view.WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or android.view.WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
-                        android.graphics.PixelFormat.TRANSLUCENT)
-                    params.gravity = android.view.Gravity.TOP or android.view.Gravity.END
-                    manager.addView(this,params)
-                    stopButton = this
-                }
-                button.text = tr(R.string.stop_pill,step)
-            }
-        }
-    }
     override fun onDestroy() {
-        stopButton?.let { runCatching { getSystemService(android.view.WindowManager::class.java).removeView(it) } }; stopButton=null
         if (current === this) current = null
         super.onDestroy()
     }
@@ -216,21 +187,20 @@ class AgentAccessibilityService : AccessibilityService(), AgentDevice {
         val id = intendedNodeId(action, o) ?: throw ManualAction(R.string.unknown_target)
         return o.nodes[id] ?: throw ManualAction(R.string.missing_item)
     }
-    private fun rawLabel(node: AccessibilityNodeInfo?): String? =
-        node?.let { listOf(it.text,it.contentDescription).firstOrNull { value -> !value.isNullOrBlank() }?.toString() }
-    override fun buttonLabel(action: JSONObject,o: Observation): String? =
-        if(action.optString("type")=="CLICK") rawLabel(target(action,o)) else null
+    override fun buttonLabel(action: JSONObject, o: Observation): String? =
+        if (action.optString("type") == "CLICK") intendedNodeId(action, o)?.let { o.clickControl(it)?.label } else null
 
     override fun approvalSummary(action: JSONObject, o: Observation): String? {
         val type = action.getString("type")
         if (type !in setOf("CLICK", "TYPE", "BACK", "SCROLL")) return null
         val node = target(action, o)
-        if (type == "CLICK" && node != null && node.text.isNullOrBlank() && node.contentDescription.isNullOrBlank()) {
-            throw ManualAction(R.string.unlabelled)
-        }
-        val nodeId = intendedNodeId(action,o)
-        val branch = if (nodeId==null) emptyList() else o.nodes.filter { (id,n) ->
-            id==nodeId || (n.isClickable && nodeId.startsWith("$id."))
+        val selected = intendedNodeId(action, o)
+        val click = if (type == "CLICK") {
+            selected?.let(o::clickControl) ?: throw ManualAction(R.string.unlabelled)
+        } else null
+        val targetId = click?.id ?: selected
+        val branch = if (targetId == null) emptyList() else o.nodes.filter { (id,n) ->
+            id == targetId || (n.isClickable && targetId.startsWith("$id.")) || (click != null && id.startsWith("$targetId."))
         }.values
         val text = branch.flatMap { listOfNotNull(it.text,it.contentDescription,it.viewIdResourceName?.substringAfterLast('/')) }.joinToString(" ")
         val items = o.body.getJSONArray("nodes")
@@ -239,7 +209,7 @@ class AgentAccessibilityService : AccessibilityService(), AgentDevice {
         val context = labels.filter { risky.containsMatchIn(it) || price.containsMatchIn(it) || it.contains("받는") || it.contains("수신") }
         val routine = when (type) {
             "SCROLL" -> true
-            "CLICK" -> routineButton.matches(rawLabel(node).orEmpty().trim())
+            "CLICK" -> click != null && (routineButton.matches(click.label.trim()) || isDraftLabel(click.label))
             "TYPE" -> node != null && listOf(node.hintText,node.contentDescription,node.viewIdResourceName?.substringAfterLast('/')).any {
                 it?.contains("검색")==true || it?.contains("search",ignoreCase=true)==true
             }
@@ -316,39 +286,44 @@ class AgentAccessibilityService : AccessibilityService(), AgentDevice {
         if (currentView.pkg !in targets || active.windowId != currentView.window || active.packageName?.toString() != currentView.pkg) changed()
         previousApp = currentView.pkg
         previousAt = SystemClock.elapsedRealtime()
-        fun liveTarget(): AccessibilityNodeInfo {
-            val id = intendedNodeId(live, currentView) ?: changed()
-            val node = currentView.nodes[id] ?: changed()
+        fun liveTarget(view: Observation, id: String): AccessibilityNodeInfo {
+            val node = view.nodes[id] ?: changed()
             val expected = node.identity()
             if (!node.refresh() || !node.isVisibleToUser || !node.isEnabled) changed("Target unavailable")
-            if (node.windowId != currentView.window || node.packageName?.toString() != currentView.pkg || node.identity() != expected) changed("Target identity changed")
-            if (!currentView.clearCenter(id)) changed("Another control covers the target")
-            if (visiblePoint(currentView.window, node.screenBounds()) == null) changed("Another window covers the target")
+            if (node.windowId != view.window || node.packageName?.toString() != view.pkg || node.identity() != expected) changed("Target identity changed")
+            if (!view.clearCenter(id)) changed("Another control covers the target")
+            if (visiblePoint(view.window, node.screenBounds()) == null) changed("Another window covers the target")
             return node
         }
         when (type) {
             "BACK" -> check(performGlobalAction(GLOBAL_ACTION_BACK))
             "CLICK" -> {
-                val n = liveTarget()
-                if (approval != null) {
-                    approval.verify(true, rawLabel(n))
-                    if (!n.performAction(AccessibilityNodeInfo.ACTION_CLICK)) throw StaleApproval()
-                } else if (!n.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
-                    val last = observe()
-                    val click = revalidateAction(live, currentView, last)
-                    val id = intendedNodeId(click, last) ?: changed()
-                    val target = last.nodes[id] ?: changed()
-                    if (approvalSummary(click, last) != null || last.body.optBoolean("truncated") || !last.clearCenter(id)) changed()
-                    val bounds = target.screenBounds()
-                    val point = visiblePoint(last.window, bounds) ?: changed()
-                    if (target != n || !target.isEnabled || !last.clearPoint(id, point.x, point.y)) changed()
-                    val host = last.nodes.any { (key, candidate) -> (id == key || id.startsWith("$key.")) && candidate.isClickable && candidate.isEnabled }
-                    if (!host) throw ManualAction(R.string.unknown_target)
+                val expected = buttonLabel(live, currentView) ?: changed()
+                fun checkedControl(): Pair<Observation, ClickControl> {
+                    val latest = try { observe() } catch (e: Locked) { if (approval != null) throw StaleApproval() else throw e }
+                        catch (e: ManualAction) { if (approval != null) throw StaleApproval() else throw e }
+                    val click = if (approval == null) revalidateAction(live, currentView, latest) else live
+                    val control = intendedNodeId(click, latest)?.let(latest::clickControl) ?: changed()
+                    if (control.label != expected) changed("Button label changed")
+                    if (approval != null) approval.verify(latest.fingerprint == currentView.fingerprint, control.label)
+                    else if (approvalSummary(click, latest) != null) changed()
+                    return latest to control
+                }
+                val (view, button) = checkedControl()
+                val n = liveTarget(view, button.id)
+                approval?.verify(true, button.label)
+                if (!n.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+                    if (approval != null) throw StaleApproval()
+                    val (last, retry) = checkedControl()
+                    val target = liveTarget(last, retry.id)
+                    if (target != n || last.body.optBoolean("truncated") || !target.isClickable) changed()
+                    val point = visiblePoint(last.window, target.screenBounds()) ?: changed()
+                    if (!last.clearPoint(retry.id, point.x, point.y)) changed()
                     gesture(Path().apply { moveTo(point.x.toFloat(), point.y.toFloat()) }, 75)
                 }
             }
             "TYPE" -> {
-                val n = liveTarget()
+                val n = liveTarget(currentView, intendedNodeId(live, currentView) ?: changed())
                 check(n.isEditable && !n.isPassword)
                 val args = Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, live.getString("text")) }
                 check(n.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args))
@@ -419,29 +394,21 @@ class AgentAccessibilityService : AccessibilityService(), AgentDevice {
         if (Build.VERSION.SDK_INT < 30 || o.pkg.isEmpty() || o.body.optBoolean("truncated")) return null
         val w = windows.firstOrNull { it.id == o.window } ?: return null
         val crop = Rect().also(w::getBoundsInScreen)
-        suspend fun permittedMask(): Rect? = withContext(Dispatchers.Main.immediate) {
-            val ownId = stopButton?.createAccessibilityNodeInfo()?.let { node ->
-                try { node.windowId } finally { if(Build.VERSION.SDK_INT < 33) node.recycle() }
+        suspend fun unobstructed() = withContext(Dispatchers.Main.immediate) {
+            val visible = windows
+            val target = visible.firstOrNull { it.id == w.id } ?: return@withContext false
+            if (Rect().also(target::getBoundsInScreen) != crop) return@withContext false
+            visible.none { other ->
+                other.layer > target.layer && (Build.VERSION.SDK_INT < 34 || other.type != AccessibilityWindowInfo.TYPE_SYSTEM) &&
+                    Rect.intersects(crop, Rect().also(other::getBoundsInScreen))
             }
-            val mask = Rect()
-            for (other in windows) {
-                if (other.id == w.id || other.layer <= w.layer) continue
-                val bounds = Rect().also(other::getBoundsInScreen)
-                if (!bounds.intersect(crop)) continue
-                if (other.id == ownId && other.type == AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY) {
-                    mask.union(bounds)
-                } else if (Build.VERSION.SDK_INT < 34 || other.type != AccessibilityWindowInfo.TYPE_SYSTEM) {
-                    return@withContext null
-                }
-            }
-            mask
         }
-        val mask = permittedMask() ?: return null
+        if (!unobstructed()) return null
         val raw = suspendCancellableCoroutine<Bitmap?> { c ->
             val callback = object : TakeScreenshotCallback {
                 override fun onSuccess(s: ScreenshotResult) {
                     val copy = s.hardwareBuffer.use { buffer -> Bitmap.wrapHardwareBuffer(buffer, s.colorSpace)?.let { hw ->
-                        try { hw.copy(Bitmap.Config.ARGB_8888, Build.VERSION.SDK_INT < 34) } finally { hw.recycle() }
+                        try { hw.copy(Bitmap.Config.ARGB_8888, false) } finally { hw.recycle() }
                     } }
                     if (c.isActive) c.resume(copy) else copy?.recycle()
                 }
@@ -457,10 +424,9 @@ class AgentAccessibilityService : AccessibilityService(), AgentDevice {
         } ?: return null
         try {
             if (observe().fingerprint != o.fingerprint) return null
-            mask.union(permittedMask() ?: return null)
+            if (!unobstructed()) return null
             val image = if (Build.VERSION.SDK_INT >= 34) raw else {
                 if (!crop.intersect(0, 0, raw.width, raw.height)) return null
-                if (!mask.isEmpty) android.graphics.Canvas(raw).drawRect(mask,android.graphics.Paint().apply { color=android.graphics.Color.BLACK })
                 Bitmap.createBitmap(raw, crop.left, crop.top, crop.width(), crop.height())
             }
             val scale = minOf(1f, 640f / maxOf(image.width, image.height))

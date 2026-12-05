@@ -33,7 +33,7 @@
     <string name="vision">명령한 앱의 화면 이미지도 모델에 보내기</string>
     <string name="access_on">접근성 서비스 켜짐</string>
     <string name="access_off">접근성 서비스 꺼짐</string>
-    <string name="consent_details">세션 중에는 대화에서 이름을 말한 앱의 화면 텍스트를 모델에 보내고 터치·입력을 수행합니다. 게시·결제 등은 원래 폰에서 승인하며, 공기계에서 언제든 중지할 수 있습니다.</string>
+    <string name="consent_details">세션 중에는 대화에서 이름을 말한 앱의 화면 텍스트를 모델에 보내고 터치·입력을 수행합니다. 게시·결제 등은 원래 폰에서 승인하며, 공기계의 Pocket Worker 알림이나 앱의 세션 화면에서 중지할 수 있습니다.</string>
     <string name="open_accessibility">접근성 설정 열기</string>
     <string name="consent_allow">이 공기계에서 위 범위의 제어 허용</string>
     <string name="start_worker">공기계 세션 시작</string>
@@ -44,7 +44,7 @@
     <string name="display_settings">디스플레이 설정</string>
     <string name="unlock_request">기기 잠금 해제 요청</string>
     <string name="activity_history">실행 기록</string>
-    <string name="notification_tip">알림 권한은 시스템 설정에서 다시 허용할 수 있습니다.</string>
+    <string name="notification_tip">알림을 켜면 알림창에서 진행 단계를 보거나 중지할 수 있어요. 앱의 세션 화면에서도 중지할 수 있어요.</string>
     <string name="notification_permission">알림 권한을 시스템 설정에서 허용해 주세요.</string>
     <string name="controller_connect">원래 폰 연결</string>
     <string name="relay_signed">Relay 로그인 완료</string>
@@ -114,7 +114,7 @@
     <string name="sensitive_screen">인증 정보가 표시된 화면입니다. 공기계에서 직접 처리해 주세요.</string>
     <string name="missing_item">선택한 항목이 화면에서 사라졌습니다.</string>
     <string name="unknown_target">좌표의 터치 대상을 확인할 수 없습니다.</string>
-    <string name="unlabelled">라벨이 없는 버튼입니다. 공기계에서 대상을 확인하고 직접 조작해 주세요.</string>
+    <string name="unlabelled">버튼 이름을 확인할 수 없어 멈췄어요. 공기계에서 원하는 동작을 확인해 주세요.</string>
     <string name="install_app">선택한 앱을 설치해 주세요.</string>
     <string name="no_target">터치할 항목이 없습니다.</string>
     <string name="no_field">입력 필드를 지정해 주세요.</string>
@@ -171,7 +171,7 @@
     <string name="standby">번인 방지 대기 화면</string>
     <string name="exit_standby">조작 화면으로 돌아가기</string>
     <string name="standby_title">공기계 대기 중</string>
-    <string name="stop_pill">AI 실행 중 · %1$d/20   정지</string>
+    <string name="worker_step">AI 실행 중 · %1$d/20단계</string>
     <string name="timeline_step">%1$d단계 · %2$s · %3$s</string>
     <string name="detected_button">감지한 버튼 · %1$s</string>
     <string name="action_target">화면 동작</string>

@@ -19,6 +19,7 @@ public class DynamicNotebookActivity extends Activity {
     private Button search;
     private FrameLayout page;
     private Button cover;
+    private TextView publishLabel;
     private int ticks;
     private int clicks;
     private final Runnable tick = new Runnable() {
@@ -76,6 +77,8 @@ public class DynamicNotebookActivity extends Activity {
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         String change = intent.getStringExtra("change");
+        if ("editor".equals(change)) showEditor();
+        if ("rename-publish".equals(change)) publishLabel.setText("삭제");
         if ("shift".equals(change)) content.addView(label("Weather"), 0);
         if ("rename".equals(change)) search.setText("Open sponsor");
         if ("duplicate".equals(change)) content.addView(searchButton(), 1);
@@ -101,6 +104,39 @@ public class DynamicNotebookActivity extends Activity {
             content.addView(buy, 5);
         }
         if ("risk".equals(change)) status.setText("결제 5000원");
+    }
+
+    private FrameLayout editorButton(LinearLayout row, int id, String name, String description, String result) {
+        FrameLayout button = new FrameLayout(this);
+        button.setId(id);
+        button.setImportantForAccessibility(android.view.View.IMPORTANT_FOR_ACCESSIBILITY_YES);
+        button.setOnClickListener(v -> status.setText(result));
+        if (!name.isEmpty()) {
+            TextView caption = label(name);
+            caption.setImportantForAccessibility(android.view.View.IMPORTANT_FOR_ACCESSIBILITY_YES);
+            caption.setGravity(android.view.Gravity.CENTER);
+            if (description != null) caption.setContentDescription(description);
+            button.addView(caption, new FrameLayout.LayoutParams(-1, -1));
+        }
+        row.addView(button, new LinearLayout.LayoutParams(140, 96));
+        return button;
+    }
+
+    private void showEditor() {
+        timer.removeCallbacks(tick);
+        content.removeAllViews();
+        LinearLayout row = new LinearLayout(this);
+        row.setGravity(android.view.Gravity.END);
+        content.addView(row);
+        editorButton(row, android.R.id.button1, "저장", "임시저장 버튼", "Draft saved");
+        FrameLayout publish = editorButton(row, android.R.id.button2, "등록", null, "Published in fixture");
+        publishLabel = (TextView) publish.getChildAt(0);
+        LinearLayout more = new LinearLayout(this);
+        content.addView(more);
+        editorButton(more, android.R.id.button3, "", null, "Wrong icon");
+        editorButton(more, android.R.id.custom, "저장", "등록", "Wrong ambiguous action");
+        status.setText("Editor ready");
+        content.addView(status);
     }
 
     @Override protected void onDestroy() {

@@ -18,6 +18,49 @@ internal fun intendedNodeId(action: JSONObject, view: Observation): String? {
     return innermost.singleOrNull()
 }
 
+internal data class ClickControl(val id: String, val label: String)
+
+private val buttonSuffix = Regex("""\s+(?:버튼|button)$""", RegexOption.IGNORE_CASE)
+private val draftLabel = Regex("""(?:임시\s*저장(?:하기)?|save(?: as)? draft)""", RegexOption.IGNORE_CASE)
+private fun labelKey(value: String) = value.trim().replace(buttonSuffix, "").lowercase()
+internal fun isDraftLabel(value: String) = draftLabel.matches(labelKey(value))
+
+private fun AccessibilityNodeInfo.labels() =
+    listOfNotNull(text?.toString(), contentDescription?.toString()).filter { it.isNotBlank() }
+
+internal fun Observation.clickControl(id: String): ClickControl? {
+    if (id !in nodes) return null
+    var hostId = id
+    while (hostId.isNotEmpty()) {
+        val node = nodes[hostId]
+        if (node != null) {
+            if (!node.isEnabled || !node.isVisibleToUser || node.isPassword) return null
+            if (node.isClickable || AccessibilityNodeInfo.AccessibilityAction.ACTION_CLICK in node.actionList) break
+            if (node.isEditable || node.isScrollable) return null
+        }
+        hostId = hostId.substringBeforeLast('.', "")
+    }
+    val host = nodes[hostId] ?: return null
+    host.labels().firstOrNull()?.let { return ClickControl(hostId, it) }
+    if (host.isEditable || host.isScrollable || body.optBoolean("truncated") || !clearCenter(hostId)) return null
+    val bounds = host.screenBounds()
+    val labels = linkedSetOf<String>()
+    for ((childId, child) in nodes) {
+        if (!childId.startsWith("$hostId.")) continue
+        if (child.isClickable || child.isEditable || child.isScrollable || child.isPassword ||
+            AccessibilityNodeInfo.AccessibilityAction.ACTION_CLICK in child.actionList) return null
+        val raw = child.labels()
+        if (raw.isEmpty()) continue
+        if (!child.isEnabled || !child.isVisibleToUser || !bounds.contains(child.screenBounds()) || !clearCenter(childId)) return null
+        labels.addAll(raw)
+    }
+    val first = labels.firstOrNull() ?: return null
+    if (labels.all { labelKey(it) == labelKey(first) }) return ClickControl(hostId, first)
+    val draft = labels.firstOrNull(::isDraftLabel) ?: return null
+    if (!labels.all { isDraftLabel(it) || labelKey(it) in setOf("저장", "save") }) return null
+    return ClickControl(hostId, draft)
+}
+
 internal data class ControlIdentity(
     val resource: String?, val role: String?, val text: String?, val description: String?, val hint: String?,
     val clickable: Boolean, val editable: Boolean, val scrollable: Boolean,
@@ -40,7 +83,11 @@ private fun Observation.equivalentIds(id: String, source: Observation): List<Str
     val original = source.nodes[id] ?: throw ScreenChanged()
     val identity = original.identity()
     val row = source.rowLabels(id)
-    return nodes.filter { (key, node) -> node.identity() == identity && rowLabels(key) == row }.keys.toList()
+    val inherited = original.isClickable && original.labels().isEmpty()
+    val label = if (inherited) source.clickControl(id)?.label else null
+    return nodes.filter { (key, node) ->
+        node.identity() == identity && rowLabels(key) == row && (!inherited || clickControl(key)?.label == label)
+    }.keys.toList()
 }
 
 internal fun Observation.clearCenter(id: String): Boolean {
@@ -105,6 +152,7 @@ internal fun revalidateAction(action: JSONObject, before: Observation, now: Obse
     val original = before.nodes[oldId] ?: throw ScreenChanged()
     if (!original.isEnabled || before.equivalentIds(oldId, before).size != 1) throw ScreenChanged()
     val newId = now.equivalentIds(oldId, before).singleOrNull() ?: throw ScreenChanged()
+    if (type == "CLICK" && before.clickControl(oldId)?.label != now.clickControl(newId)?.label) throw ScreenChanged()
     val current = now.nodes.getValue(newId)
     if (!current.isEnabled || !current.isVisibleToUser || !now.clearCenter(newId)) throw ScreenChanged()
     if (original != current && (original.viewIdResourceName.isNullOrBlank() ||

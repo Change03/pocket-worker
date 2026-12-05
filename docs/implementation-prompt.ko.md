@@ -39,6 +39,6 @@
 
 ## 글로벌 컨트롤러와 공기계 화면
 
-Android 10 이상에서 Worker를 실행하고 iOS·Android·PC에서는 같은 Relay가 서빙하는 PWA나 ChatGPT Actions를 사용한다. 영문 기본과 한국어 리소스, 수동 언어 전환, 현지 시각의 카운트다운을 제공한다. 각 모델 액션에 작업 언어의 `display_status`를 포함하고 원문 버튼명·금액에 묶인 승인을 확인한다. 공기계에는 4단계 초기 설정·Material 3·정지 알약·번인 방지 대기 화면을 둔다.
+Android 10 이상에서 Worker를 실행하고 iOS·Android·PC에서는 같은 Relay가 서빙하는 PWA나 ChatGPT Actions를 사용한다. 영문 기본과 한국어 리소스, 수동 언어 전환, 현지 시각의 카운트다운을 제공한다. 각 모델 액션에 작업 언어의 `display_status`를 포함하고 원문 버튼명·금액에 묶인 승인을 확인한다. 공기계에는 4단계 초기 설정·Material 3·진행 단계와 중지 버튼이 있는 시스템 알림·번인 방지 대기 화면을 둔다.
 
 Hibernation API, 자동 ping/pong, UTC 날짜별 요청·SQLite 쓰기·모델 호출 계측, 24시간 보관 알람, 소유자별 `/status`를 구현한다. 연결된 기기의 절전 표시는 유휴 추정임을 UI에 밝힌다. PWA는 비공개 작업 데이터를 캐싱하지 않는다. 문서는 EN/KO, 프로젝트 라이선스는 AGPL-3.0-only, 후원 계정은 템플릿으로 제공한다.
