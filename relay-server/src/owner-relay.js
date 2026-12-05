@@ -271,7 +271,7 @@ export class OwnerRelay extends DurableObject {
         const manager=request.headers.get("X-Manage-Owner");
         const scoped=request.headers.get("X-Scope-Device");
         if(manager) {
-          check(/^\/delegates(?:\/[a-f0-9-]+)?$/.test(path),404,"NOT_FOUND");
+          check(/^\/delegates(?:\/(?:[a-f0-9-]+|link))?$/.test(path),404,"NOT_FOUND");
           return await manage(this,request.method,path.split("/")[2],data,now,manager);
         }
         if (path === "/internal/check-device") return json({}, this.one("SELECT id FROM devices WHERE id=? AND generation=?", data.deviceId, data.generation) ? 200 : 403);
@@ -320,6 +320,7 @@ export class OwnerRelay extends DurableObject {
           const device = id(path.split("/")[3]);
           check(!scoped || scoped===device,403,"DEVICE_SCOPE");
           this.sql.exec("DELETE FROM devices WHERE id=?", device);
+          this.sql.exec("DELETE FROM delegates WHERE reusable=1 AND devices=?",JSON.stringify([device]));
           revokeMirror(this,device);
           for (const ws of this.ctx.getWebSockets(device)) ws.close(1008, "device revoked");
           const active = this.expire(this.one("SELECT * FROM jobs WHERE active=1 AND device=?", device), now);

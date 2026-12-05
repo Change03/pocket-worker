@@ -61,7 +61,7 @@ async function api(path, body, retry=true, method=body===undefined?"GET":"POST")
     if((await refreshing).ok)return api(path,body,false,method);
   }
   if(r.status===401){signedOut();throw Error(t("privacy"));}
-  if(!r.ok){const d=await r.json().catch(()=>({}));const error=Error(t(({PAIRING_UNAVAILABLE:"pairUnavailable",INVITE_EXPIRED:"qrExpired",INVITE_CONSUMED:"qrExpired",TRY_LATER:"slowDown",DEVICE_OFFLINE:"workerOffline",ACTIVE_TOKEN_LIMIT:"kitLimit",ACCOUNT_ADMIN_REQUIRED:"ownerForKit"})[d.code] || (r.status===429?"slowDown":"error")));error.retryAfterMs=1000*(Number(r.headers.get("Retry-After"))||0);throw error;}
+  if(!r.ok){const d=await r.json().catch(()=>({}));const error=Error(t(({PAIRING_UNAVAILABLE:"pairUnavailable",INVITE_EXPIRED:"qrExpired",INVITE_CONSUMED:"qrExpired",TRY_LATER:"slowDown",DEVICE_OFFLINE:"workerOffline",ACTIVE_TOKEN_LIMIT:"kitLimit",LINK_REVOKED:"linkGone",ACCOUNT_ADMIN_REQUIRED:"ownerForKit"})[d.code] || (r.status===429?"slowDown":"error")));error.retryAfterMs=1000*(Number(r.headers.get("Retry-After"))||0);throw error;}
   return r.status===204 ? null : r.json();
 }
 const run = async action => { try {await action();} catch(e){if(e.name!=="AbortError")say(navigator.onLine?e.message:t("offlineMsg"));} };

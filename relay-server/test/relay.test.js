@@ -10,6 +10,7 @@ import { resolve, join } from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
 import WebSocket from "ws";
 import { utcDay } from "../src/usage.js";
+import { DAY, open as verifyToken } from "../src/common.js";
 
 const random = () => randomBytes(32).toString("base64url");
 const sha = text => createHash("sha256").update(text).digest("base64url");
@@ -28,10 +29,10 @@ test("UTC day changes at 09:00 in Korea", () => {
 
 test("local Wrangler relay", { timeout: 150000 }, async t => {
   const p = await port(), inspector = await port(), base = "http://127.0.0.1:" + p;
-  const admin = random(), setup = random(), gptSecret = random(), temp = await mkdtemp(join(tmpdir(), "pocket-worker-"));
+  const admin = random(), setup = random(), gptSecret = random(), signing = random(), temp = await mkdtemp(join(tmpdir(), "pocket-worker-"));
   const cli = spawn(process.execPath, [resolve("node_modules/wrangler/bin/wrangler.js"), "dev", "--local",
     "--config", "test/wrangler.jsonc", "--ip","127.0.0.1","--port",String(p),"--inspector-port",String(inspector),
-    "--persist-to",temp,"--var","RELAY_SIGNING_KEY:" + random(),"--var","USAGE_ADMIN_KEY:" + admin,"--var","OWNER_SETUP_KEY:" + setup,
+    "--persist-to",temp,"--var","RELAY_SIGNING_KEY:" + signing,"--var","USAGE_ADMIN_KEY:" + admin,"--var","OWNER_SETUP_KEY:" + setup,
     "--var","GPT_CLIENT_ID:gpt-test","--var","GPT_CLIENT_SECRET:"+gptSecret],
     { windowsHide:true, env:{ ...process.env, WRANGLER_SEND_METRICS:"false", CI:"true" }, stdio:["ignore","pipe","pipe"] });
   let log = "";
@@ -545,5 +546,62 @@ test("local Wrangler relay", { timeout: 150000 }, async t => {
     assert.equal((await req(revoked.path+"/approve",other.token,revoked.proof)).status,401);
     report(revoked.job,3,1,"CANCELLED");await take("ACK");
     for(const item of [agent,restricted])await result(webAdmin("/delegates/"+item.id,"DELETE"));
+  });
+
+  await t.test("a private Pickle link survives repeat copies and time, and stops on disconnect or unpairing",async t=>{
+    const pair=await result(req("/device/pairings",null,{name:"Link fixture"}),201);
+    await result(req("/controller/pairings/claim",token,{ticket:pair.ticket}));
+    const paired=await result(req("/device/pairings/"+pair.pairingId+"/confirm",pair.secret,{}));
+    const scope={deviceIds:[paired.deviceId],directApp:"Notebook Lab",reviewer:"delegate"};
+    const copy=(body=scope)=>webAdmin("/delegates/link","POST",body);
+    assert.equal((await req("/delegates/link",null,scope)).status,401);
+    assert.equal((await req("/delegates/link",token,scope)).status,403);
+    assert.equal((await fetch(base+"/delegates/link",{method:"POST",headers:{Cookie:adminJar,Origin:"https://other.invalid","Content-Type":"application/json"},body:JSON.stringify(scope)})).status,403);
+    assert.equal((await copy({...scope,deviceIds:[device,paired.deviceId]})).status,400);
+    assert.equal((await copy({deviceIds:[device]})).status,400);
+    assert.equal((await copy({...scope,duration:"1h"})).status,400);
+    const legacy=await result(webAdmin("/delegates","POST",{...scope,duration:"manual"}),201);
+    const replies=await Promise.all([copy(),copy({...scope,directApp:" Notebook Lab "})]);
+    assert.deepEqual(replies.map(r=>r.status).sort(),[200,201]);
+    const [first,second]=await Promise.all(replies.map(r=>r.json()));
+    assert.ok(first.token===second.token,"the same scope produces the same private link");
+    assert.equal(first.reusable,true);assert.equal(first.expiresAt,null);
+    assert.equal(legacy.reusable,false);assert.notEqual(first.id,legacy.id);
+    const list=await result(webAdmin("/delegates"));
+    assert.equal(list.tokens.filter(item=>item.reusable).length,1);
+    assert.ok(!JSON.stringify(list).includes(first.token));
+    assert.equal((await req("/delegates/link",first.token,scope)).status,403);
+    const recopy=await result(copy({...scope,linkId:first.id}));
+    assert.ok(recopy.token===first.token);
+    const day=Math.floor(Date.now()/DAY);
+    const setUsage=date=>result(req("/_test/delegate-budget",null,{id:first.id,day:date,jobs:0,calls:0,requests:600}));
+    await setUsage(day);
+    const same=await result(copy());
+    assert.equal((await result(req("/status",same.token),429)).code,"DELEGATE_DAILY_REQUESTS");
+    await setUsage(day-1);
+    const ownerReview=await result(copy({...scope,reviewer:"owner"}),201);
+    const otherPhone=await result(copy({...scope,deviceIds:[device]}),201);
+    const otherApp=await result(copy({...scope,directApp:"Notes"}),201);
+    assert.equal(new Set([first.id,ownerReview.id,otherPhone.id,otherApp.id]).size,4);
+    const temporary=await result(webAdmin("/delegates","POST",{...scope,duration:"1h"}),201);
+    assert.notEqual(temporary.id,first.id);assert.ok(temporary.expiresAt);
+    const simDate=Date.now()+400*DAY;
+    const clock=t.mock.method(Date,"now",()=>simDate);
+    try {
+      const env={RELAY_SIGNING_KEY:signing}, proof=value=>verifyToken(env,"delegate",value.slice("pwd1.".length));
+      assert.equal((await proof(first.token)).exp,null);
+      await assert.rejects(proof(temporary.token),error=>error.status===401);
+    } finally {clock.mock.restore();}
+    assert.equal((await result(req("/status",first.token))).reviewer,"delegate");
+    await result(webAdmin("/delegates/"+first.id,"DELETE"));
+    assert.equal((await req("/status",first.token)).status,401);
+    assert.equal((await copy({...scope,linkId:first.id})).status,410);
+    const fresh=await result(copy(),201);assert.ok(fresh.token!==first.token);
+    assert.equal((await copy({...scope,linkId:first.id})).status,410);
+    await result(webAdmin("/v1/devices/"+paired.deviceId,"DELETE"));
+    for(const grant of [fresh,otherApp,ownerReview])assert.equal((await req("/status",grant.token)).status,401);
+    assert.equal((await req("/status",otherPhone.token)).status,200);
+    assert.equal((await copy()).status,404);
+    for(const grant of [otherPhone,temporary,legacy])await result(webAdmin("/delegates/"+grant.id,"DELETE"));
   });
 });

@@ -58,7 +58,7 @@ export default {
         check(!claims.onlyDevice,403,"ACCOUNT_ADMIN_REQUIRED");
         if(request.method!=="GET")sameOrigin(request);
         headers.delete("Cookie"); headers.set("X-Manage-Owner",claims.owner);
-        return await ownerRequest(env,claims.owner,request,headers,request.method==="POST" && path==="/delegates");
+        return await ownerRequest(env,claims.owner,request,headers,request.method==="POST" && (path==="/delegates" || path==="/delegates/link"));
       }
       if (!headers.has("Authorization") && (path.startsWith("/v1/") || path === "/status" || path === "/controller/pairings/claim" || path === "/jobs" || path.startsWith("/jobs/"))) {
         const token = readCookie(request, accessCookie);

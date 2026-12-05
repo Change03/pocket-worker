@@ -1,6 +1,7 @@
 const $ = id => document.getElementById(id);
 
 function connectionKit(grant) {
+  if(grant.reusable)return location.origin + "/delegate#" + new URLSearchParams({link:grant.token});
   const fragment = new URLSearchParams({delegate_token: grant.token});
   if (grant.directApp) fragment.set("connect", "1");
   const instructions = grant.directApp ? [
@@ -35,6 +36,7 @@ export function mountBridge({api, t, run}) {
   let session = 0, selection = 0, listRevision = 0, busy = false;
   let feedback = "", errorText = "", manualGrant = "";
   const direct = () => mode.value === "direct";
+  const sharingLink = () => direct() && ttl.value==="manual";
 
   function clearFeedback() {
     selection++;
@@ -45,6 +47,7 @@ export function mountBridge({api, t, run}) {
   function blocked() {
     const worker = available.find(d => d.deviceId === selected);
     if (!worker) return "empty";
+    if (sharingLink() && worker.connection==="offline") return "";
     if (direct() && worker.connection === "offline") return "workerOffline";
     if (direct() && worker.supports_direct_control === false) return "directUpdate";
     return "";
@@ -62,12 +65,15 @@ export function mountBridge({api, t, run}) {
     $("command-scope").hidden = direct();
     $("bridge-title").textContent = t(direct() ? "quickDirect" : "quickCommands");
     const delegatedReview = direct() && reviewer.value==="delegate";
-    $("bridge-hint").textContent = t(delegatedReview ? "delegatedHint" : direct() ? "quickHint" : "commandHint");
+    const sharing = sharingLink(), unavailable = blocked();
+    const hint = sharing ? (delegatedReview ? "sharePickleHint" : "shareOwnerHint") :
+      delegatedReview ? "delegatedHint" : direct() ? "quickHint" : "commandHint";
+    $("bridge-hint").textContent = t(hint);
     $("bridge-options").querySelector("summary").textContent = t("kitOptions") + " · " + ttl.selectedOptions[0].textContent;
-    start.textContent = t(delegatedReview ? "delegateCopy" : direct() ? "quickCopy" : "copyCommands");
-    start.disabled = busy || !allowed || Boolean(blocked());
+    start.textContent = t(sharing ? "copyPickleLink" : delegatedReview ? "delegateCopy" : direct() ? "quickCopy" : "copyCommands");
+    start.disabled = busy || !allowed || Boolean(unavailable);
     for (const input of [app, mode, ttl, scope, reviewer]) input.disabled = busy;
-    $("bridge-notice").textContent = allowed ? errorText || (feedback ? t(feedback) : blocked() ? t(blocked()) : "") : "";
+    $("bridge-notice").textContent = allowed ? errorText || (feedback ? t(feedback) : unavailable ? t(unavailable) : "") : "";
   }
   function drawList() {
     const list = $("delegate-list");
@@ -80,8 +86,14 @@ export function mountBridge({api, t, run}) {
       line.append(document.createTextNode(item.id.slice(0,8) + " · " +
         (item.directApp ? item.directApp + " · " + t(item.reviewer==="delegate" ? "reviewerPickle" : "reviewerOwner") : t("modeCommands")) + " · " +
         names.join(", ") + " · " + (item.expiresAt ? new Date(item.expiresAt).toLocaleString() : t("untilRevoked")) + " "));
+      if(item.reusable){
+        const copy = document.createElement("button");
+        copy.type="button";copy.className="bare";copy.textContent=t("copyLink");copy.disabled=busy;
+        copy.onclick=()=>copyAccess({deviceIds:item.deviceIds,directApp:item.directApp,reviewer:item.reviewer,linkId:item.id},true);
+        line.append(copy);
+      }
       const remove = document.createElement("button");
-      remove.type = "button"; remove.className = "bare"; remove.textContent = t("revoke"); remove.disabled = busy;
+      remove.type = "button"; remove.className = "bare"; remove.textContent = t(item.reusable?"disconnectLink":"revoke"); remove.disabled = busy;
       remove.onclick = () => run(async () => {
         if (busy) return;
         const owner = session;
@@ -110,19 +122,21 @@ export function mountBridge({api, t, run}) {
     if (manualGrant && !ids.has(manualGrant)) clearFeedback();
     drawList();
   }
-  async function issue(body, owner) {
+  async function issue(body, owner, shared) {
     const key = JSON.stringify(body);
-    if (grants.has(key)) {
+    if (!shared && grants.has(key)) {
       await reload();
       const known = grants.get(key);
       if (known && (!known.expiresAt || Date.parse(known.expiresAt) > Date.now())) return known;
     }
     if (owner !== session) throw new DOMException("Session changed", "AbortError");
-    const grant = await api("/delegates", body);
+    const grant = await api(shared ? "/delegates/link" : "/delegates", body);
     if (owner !== session) throw new DOMException("Session changed", "AbortError");
     listRevision++;
-    grants.set(key, grant);
-    issued = [grant, ...issued];
+    if(!shared)grants.set(key, grant);
+    const details={...grant};
+    delete details.token;
+    issued = [details, ...issued.filter(item=>item.id!==grant.id)];
     return grant;
   }
   function devices(items, id, canManage) {
@@ -141,19 +155,25 @@ export function mountBridge({api, t, run}) {
   for (const el of [ttl, mode, scope, reviewer]) el.onchange = () => { clearFeedback(); render(); };
   app.oninput = () => { clearFeedback(); render(); };
   panel.ontoggle = () => { if (panel.open && allowed) run(reload); };
-  form.onsubmit = async event => {
+  form.onsubmit = event => {
     event.preventDefault();
     if (start.disabled || !allowed || blocked()) return;
     const appName = app.value.trim();
     if (direct() && !appName) { app.value = ""; app.reportValidity(); return; }
+    const shared=sharingLink();
+    const body = {deviceIds:!direct() && scope.value === "*" ? available.map(d => d.deviceId).sort() : [selected]};
+    if(!shared)body.duration=ttl.value;
+    if (direct()) { body.directApp = appName; body.reviewer = reviewer.value; }
+    return copyAccess(body,shared);
+  };
+  async function copyAccess(body,shared) {
+    if (busy || !allowed) return;
     clearFeedback();
     const owner = session, context = selection;
-    const body = {duration:ttl.value, deviceIds:!direct() && scope.value === "*" ? available.map(d => d.deviceId).sort() : [selected]};
-    if (direct()) { body.directApp = appName; body.reviewer = reviewer.value; }
     const current = () => session === owner && selection === context && allowed;
-    busy = true; feedback = "issuingKit"; render(); drawList();
+    busy = true; feedback = shared ? "preparingLink" : "issuingKit"; render(); drawList();
     let grantId;
-    const text = issue(body, owner).then(grant => {
+    const text = issue(body, owner, shared).then(grant => {
       if (!current()) throw new DOMException("Selection changed", "AbortError");
       grantId = grant.id;
       return connectionKit(grant);
@@ -163,7 +183,7 @@ export function mountBridge({api, t, run}) {
     busy = false; feedback = "";
     if (current()) {
       if (kit.status === "rejected") errorText = kit.reason.message;
-      else if (copied.status === "fulfilled") feedback = "kitCopied";
+      else if (copied.status === "fulfilled") feedback = shared ? "linkCopied" : "kitCopied";
       else {
         manualGrant = grantId;
         $("manual-kit").value = kit.value; $("kit-fallback").hidden = false;
@@ -171,6 +191,6 @@ export function mountBridge({api, t, run}) {
       }
     }
     render(); drawList();
-  };
+  }
   return {devices, clear};
 }

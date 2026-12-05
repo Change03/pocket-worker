@@ -62,7 +62,7 @@ function draw(){
   el("run").disabled=sending||!token||!device||device.connection==="offline"||jobs.some(j=>!end.has(j.state));
   el("cancel").disabled=sending||!job||end.has(raw)||raw==="CANCEL_REQUESTED";
   el("key").disabled=sending;el("auth").querySelector("button").disabled=sending;
-  el("auth").hidden=authenticated;el("disconnect").hidden=!authenticated;el("disconnect").disabled=sending;
+  el("auth").hidden=authenticated || (sending && Boolean(el("key").value));el("disconnect").hidden=!authenticated;el("disconnect").disabled=sending;
 }
 let offset=0;
 const serverNow=()=>Date.now()+offset;
@@ -133,13 +133,13 @@ el("submit-job").onsubmit=e=>{e.preventDefault();if(el("run").disabled)return;ru
 el("cancel").onclick=()=>run(async()=>{if(current){await api("/jobs/"+current.commandId+"/cancel",{});await refresh();}});
 function openInvite(){
   const fragment=new URLSearchParams(location.hash.slice(1));
-  const key=fragment.get("delegate_token");
+  const shared=fragment.get("link"), key=shared || fragment.get("delegate_token");
   if(key && sending){location.reload();return;}
   if(location.hash)history.replaceState(null,"",location.pathname);
   if(!key){draw();return;}
   disconnect();
   el("key").value=key;
-  if(fragment.get("connect")==="1")run(connect);
+  if(shared || fragment.get("connect")==="1")run(connect);
 }
 window.addEventListener("hashchange",openInvite);
 openInvite();
