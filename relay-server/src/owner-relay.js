@@ -285,16 +285,17 @@ export class OwnerRelay extends DurableObject {
           const rows = device ? this.sql.exec("SELECT * FROM devices WHERE id=?",device) : this.sql.exec("SELECT * FROM devices ORDER BY name");
           const devices = rows.toArray().map(row => {
             const socket = this.socket(row.id);
-            const last = socket?.deserializeAttachment()?.lastActive || row.last_active;
+            const attachment = socket?.deserializeAttachment();
+            const last = attachment?.lastActive || row.last_active;
             return {deviceId:row.id, displayName:row.name, connection:!socket ? "offline" : last && now-last>=60000 ? "hibernating" : "online",
-              last_activity_at:last ? iso(last) : null};
+              supports_direct_control:attachment?.direct===true, last_activity_at:last ? iso(last) : null};
           });
           const jobs = (device ? this.sql.exec("SELECT * FROM jobs WHERE device=? ORDER BY active DESC,due DESC LIMIT 8",device)
             : this.sql.exec("SELECT * FROM jobs ORDER BY active DESC,due DESC LIMIT 16")).toArray()
             .map(r=>this.expire(r,now)).filter(Boolean).map(j=>status(j,now));
           const usage = this.meter.snapshot(now), reset = nextReset(usage.day);
           const percent = n => Math.round(n / 100000 * 10000) / 100;
-          return json({...usage, can_register_worker:request.headers.get("X-Can-Register")==="1", scope:"owner", server_time:iso(now), reset_at_utc:reset, seconds_until_reset:Math.ceil((Date.parse(reset)-now)/1000),
+          return json({...usage, can_register_worker:request.headers.get("X-Can-Register")==="1", can_manage_delegates:request.headers.get("X-Can-Manage-Delegates")==="1", scope:"owner", server_time:iso(now), reset_at_utc:reset, seconds_until_reset:Math.ceil((Date.parse(reset)-now)/1000),
             limits:{daily_requests:100000,daily_sqlite_writes:100000}, estimated_percent:{daily_requests:percent(usage.daily_requests),daily_sqlite_writes:percent(usage.daily_sqlite_writes)}, devices,jobs});
         }
         if (path === "/v1/controller/socket") {

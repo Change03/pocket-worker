@@ -1,5 +1,13 @@
 export const strings = {
   en: {
+    quickDirect:"Direct control with Pickle",quickCommands:"Send commands with an external AI",quickCopy:"Copy Pickle connection kit",copyCommands:"Copy command kit",
+    quickHint:"Share one app on this phone with Pickle. Review sensitive actions here.",
+    commandHint:"The external agent sends tasks. The worker’s AI chooses each action.",
+    directExample:"Naver Blog",kitOptions:"Connection options",manageKits:"Manage connection keys",selectedWorker:"Selected spare phone",
+    ownerForKit:"Only the owner can share control with an external agent.",ownerSignIn:"Sign in as owner",
+    kitCopied:"Copied. Paste the kit into Pickle and tell it what to do.",issuingKit:"Preparing your connection kit…",
+    directUpdate:"Update Pocket Worker on the spare phone to beta 9 or later and restart its session.",
+    kitLimit:"All 16 keys are in use. Revoke an unused key under Manage connection keys.",kitGoal:"Requested task",noKits:"No active keys.",
     bridgeMode:"Access",modeCommands:"Send commands",modeDirect:"Direct control",sharedApp:"App name on the spare phone",shareHint:"Shares buttons and short screen text from this app with the external agent. The owner approves sensitive actions.",
     mirrorTitle:"Live screen",
     mirrorWatch:"Watch live",
@@ -90,6 +98,14 @@ export const strings = {
     states: "Queued|Running|Approval pending|Needs input|Sign in again|Device locked|Stopping|Completed|Failed|Cancelled|Expired|Outcome unknown",
   },
   ko: {
+    quickDirect:"피클로 직접 조작",quickCommands:"외부 AI로 명령 보내기",quickCopy:"피클 연결 키트 복사",copyCommands:"명령 전송 키트 복사",
+    quickHint:"이 공기계의 앱 하나를 피클에 공유해요. 민감한 동작은 여기서 승인해요.",
+    commandHint:"외부 AI가 작업을 보내고 공기계의 AI가 동작을 선택해요.",
+    directExample:"네이버 블로그",kitOptions:"연결 옵션",manageKits:"연결 키 관리",selectedWorker:"선택한 공기계",
+    ownerForKit:"외부 AI 연결은 소유자 계정에서 설정할 수 있어요.",ownerSignIn:"소유자로 로그인",
+    kitCopied:"복사했어요. 피클 채팅에 붙여넣고 원하는 작업을 말하세요.",issuingKit:"연결 키트를 준비하고 있어요…",
+    directUpdate:"공기계의 Pocket Worker를 베타 9 이상으로 업데이트하고 공기계 세션을 다시 시작하세요.",
+    kitLimit:"키 16개를 모두 사용 중이에요. ‘연결 키 관리’에서 사용하지 않는 키를 폐기하세요.",kitGoal:"요청한 작업",noKits:"사용 중인 연결 키가 없어요.",
     bridgeMode:"외부 AI 권한",modeCommands:"명령 보내기",modeDirect:"직접 조작",sharedApp:"공기계에서 조작할 앱 이름",shareHint:"이 앱의 버튼과 짧은 화면 문구를 외부 AI에 공유합니다. 민감 작업은 원래 폰에서 승인합니다.",
     mirrorTitle:"실시간 화면",
     mirrorWatch:"실시간으로 보기",

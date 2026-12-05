@@ -33,7 +33,7 @@ export default {
       }
 
       const headers = new Headers(request.headers);
-      for (const k of ["X-Device", "X-Generation", "X-Expires", "X-Peer","X-Delegate-Id","X-Manage-Owner","X-Scope-Device","X-Can-Register"]) headers.delete(k);
+      for (const k of ["X-Device", "X-Generation", "X-Expires", "X-Peer","X-Delegate-Id","X-Manage-Owner","X-Scope-Device","X-Can-Register","X-Can-Manage-Delegates"]) headers.delete(k);
       const explicit = headers.get("Authorization") || "";
       if(path==="/setup") {
         check(!explicit,403,"SETUP_LOCKED");
@@ -113,6 +113,7 @@ export default {
         let scope;
         if (path === "/status" && request.method === "GET") {
           check(claims.scopes.includes("devices.read"),403,"SCOPE");
+          if (!explicit && claims.client==="pocket-worker-web" && !claims.onlyDevice) headers.set("X-Can-Manage-Delegates","1");
           scope = "commands.read";
         }
         if (path === "/v1/controller/socket" && request.method === "GET") {

@@ -77,12 +77,12 @@ The model returns one action and a short `display_status` per step. The worker i
 
 ## Using with External Cloud Agents (Pickle, Muse, Operator/dot)
 
-**Let the external agent operate the app.** Install beta 9 or later on the spare phone. On the web controller open **External AI Bridge → Direct control**, select one device and enter the installed app name (for example, Naver). Create a new token and copy its kit to Pickle, Muse or Operator/dot. The agent can tap a labeled popup, enter a search, scroll, go back and finish the job. It receives a fresh set of controls if a target changes. The worker uses zero model calls in this mode. Purchase, send, publish and delete actions still go through the personal controller. A running command-mode job can be canceled before starting a new direct job.
+Start a Pocket Worker session on the spare phone with beta 9 or later. On the personal web controller, select the worker. **Direct control with Pickle** appears beneath it.
 
-1. On your personal web controller, pair the Android worker and start its session. Open **External AI Bridge (Pickle / Muse / dot)**. Choose a worker or all currently paired workers, choose **1 hour**, **24 hours** or **Until revoked**, and create a token.
-2. Click **Copy external AI connection kit** and give the kit and your task to the external agent in a separate browser profile. The kit opens the `/delegate` page on your relay. A URL fragment pre-fills its password field and is removed from the address bar. The page keeps the credential in memory and sends it in the Authorization header. Keep the kit private.
-3. The agent uses **Connect → Run on Spare Phone**, waits 10–15 seconds and uses **Refresh Job Status**. When `HUMAN_APPROVAL_REQUIRED` appears, review the real button label and approve or cancel on your personal controller before expiry. Only your personal controller can answer a pending question. The delegate page shows the result and timeline on refresh.
-4. **Revoke** immediately invalidates the token and requests cancellation of its running job. An action already completed on the phone cannot be undone by revocation. A lost kit can be replaced with a new token.
+1. Enter the installed app name and tap **Copy Pickle connection kit**. This creates a one-hour grant for that single phone and app.
+2. Paste the kit into Pickle, Muse or Operator/dot and give it the task. Opening the link connects the agent to the selected worker. The agent presses **Run on Spare Phone** and selects controls from the current screen. Copying again with the same settings on the same page reuses a valid key.
+3. When an approval appears, compare **Requested task** with **Detected button** on your personal controller. Approve or cancel before expiry. The external agent waits for your decision, then uses **Refresh Job Status**. Finish or cancel an existing task before starting another.
+4. **Connection options** offers other expiry periods and the **Send commands** mode. **Manage connection keys → Revoke** invalidates the grant and requests cancellation of its active job. Keep the kit private and use a separate browser session for the external agent.
 
 | Action | Personal controller | Delegate |
 | --- | --- | --- |

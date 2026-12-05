@@ -1,11 +1,9 @@
 import { directControls } from "./direct-controls.js";
 const el=id=>document.getElementById(id);
-const secret=new URLSearchParams(location.hash.slice(1)).get("delegate_token");
-if(location.hash)history.replaceState(null,"",location.pathname);
-if(secret)el("key").value=secret;
 const end=new Set(["DONE","FAILED","CANCELLED","EXPIRED","OUTCOME_UNKNOWN"]);
 let token="", devices=[], jobs=[], selected="", current, sending=false, draft=null, retryAfter=0;
 let directApp=null;
+let authenticated=false;
 const renderDirect=directControls((jobId,turnId,action)=>run(async()=>{
   if(current?.commandId!==jobId || current?.directTurn?.turnId!==turnId)return;
   try { await api("/jobs/"+jobId+"/actions",{turnId,action}); }
@@ -27,7 +25,7 @@ function draw(){
   if(raw==="PENDING_APPROVAL"){
     const p=job.pendingApproval;
     const remaining=Math.max(0,Math.ceil((Date.parse(p.expiresAt)-serverNow())/1000));
-    human.textContent="HUMAN_APPROVAL_REQUIRED: Sensitive action detected (button: "+(p.button_label||"screen action")+"). External AI agents cannot approve this action. Pause and ask the user to open their personal phone controller and approve within 180 seconds, then click Refresh Job Status. Remaining at last refresh: "+remaining+"s.";
+    human.textContent="HUMAN_APPROVAL_REQUIRED: Sensitive action detected (button: "+(p.button_label||"screen action")+"). External AI agents cannot approve this action. Ask the owner to compare this button with their goal on their personal controller. They can approve within 180 seconds or cancel. Pause until they decide, then click Refresh Job Status. Remaining at last refresh: "+remaining+"s.";
     human.hidden=false;
   }else if(["PENDING_INPUT","REAUTH_REQUIRED","DEVICE_LOCKED"].includes(raw)){
     human.textContent="HUMAN_INPUT_REQUIRED: "+raw+". Ask the owner to check their controller or Android worker, then refresh.";human.hidden=false;
@@ -38,10 +36,11 @@ function draw(){
   el("run").disabled=sending||!token||!device||device.connection==="offline"||jobs.some(j=>!end.has(j.state));
   el("cancel").disabled=sending||!job||end.has(raw)||raw==="CANCEL_REQUESTED";
   el("key").disabled=sending;el("auth").querySelector("button").disabled=sending;
+  el("auth").hidden=authenticated;el("disconnect").hidden=!authenticated;el("disconnect").disabled=sending;
 }
 let offset=0;
 const serverNow=()=>Date.now()+offset;
-function clear(){token="";directApp=null;jobs=[];devices=[];selected="";current=null;draft=null;el("device").replaceChildren();draw();}
+function clear(){token="";authenticated=false;directApp=null;jobs=[];devices=[];selected="";current=null;draft=null;el("device").replaceChildren();draw();}
 function select(){current=jobs.find(j=>j.deviceId===selected);draw();}
 async function api(path,body){
   if(Date.now()<retryAfter)throw Error("Rate limit. Wait before refreshing.");
@@ -51,7 +50,7 @@ async function api(path,body){
   if(res.status===401){clear();throw Error("Token expired or revoked. Ask the owner for a new kit.");}
   if(res.status===429)retryAfter=Date.now()+1000*(Number(res.headers.get("Retry-After"))||10);
   if(!res.ok){
-    const messages={UPDATE_WORKER_FOR_DIRECT_CONTROL:"Update Pocket Worker on the spare phone to beta 9 or later, then restart its worker session.",DIRECT_WORKER_UNAVAILABLE:"Reconnect the spare phone, then refresh."};
+    const messages={UPDATE_WORKER_FOR_DIRECT_CONTROL:"Update Pocket Worker on the spare phone to beta 9 or later, then restart its worker session.",DIRECT_WORKER_UNAVAILABLE:"Reconnect the spare phone, then refresh.",DEVICE_BUSY:"The phone already has a job. Ask the owner to finish or cancel it before starting another."};
     throw Object.assign(Error(messages[data.code]||data.code||"HTTP "+res.status),{code:data.code});
   }
   return data;
@@ -67,7 +66,19 @@ async function run(fn){
   try{await fn();}catch(e){el("notice").textContent=e.message;}finally{sending=false;draw();}
 }
 el("key").addEventListener("input",()=>{retryAfter=0;clear();});
-el("auth").onsubmit=e=>{e.preventDefault();run(async()=>{clear();token=el("key").value.trim();if(!token.startsWith("pwd1.")){clear();throw Error("Enter a delegate token from your controller.");}await refresh();});};
+async function connect(){
+  clear();
+  const value=el("key").value.trim();
+  if(!value.startsWith("pwd1."))throw Error("Enter a delegate token from your controller.");
+  token=value;
+  try{await refresh();authenticated=true;el("key").value="";}
+  catch(error){clear();throw error;}
+}
+el("auth").onsubmit=e=>{e.preventDefault();run(connect);};
+function disconnect(){
+  el("goal").value="";el("key").value="";el("notice").textContent="";retryAfter=0;clear();
+}
+el("disconnect").onclick=disconnect;
 el("device").onchange=()=>{selected=el("device").value;select();};
 el("refresh").onclick=()=>run(refresh);
 el("submit-job").onsubmit=e=>{e.preventDefault();if(el("run").disabled)return;run(async()=>{
@@ -76,4 +87,15 @@ el("submit-job").onsubmit=e=>{e.preventDefault();if(el("run").disabled)return;ru
   await api("/jobs",draft);draft=null;el("goal").value="";await refresh();
 });};
 el("cancel").onclick=()=>run(async()=>{if(current){await api("/jobs/"+current.commandId+"/cancel",{});await refresh();}});
-draw();
+function openInvite(){
+  const fragment=new URLSearchParams(location.hash.slice(1));
+  const key=fragment.get("delegate_token");
+  if(key && sending){location.reload();return;}
+  if(location.hash)history.replaceState(null,"",location.pathname);
+  if(!key){draw();return;}
+  disconnect();
+  el("key").value=key;
+  if(fragment.get("connect")==="1")run(connect);
+}
+window.addEventListener("hashchange",openInvite);
+openInvite();

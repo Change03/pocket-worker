@@ -106,9 +106,14 @@ test("local Wrangler relay", { timeout: 150000 }, async t => {
     adminJar=jar;
     const status=await result(fetch(base+"/status",{headers:{Cookie:jar}}));
     assert.equal(status.devices[0].connection,"online");
+    assert.equal(status.can_manage_delegates,true);
+    assert.equal(status.devices[0].supports_direct_control,false);
     assert.ok(status.reset_at_utc.endsWith("T00:00:00.000Z"));
     assert.equal(status.limits.daily_sqlite_writes,100000);
-    const own=await result(fetch(base+"/status",{headers:{Authorization:"Bearer "+peer.access_token,"X-Pocket-Role":"worker"}}));
+    const own=await result(fetch(base+"/status",{headers:{Authorization:"Bearer "+peer.access_token,"X-Pocket-Role":"worker","X-Can-Manage-Delegates":"1"}}));
+    assert.equal(own.can_manage_delegates,false);
+    const personal=await result(fetch(base+"/status",{headers:{Authorization:"Bearer "+token,"X-Can-Manage-Delegates":"1"}}));
+    assert.equal(personal.can_manage_delegates,false);
     assert.deepEqual(own.devices.map(d=>d.deviceId),[device]);
     const alien=(await result(req("/_test/other-owner"))).token;
     assert.deepEqual((await result(req("/status",alien))).devices,[]);
@@ -425,6 +430,8 @@ test("local Wrangler relay", { timeout: 150000 }, async t => {
     await new Promise((ok,fail)=>{supported.once("open",ok);supported.once("error",fail);});
     t.after(()=>supported.terminate());
     const job=await result(submit(grant.token),202), path="/jobs/"+job.commandId;
+    const directDevice=(await result(webAdmin("/status"))).devices.find(item=>item.deviceId===device);
+    assert.equal(directDevice.supports_direct_control,true);
     assert.equal((await take()).directApp,"Notebook Lab");
     const report=(seq,step,state,extra={})=>supported.send(JSON.stringify({type:"REPORT",commandId:job.commandId,seq,step,state,summary:"Direct session",...extra}));
     const screen={turnId:randomUUID(),inApp:true,controls:[{id:"r.0",kind:"tap",label:"Close"}],text:["Offer"]};

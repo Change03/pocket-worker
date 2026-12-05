@@ -30,6 +30,7 @@ paths:
                   daily_requests: {type: integer}
                   daily_sqlite_writes: {type: integer}
                   daily_gpt_calls: {type: integer}
+                  can_manage_delegates: {type: boolean, description: Whether this personal web session can issue external-agent keys.}
                   limits: {type: object, properties: {daily_requests: {type: integer}, daily_sqlite_writes: {type: integer}}}
                   estimated_percent: {type: object, properties: {daily_requests: {type: number}, daily_sqlite_writes: {type: number}}}
                   devices:
@@ -40,6 +41,7 @@ paths:
                         deviceId: {type: string, format: uuid}
                         displayName: {type: string}
                         connection: {type: string, enum: [online, hibernating, offline]}
+                        supports_direct_control: {type: boolean, description: Whether the connected Android worker accepts direct actions.}
                         last_activity_at: {type: [string, "null"], format: date-time}
                   jobs: {type: array, items: {$ref: '#/components/schemas/CommandStatus'}}
         default:

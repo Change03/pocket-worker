@@ -61,7 +61,7 @@ async function api(path, body, retry=true, method=body===undefined?"GET":"POST")
     if((await refreshing).ok)return api(path,body,false,method);
   }
   if(r.status===401){signedOut();throw Error(t("privacy"));}
-  if(!r.ok){const d=await r.json().catch(()=>({}));const error=Error(t(({PAIRING_UNAVAILABLE:"pairUnavailable",INVITE_EXPIRED:"qrExpired",INVITE_CONSUMED:"qrExpired",TRY_LATER:"slowDown",DEVICE_OFFLINE:"workerOffline"})[d.code] || (r.status===429?"slowDown":"error")));error.retryAfterMs=1000*(Number(r.headers.get("Retry-After"))||0);throw error;}
+  if(!r.ok){const d=await r.json().catch(()=>({}));const error=Error(t(({PAIRING_UNAVAILABLE:"pairUnavailable",INVITE_EXPIRED:"qrExpired",INVITE_CONSUMED:"qrExpired",TRY_LATER:"slowDown",DEVICE_OFFLINE:"workerOffline",ACTIVE_TOKEN_LIMIT:"kitLimit",ACCOUNT_ADMIN_REQUIRED:"ownerForKit"})[d.code] || (r.status===429?"slowDown":"error")));error.retryAfterMs=1000*(Number(r.headers.get("Retry-After"))||0);throw error;}
   return r.status===204 ? null : r.json();
 }
 const run = async action => { try {await action();} catch(e){if(e.name!=="AbortError")say(navigator.onLine?e.message:t("offlineMsg"));} };
@@ -137,14 +137,14 @@ function updateSelectedButton() {
 const register=registrationPanel(api,t,update,say);
 function render() {
   register.render(data);
-  bridge.devices(data.devices,selected);
   renderLink();$("devices").replaceChildren();
   if(!data.devices.some(d=>d.deviceId===selected))selected=data.devices[0]?.deviceId || "";
+  bridge.devices(data.devices,selected,data.can_manage_delegates);
   if(!data.devices.length){$("devices").append(node("p",t("empty"),"muted"));$("pair").open=true;}
   else {
     const select=node("select");select.setAttribute("aria-label",t("select"));
     data.devices.forEach(d=>{const option=node("option",d.displayName+" · "+t(d.connection));option.value=d.deviceId;select.append(option);});
-    select.value=selected;select.onchange=()=>{selected=select.value;renderJobs();updateSelectedButton();};$("devices").append(select);
+    select.value=selected;select.onchange=()=>{selected=select.value;bridge.devices(data.devices,selected,data.can_manage_delegates);renderJobs();updateSelectedButton();};$("devices").append(select);
   }
   $("phrase").textContent=phrase?t("pending")+" · "+phrase:"";
   const meters=$("meters");meters.replaceChildren();
@@ -172,7 +172,9 @@ function renderJobs() {
     const p=j.pendingApproval;
     if(j.state==="PENDING_APPROVAL" && p) {
       const card=node("section",null,"review"), actions=node("div",null,"actions"), expiry=node("small");
-      card.append(node("h2",t("review")),node("small",data?.devices.find(d=>d.deviceId===j.deviceId)?.displayName || j.deviceId),node("p",j.display_status),node("p",p.summary),node("p",t("button")+" · "+(p.button_label||t("untitled"))));
+      card.append(node("h2",t("review")),node("small",data?.devices.find(d=>d.deviceId===j.deviceId)?.displayName || j.deviceId));
+      if(j.goal)card.append(node("p",t("kitGoal")+" · "+j.goal));
+      card.append(node("p",j.display_status),node("p",p.summary),node("p",t("button")+" · "+(p.button_label||t("untitled"))));
       const yes=control(t("approve"),decision(j,p,"APPROVE")), no=control(t("deny"),decision(j,p,"DENY"),"danger");
       actions.append(yes,no);card.append(expiry,actions);top.append(card);approvalControls.set(p.approvalId,{p,yes,no,expiry});
     }
