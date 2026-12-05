@@ -261,12 +261,11 @@ export class OwnerRelay extends DurableObject {
     if (delegate?.direct_app && delegate.reviewer==="delegate") job.reviewer="delegate";
     if (delegate?.phone_scope===1 || personalDirect) job.controlScope="phone";
     if (delegate?.phone_operator===1 || personalDirect) job.operator=true;
-    if (directSession) job.directSession=true;
+    if (directSession || job.operator) job.directSession=true;
     if (personalDirect) job.personalDirect=true;
     if (fromController && delegate) job.controllerDispatch=true;
     if (fromController && executor!=="auto") job.requestedExecutor=executor;
-    const queued=directSession ? phrase(job,"Opening the current phone screen.","공기계의 현재 화면을 열고 있어요.") :
-      job.operator ? phrase(job,"Task sent to Pickle’s phone connection.","피클 직접 조작 연결로 작업을 보냈어요.") : phrase(job,"Waiting for the worker.","공기계 전달 대기");
+    const queued=job.directSession ? phrase(job,"Opening the current phone screen.","공기계의 현재 화면을 열고 있어요.") : phrase(job,"Waiting for the worker.","공기계 전달 대기");
     transition(job,"QUEUED",queued,now);
     if(delegate) {
       await this.ensureAlarm(due(job));
