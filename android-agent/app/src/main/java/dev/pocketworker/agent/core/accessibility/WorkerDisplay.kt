@@ -65,11 +65,12 @@ internal class WorkerDisplay(private val service: AgentAccessibilityService) {
         }
         try {
             service.startActivity(Intent(service, WakeScreenActivity::class.java)
-                .putExtra("wakeToken", token).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION))
+                .putExtra("wakeToken", token).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION or Intent.FLAG_ACTIVITY_NO_USER_ACTION))
             withTimeoutOrNull(3500L) {
                 result.await()
                 while (!isReady() && !protectedLock() && awaiting(token)) delay(75)
             }
+            if (isReady() && awaiting(token)) service.settle()
         } catch (_: SecurityException) {
             return
         } finally {

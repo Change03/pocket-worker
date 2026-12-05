@@ -65,8 +65,8 @@
         </service>
 
         <activity android:name=".ui.WakeScreenActivity" android:exported="false"
-            android:excludeFromRecents="true" android:taskAffinity="${applicationId}.wake"
-            android:theme="@android:style/Theme.Material.NoActionBar" />
+            android:excludeFromRecents="true" android:noHistory="true" android:taskAffinity="${applicationId}.wake"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
         <service android:name=".core.mirror.ScreenShareService" android:exported="false" android:foregroundServiceType="mediaProjection" />
         <service
             android:name=".core.network.WorkerForegroundService"

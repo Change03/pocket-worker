@@ -397,7 +397,10 @@ class DynamicScreenTest {
             service.workerDisplay.setEnabled(true)
             service.ensureDisplayReady()
             assertTrue(power.isInteractive)
-            awaitScreen(service,"original app after power key"){true}
+            try { awaitScreen(service,"original app after power key"){true} } catch (problem: AssertionError) {
+                val top=shell("dumpsys activity activities").lineSequence().firstOrNull { it.contains("topResumedActivity=") }
+                throw AssertionError("After waking: $top; focus="+service.rootInActiveWindow?.packageName,problem)
+            }
             service.releaseApps(job)
             pressPowerAndWaitForSleep(service)
             assertTrue(runCatching { service.ensureDisplayReady() }.exceptionOrNull() is Locked)
@@ -438,7 +441,7 @@ class DynamicScreenTest {
                     }
                     else -> error("Unexpected direct turn")
                 }
-                if (choices==1) pressPowerAndWaitForSleep(service)
+                if (choices in 1..2) pressPowerAndWaitForSleep(service)
                 engine.receive(JSONObject().put("type","DIRECT_ACTION").put("turnId",turn.getString("turnId")).put("action",action))
             }
             true

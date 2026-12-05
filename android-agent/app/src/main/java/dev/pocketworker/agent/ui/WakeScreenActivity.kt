@@ -21,14 +21,14 @@ class WakeScreenActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (display?.awaiting(token) != true || display?.protectedLock() != false) {
-            finishAndRemoveTask()
+            finish()
             return
         }
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         setShowWhenLocked(true)
         setTurnScreenOn(true)
         setContentView(TextView(this).apply { text = tr(R.string.display_waking); gravity = Gravity.CENTER })
-        handler.postDelayed({ finishAndRemoveTask() }, 2200L)
+        handler.postDelayed({ finish() }, 2200L)
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -39,11 +39,11 @@ class WakeScreenActivity : Activity() {
         if (display?.awaiting(token) == true && keyguard.isKeyguardLocked &&
             !keyguard.isDeviceSecure && !keyguard.isKeyguardSecure) {
             keyguard.requestDismissKeyguard(this, object : KeyguardManager.KeyguardDismissCallback() {
-                override fun onDismissSucceeded() = finishAndRemoveTask()
-                override fun onDismissCancelled() = finishAndRemoveTask()
-                override fun onDismissError() = finishAndRemoveTask()
+                override fun onDismissSucceeded() = finish()
+                override fun onDismissCancelled() = finish()
+                override fun onDismissError() = finish()
             })
-        } else finishAndRemoveTask()
+        } else finish()
     }
 
     override fun onDestroy() {
