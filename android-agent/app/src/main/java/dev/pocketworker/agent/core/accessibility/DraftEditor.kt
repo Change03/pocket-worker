@@ -118,6 +118,18 @@ internal fun Observation.findBodyAnchor(): BodyAnchor? {
     return BodyAnchor(id,area,marker?.key==id)
 }
 
+internal fun Observation.hydratedBody(source: Observation, hostId: String): String? {
+    val area=source.bodyAnchor?.takeIf { it.id==hostId }?.area ?: return null
+    val host=source.nodes[hostId] ?: return null
+    if (pkg!=source.pkg || window!=source.window || nodes[hostId]!=host || !host.isEditorSurface() ||
+        !safeEditorChrome() || !hasComposerControls()) return null
+    return nodes.entries.singleOrNull { (id,node) ->
+        val bounds=node.screenBounds()
+        id.startsWith("$hostId.") && node.isEnabled && node.isInputField() && node.supportsSetText() &&
+            node.marked(bodyMark) && !node.titleField() && !node.isPassword && area.contains(bounds.centerX(),bounds.centerY()) && clearCenter(id)
+    }?.key
+}
+
 internal fun AccessibilityNodeInfo.titleField() = marked(titleMark)
 internal fun bodyEditorInfo(hint: CharSequence?, name: String?): Boolean =
     listOf(hint,name).none { value -> value != null && (fieldRisk.containsMatchIn(value) || titleMark.matches(editorKey(value))) }

@@ -380,24 +380,43 @@ class AgentAccessibilityService : AccessibilityService(), AgentDevice {
                 }
             }
             "TYPE" -> {
-                val id=intendedNodeId(live,currentView) ?: changed()
-                val n=liveTarget(currentView,id)
+                val requestedId=intendedNodeId(live,currentView) ?: changed()
+                var fieldView=currentView
+                var id=requestedId
+                var n=liveTarget(fieldView,id)
+                fun bindBodyField(): Boolean {
+                    if (!phoneOperator || currentView.bodyAnchor?.id!=requestedId) return false
+                    val fresh=observe()
+                    val child=fresh.hydratedBody(currentView,requestedId) ?: return false
+                    if (approvalSummary(JSONObject(live.toString()).put("nodeId",child),fresh)!=null) return false
+                    n=liveTarget(fresh,child)
+                    id=child
+                    fieldView=fresh
+                    return true
+                }
                 val expected = live.getString("text")
                 val args=Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,expected) }
                 if(n.isPassword) changed()
                 suspend fun useBody(verifyOnly: Boolean) {
-                    if (Build.VERSION.SDK_INT<33 || !phoneOperator || currentView.bodyAnchor?.id!=id) throw ManualAction(R.string.no_field)
-                    useFocusedBody(currentView,id,expected,verifyOnly) {
+                    if (Build.VERSION.SDK_INT<33 || !phoneOperator || fieldView.bodyAnchor?.id!=id) throw ManualAction(R.string.no_field)
+                    useFocusedBody(fieldView,id,expected,verifyOnly) {
                         val latest=observe()
                         val anchor=latest.bodyAnchor
-                        if(anchor==null || latest.pkg!=currentView.pkg || latest.window!=currentView.window ||
+                        if(anchor==null || latest.pkg!=fieldView.pkg || latest.window!=fieldView.window ||
                             anchor.id!=id || latest.nodes[id]!=n || !latest.safeEditorChrome()) changed()
                         val point=visiblePoint(latest.window,anchor.area) ?: changed()
                         if(point.x!=anchor.area.centerX() || point.y!=anchor.area.centerY() || !latest.clearPoint(id,point.x,point.y)) changed()
                         gesture(Path().apply { moveTo(point.x.toFloat(),point.y.toFloat()) },75)
                     }
                 }
-                if (!n.supportsSetText() || !n.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT,args)) {
+                if (!n.supportsSetText() && !bindBodyField()) {
+                    try { useBody(verifyOnly=false); return@withContext }
+                    catch (pending: ManualAction) {
+                        if (pending.resource!=R.string.body_not_ready || !bindBodyField()) throw pending
+                    }
+                    catch (changed: ScreenChanged) { if (!bindBodyField()) throw changed }
+                }
+                if (!n.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT,args)) {
                     useBody(verifyOnly=false)
                     return@withContext
                 }

@@ -150,7 +150,12 @@ internal fun revalidateAction(action: JSONObject, before: Observation, now: Obse
     if (type != "CLICK" && type != "TYPE") throw ScreenChanged()
     val oldId = intendedNodeId(action, before) ?: throw ScreenChanged()
     val original = before.nodes[oldId] ?: throw ScreenChanged()
-    if (!original.isEnabled || before.equivalentIds(oldId, before).size != 1) throw ScreenChanged()
+    if (!original.isEnabled) throw ScreenChanged()
+    if (type=="TYPE" && before.bodyAnchor?.id==oldId) {
+        now.hydratedBody(before,oldId)?.let { body -> return JSONObject(action.toString()).put("nodeId",body) }
+        if (now.bodyAnchor?.id==oldId && now.nodes[oldId]==original) return action
+    }
+    if (before.equivalentIds(oldId, before).size!=1) throw ScreenChanged()
     val newId = now.equivalentIds(oldId, before).singleOrNull() ?: throw ScreenChanged()
     if (type == "CLICK" && before.clickControl(oldId)?.label != now.clickControl(newId)?.label) throw ScreenChanged()
     val current = now.nodes.getValue(newId)

@@ -315,7 +315,7 @@ class DynamicScreenTest {
 
     @Test fun semanticWebBodyAndOpaqueFocusedBodyKeepTheTitleIntact() = fixture { service, show ->
         val apps=service.selectPhoneApps(job,true)
-        for (variant in listOf("web-body","opaque-body","native-body","refuse-body")) {
+        for (variant in listOf("web-body","delayed-web-body","opaque-body","native-body","refuse-body")) {
             show(variant)
             val title="Title kept "+variant
             val body="첫 줄\nSecond line"
@@ -338,6 +338,11 @@ class DynamicScreenTest {
                 val (view,id)=field(titleField)
                 val action=JSONObject().put("type","TYPE").put("nodeId",id).put("text",value)
                 assertNull(service.approvalSummary(action,view))
+                if (!titleField && variant=="delayed-web-body") {
+                    assertTrue(view.nodes.getValue(id).isEditorSurface())
+                    show("activate-rich-web")
+                    awaitScreen(service,"late web textbox") { screen -> entries(screen).count { it.optBoolean("editable") }>=2 }
+                }
                 try {
                     service.perform(action,view)
                 } catch (error: Exception) {

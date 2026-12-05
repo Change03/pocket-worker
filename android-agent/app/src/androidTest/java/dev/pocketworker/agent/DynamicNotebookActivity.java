@@ -79,7 +79,10 @@ public class DynamicNotebookActivity extends Activity {
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         String change = intent.getStringExtra("change");
-        if ("web-body".equals(change) || "opaque-body".equals(change) || "native-body".equals(change) || "refuse-body".equals(change)) showRichEditor(change);
+        if ("web-body".equals(change) || "delayed-web-body".equals(change) || "opaque-body".equals(change) || "native-body".equals(change) || "refuse-body".equals(change)) showRichEditor(change);
+        if ("activate-rich-web".equals(change) && webBody != null) {
+            activateRichBody(webBody, 30);
+        }
         if ("inspect-rich".equals(change)) {
             if (webBody != null) webBody.evaluateJavascript("document.querySelector('[contenteditable]').innerText",
                 value -> status.setText(draftTitle.getText() + " | " + value));
@@ -140,6 +143,13 @@ public class DynamicNotebookActivity extends Activity {
         return button;
     }
 
+    private void activateRichBody(android.webkit.WebView editor, int attempts) {
+        if (editor != webBody || attempts == 0) return;
+        editor.evaluateJavascript("(()=>{const b=document.querySelector('#article');if(!b)return false;b.contentEditable='true';b.setAttribute('role','textbox');b.setAttribute('aria-label','본문');return true})()", ready -> {
+            if (!"true".equals(ready)) editor.postDelayed(() -> activateRichBody(editor, attempts-1), 100);
+        });
+    }
+
     private void showRichEditor(String variant) {
         timer.removeCallbacks(tick);
         content.removeAllViews();
@@ -158,10 +168,11 @@ public class DynamicNotebookActivity extends Activity {
             }
         });
         content.addView(draftTitle);
-        if ("web-body".equals(variant)) {
+        if ("web-body".equals(variant) || "delayed-web-body".equals(variant)) {
             webBody = new android.webkit.WebView(this);
             webBody.getSettings().setJavaScriptEnabled(true);
-            webBody.loadDataWithBaseURL("https://fixture.invalid/", "<meta name='viewport' content='width=device-width'><div role='textbox' aria-label='본문' contenteditable='true' style='min-height:100px'> </div>","text/html","utf-8",null);
+            String attrs = "delayed-web-body".equals(variant) ? "" : "role='textbox' aria-label='본문' contenteditable='true'";
+            webBody.loadDataWithBaseURL("https://fixture.invalid/", "<meta name='viewport' content='width=device-width'><div id='article' "+attrs+" style='min-height:100px'> </div>","text/html","utf-8",null);
             content.addView(webBody,new LinearLayout.LayoutParams(-1,240));
         } else {
             draftBody = new EditText(this);
