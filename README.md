@@ -2,28 +2,28 @@
 
 # Pocket Worker
 
-Control from iPhone, Android, or PC — run native apps on a spare Android phone. The APK goes on the spare phone. Use a browser on your everyday device, or tell Pickle what to do in its chat.
+Control apps on a spare Android phone from a browser on your iPhone, Android phone, or PC. You can tap the controls yourself or give a browser agent, such as Meta Muse or your dot in ChatGPT, a private link to operate the phone. Install the APK on the spare Android.
 
 | Where | What you need |
 | --- | --- |
 | Spare phone that runs the apps | Android 10 or later, Wi-Fi and Pocket Worker |
 | Personal phone or computer | iOS Safari or its home-screen PWA, an Android browser, or a desktop browser |
-| Optional agent | Pickle, Muse or Operator/dot with a private direct-control link, or a ChatGPT Custom GPT with Actions |
+| Optional AI | A browser agent that can open a link and click or type, such as Meta Muse, a dot in ChatGPT, or Pickle. Custom GPT Actions are also available. |
 
 ## Download Pocket Worker for your spare Android
 
-The current Android release is **0.1.0-beta.25**.
+The current Android release is **0.1.0-beta.26**.
 
 | Which APK should I install? | Download |
 | --- | --- |
-| Follow the phone language. Korean phones open in Korean and English phones open in English. | [Standard APK](https://github.com/Change03/pocket-worker/releases/download/v0.1.0-beta.25/pocket-worker-v0.1.0-beta.25.apk) |
-| Open in English on the first launch, even on a Korean phone. | [English APK](https://github.com/Change03/pocket-worker/releases/download/v0.1.0-beta.25/pocket-worker-v0.1.0-beta.25-en.apk) |
+| Follow the phone language. Korean phones open in Korean and English phones open in English. | [Standard APK](https://github.com/Change03/pocket-worker/releases/download/v0.1.0-beta.26/pocket-worker-v0.1.0-beta.26.apk) |
+| Open in English on the first launch, even on a Korean phone. | [English APK](https://github.com/Change03/pocket-worker/releases/download/v0.1.0-beta.26/pocket-worker-v0.1.0-beta.26-en.apk) |
 
-Choose one file. Both contain the same controls and both languages. If Pocket Worker is already paired, tap **Update**, open it once and use your existing Pickle link. When updating an English installation, the English APK remembers a later choice of Korean or System.
+Choose one file. Both contain the same controls and both languages. If Pocket Worker is already paired, tap **Update**, open it once and use your existing agent link. When updating an English installation, the English APK remembers a later choice of Korean or System.
 
-The APKs are available to everyone on GitHub Releases. Open the release in your spare phone’s browser, expand **Assets** and tap the `.apk` you chose. The `-en.apk` file is the English edition. The release also includes `SHA256SUMS.txt` with a separate checksum for each APK. [Release files and checksums](https://github.com/Change03/pocket-worker/releases/tag/v0.1.0-beta.25)
+The APKs are available to everyone on GitHub Releases. Open the release in your spare phone’s browser, expand **Assets** and tap the `.apk` you chose. The `-en.apk` file is the English edition. The release also includes `SHA256SUMS.txt` with a separate checksum for each APK. [Release files and checksums](https://github.com/Change03/pocket-worker/releases/tag/v0.1.0-beta.26)
 
-[APK download or installation blocked](#install-help) · [Accessibility access denied](#access-help) · [Change the app language](#app-language) · [Send a long post](#long-post)
+[APK download or installation blocked](#install-help) · [Accessibility access denied](#access-help) · [Change the app language](#app-language) · [Connect a browser agent](#browser-agents) · [Send a long post](#long-post)
 
 ## First-time setup in three steps
 
@@ -41,14 +41,14 @@ If you use Cloudflare’s manual GitHub import, select `Change03/pocket-worker` 
 
 1. On the spare phone, open the release in your browser. Expand **Assets**, download one APK, then tap the downloaded file and choose **Install** or **Update**. When installation finishes, tap **Open**. If a warning appears, match its wording in the [installation guide](#install-help).
 2. In Pocket Worker choose **Accessibility permission → Open accessibility settings**. Select **Pocket Worker device control**, turn it on and confirm. If the switch is gray, follow the [Access denied guide](#access-help).
-3. Back in the app, tap **Scan controller QR** and scan the registration QR on the administrator’s website. An already registered phone keeps its connection. When the phone shows **Online**, you can control it from your browser or Pickle. **Resume remote control** appears after a manual pause.
+3. Back in the app, tap **Scan controller QR** and scan the registration QR on the administrator’s website. An already registered phone keeps its connection. When the phone shows **Online**, you can control it from your browser or share an agent link. **Resume remote control** appears after a manual pause.
 
-### 3. Connect the browser or Pickle
+### 3. Connect your browser or a browser agent
 
 | What you want to do | How to connect |
 | --- | --- |
 | Control the phone from a browser | On the spare phone open **Connect to the web controller** and show a pairing code. In the other browser open your relay, choose **Sign in with device code**, enter the six digits, and confirm the matching phrase on the spare phone. One online phone opens directly. |
-| Tell Pickle what to do | In the administrator dashboard, select the spare phone and choose **Copy Pickle connection link**. Send the private link to Pickle once. Give your instructions in Pickle’s chat. |
+| Ask an AI agent to use the phone | In the administrator dashboard, select the phone and choose **Copy agent link**. Paste the link in a private conversation with your agent and ask it to open the link in its browser. [Muse and ChatGPT dots walkthrough](#browser-agents) |
 | Add an icon on iPhone | Open the relay in Safari and choose **Share → Add to Home Screen**. |
 
 The QR shown **in the browser** registers a spare phone. The QR or six digits shown **on the spare phone** sign another browser into its controls. Pairing codes last five minutes. To replace one, tap **Get a new pairing code**. To switch phones in an existing browser session, open your relay with `/?pair=1`. Administrators can find device management at `/?manage=1`.
@@ -88,19 +88,36 @@ If **Allow restricted settings** is missing, check that you opened **Pocket Work
 
 Tap **English** at the top of the Korean home screen, or **한국어** on the English home screen. **Settings → Language** offers **System / English / 한국어**. **System** follows the phone language, with English as the fallback. Android 13 and later also lists Pocket Worker in its app-language settings. Android permission dialogs follow the phone’s settings, and the web controller has its own language button. [Android app languages](https://developer.android.com/guide/topics/resources/app-languages)
 
-## Using with External Cloud Agents (Pickle, Muse, Operator/dot)
+<a id="using-with-external-cloud-agents-pickle-muse-operatordot"></a>
+<a id="browser-agents"></a>
 
-Try “Open my blog, title the post ‘First test’, write ‘The body is here’, and save a draft.” The agent opens its link, sees the current phone controls, and acts on each new screen. Publishing an ordinary post needs no separate Pocket Worker approval. The session stops before a protected transaction or account authorization. A reusable phone link can be revoked immediately in **Manage connections**. [Direct-control protocol and token limits](relay-server/protocol.md)
+## Use Meta Muse or ChatGPT dots with the phone
 
-**When the title is filled but the body is missing (Android 13+).** Ask Pickle to keep the existing title and choose the body position. Pickle and the personal controller use the same controls.
+A browser agent opens Pocket Worker’s web controller, reads the phone screen, and uses buttons there to tap or type on the paired Android. Once the phone shows **Online**, select it in the relay’s administrator dashboard and choose **Copy agent link**. Anyone holding this link can operate the phone, so share it in a private conversation.
+
+| If you use… | Where to paste your link |
+| --- | --- |
+| **Meta Muse** | Open a conversation with Muse. Paste the link and ask Muse to open it in its browser. [Meta’s Muse guide](https://ai.meta.com/muse/) |
+| **ChatGPT dots** | Open **Dots** in ChatGPT, choose your dot, and paste the link into that conversation. Ask your dot to use its browser. [OpenAI’s dots guide](https://help.openai.com/en/articles/20001530-getting-started-with-your-dot) |
+| **Pickle** | Paste the same kind of link into a private Pickle chat. |
+
+Try this as your first message alongside the link.
+
+> Open this link in your browser. Use the phone controls to open Clock on my spare Android. Tell me which tab is selected.
+
+Pickle has been tested on a paired Android phone. The Muse and dots instructions use their documented browser features.
+
+You can give the next task in the same chat. For example, ask the agent to open your blog and save a draft. Pocket Worker returns protected transactions and account authorization to the owner. To revoke the link, choose **Manage connections → Disconnect link**. [Direct-control protocol](relay-server/protocol.md)
+
+**When the title is filled but the body is missing (Android 13+).** Ask the agent to keep the existing title and choose the body position. You can follow the same steps in your personal controller.
 
 1. Open **Tap the phone screen → Choose post body position** to see a picture of the current app.
 2. Click the first line of the body, check the marker, then select **Type body at selected position**. The phone checks the chosen location and types through Android’s active keyboard connection. If the title and body share one keyboard connection, the phone can tap the title and then the chosen line to check which field receives typing. It compares the keyboard text with the title on the phone. A draft that stopped before insertion stays in the same browser tab. If the phone sends the text and the editor does not confirm the result, use **View current phone screen** in the same session to inspect the draft before sending anything else.
 3. If the location changed, use **View current phone screen** to get a fresh picture and choose the line again. If the phone already sent the text and could not verify it, check the draft before retrying.
 
-**Taking a break.** A reusable Pickle phone link keeps the same session across pauses and Wi-Fi reconnects. Reopen the link or reload the same tab to continue. **Mark task complete** leaves the session ready for the next request. **Stop direct control** ends the job. **Manage connections → Disconnect** also revokes the link. If a tap or edit was interrupted, inspect its result on the fresh screen before repeating it.
+**Taking a break.** A reusable agent link keeps the same session across pauses and Wi-Fi reconnects. Reopen the link or reload the same tab to continue. **Mark task complete** leaves the session ready for the next request. **Stop direct control** ends the job. **Manage connections → Disconnect link** also revokes the link. If a tap or edit was interrupted, inspect its result on the fresh screen before repeating it.
 
-**If body input says the editor is covered.** On beta 25 the phone checks whether a control is an ancestor of the selected paragraph. If another control or window covers the input point, Pickle’s timeline shows the blocking class and its screen bounds in pixels. The spare phone’s **Developer logs** show the full class name and `bounds=[left,top][right,bottom]`. These diagnostics contain no field text or draft content.
+**If body input says the editor is covered.** The phone checks whether a control is an ancestor of the selected paragraph. If another control or window covers the input point, the controller’s timeline shows the blocking class and its screen bounds in pixels. The spare phone’s **Developer logs** show the full class name and `bounds=[left,top][right,bottom]`. These diagnostics contain no field text or draft content.
 
 **Reddit and Chrome.** Open **View current phone screen** for a scaled picture with the same proportions as the phone display. Click the desired spot in the picture, including an unlisted search bar or create button. The phone taps that spot once, even if an ad repaints. After an app switch, rotation, popup or major layout change, open a fresh picture. On a custom editor with no listed body field, choose **Choose post body position**, click the body line, enter your text and press **Type body at selected position**. Android 13+ must expose a text keyboard connection for that editor. In Chrome, focus the address bar, enter a URL or query, then press **Send Enter / Go / Search** when it appears.
 
@@ -110,9 +127,9 @@ For ordinary app controls choose **Tap an app control** and click the picture. T
 
 ### Send a long post
 
-Paste your draft into **Post body** in Pickle’s direct controller or your own browser. The counter shows how much fits in one send. If the draft exceeds 2,000, the field keeps everything you pasted, shows the excess and enables sending again when the text fits. Some emoji count as two or more units.
+Paste your draft into **Post body** in the direct controller used by you or your agent. The counter shows how much fits in one send. If the draft exceeds 2,000, the field keeps everything you pasted, shows the excess and enables sending again when the text fits. Some emoji count as two or more units.
 
-For example, to send 2,500 letters, keep a copy of the full draft. Send the first 2,000 or stop at an earlier paragraph break. Check that the phone shows the first part and the cursor is at its end, then send the rest. To get the counter, copy any unsent text and reload the controller page. If you host your own relay, deploy the latest `relay-server` first. This update works with the beta 25 APK already on the phone.
+For example, to send 2,500 letters, keep a copy of the full draft. Send the first 2,000 or stop at an earlier paragraph break. Check that the phone shows the first part and the cursor is at its end, then send the rest. To get the counter, copy any unsent text and reload the controller page. If you host your own relay, deploy the latest `relay-server` first. The counter works with Android beta 25 and later.
 
 ## Keep the spare phone available
 
@@ -128,9 +145,9 @@ Power controls vary across manufacturers. The worker releases its job wake locks
 
 ## Live view and model options
 
-- **Watch live.** Open **Settings → Live video for the owner** on the spare phone, accept the Android capture prompt, then choose **Watch live** in your personal administrator dashboard. The live player is view-only. To tap or type in Pickle, use its direct controller. It can request pictures while video sharing is off.
-- **On-device AI.** Pickle uses its own model. For jobs handled by the spare phone’s AI, save an OpenAI or Gemini API key and model under **Settings → On-device AI API settings**.
-- **Custom GPT Actions.** Import `https://YOUR-RELAY/openapi.yaml` in the GPT editor. Select OAuth, set the same `GPT_CLIENT_ID` and `GPT_CLIENT_SECRET` on the relay and in the editor, use your relay’s `/oauth/authorize` and `/oauth/token`, and enter `devices.read commands.read commands.write approvals.write`. Register the exact callback shown by the editor at `/setup/gpt`. Ask the GPT to list your devices, then try “Open Naver.” [Action schema](relay-server/openapi.yaml) · [Actions authentication](https://developers.openai.com/api/docs/actions/authentication)
+- **Watch live.** Open **Settings → Live video for the owner** on the spare phone, accept the Android capture prompt, then choose **Watch live** in your personal administrator dashboard. The live player is view-only. To tap or type, the agent uses the direct controller and can request a screen image while video sharing is off.
+- **On-device AI.** A browser agent uses its own AI. For jobs handled by the spare phone’s AI, save an OpenAI or Gemini API key and model under **Settings → On-device AI API settings**.
+- **Custom GPT Actions.** Import `https://YOUR-RELAY/openapi.yaml` in the GPT editor. Select OAuth, set the same `GPT_CLIENT_ID` and `GPT_CLIENT_SECRET` on the relay and in the editor, use your relay’s `/oauth/authorize` and `/oauth/token`, and enter `devices.read commands.read commands.write approvals.write`. Register the exact callback shown by the editor at `/setup/gpt`. Ask the GPT to list your devices, then try “Open Clock.” [Action schema](relay-server/openapi.yaml) · [Actions authentication](https://developers.openai.com/api/docs/actions/authentication)
 
 ## Troubleshooting
 
@@ -146,7 +163,7 @@ Power controls vary across manufacturers. The worker releases its job wake locks
 ```mermaid
 flowchart LR
   Browser["Personal browser / PWA"] --> Relay["Cloudflare Worker"]
-  Pickle["External agent / delegate page"] --> Relay
+  Agent["Browser agent / private control link"] --> Relay
   GPT["Custom GPT Actions"] --> Relay
   Relay --> DO["Owner-scoped SQLite Durable Object"]
   DO <-->|Hibernating WebSocket| Phone["Spare Android · AccessibilityService"]

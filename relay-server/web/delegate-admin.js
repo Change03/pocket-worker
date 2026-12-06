@@ -60,6 +60,8 @@ export function mountBridge({api, t, run, onPhoneLink}) {
     $("bridge-hint").textContent = t(hint);
     $("bridge-options").querySelector("summary").textContent = t("kitOptions") + " · " + ttl.selectedOptions[0].textContent;
     start.textContent = t(sharing ? "copyPickleLink" : "quickCopy");
+    start.setAttribute("aria-label", start.textContent + " · External AI Bridge");
+    $("manual-kit").setAttribute("aria-label", t("copyManually") + " · External AI Bridge");
     $("bridge-update").hidden = !allowed || unavailable !== "phoneUpdate";
     start.disabled = busy || !allowed || Boolean(unavailable);
     for (const input of [app, mode, ttl]) input.disabled = busy;

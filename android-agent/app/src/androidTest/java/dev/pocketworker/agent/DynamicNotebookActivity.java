@@ -210,6 +210,8 @@ public class DynamicNotebookActivity extends Activity {
             }
         }
         if ("account".equals(change)) content.addView(label("Recovery codes"), 0);
+        if ("agent-link-en".equals(change)) search.setText("Copy agent link");
+        if ("agent-link-ko".equals(change)) search.setText("AI 연결 링크 복사");
         if ("editor-risk".equals(change)) content.addView(label("받는 사람 · 송금 금액"));
         if ("rename-publish".equals(change)) publishLabel.setText("삭제");
         if ("shift".equals(change)) content.addView(label("Weather"), 0);

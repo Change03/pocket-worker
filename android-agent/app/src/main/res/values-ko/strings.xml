@@ -39,7 +39,7 @@
     <string name="vision">현재 앱의 화면 이미지도 모델에 보내기</string>
     <string name="access_on">접근성 서비스 켜짐</string>
     <string name="access_off">접근성 서비스 꺼짐</string>
-    <string name="consent_details">피클 공기계 링크를 연결하면 링크를 가진 피클이 앱 이름과 조작 항목을 보고, 앱 전환부터 글 입력·발행까지 직접 진행해요. 결제·계정 보안·기기 권한은 소유자가 확인해요. 공기계 AI에 맡긴 작업은 화면 문구를 선택한 모델에 보내요. 알림이나 이 앱에서 언제든 멈출 수 있어요.</string>
+    <string name="consent_details">비공개 제어 링크를 가진 사람이나 AI는 앱 이름과 조작 항목을 보고 앱 전환, 터치, 글 입력과 발행을 할 수 있어요. 결제·계정 보안·기기 권한은 소유자가 확인해요. 공기계 AI에 맡긴 작업은 화면 문구를 선택한 모델에 보내요. 알림이나 이 앱에서 언제든 멈출 수 있어요.</string>
     <string name="open_accessibility">접근성 설정 열기</string>
     <string name="consent_allow">이 공기계에서 위 범위의 제어 허용</string>
     <string name="start_worker">공기계 세션 시작</string>
@@ -357,7 +357,7 @@
     <string name="display_ready_help">작업 중 전원 버튼으로 화면이 꺼져도 다시 켜서 이어갑니다. PIN이나 패턴으로 잠기면 공기계에서 잠금을 풀어 주세요. 작업을 끝내려면 알림의 정지를 누르세요.</string>
     <string name="charging_settings">충전 대기 설정 열기</string>
     <string name="charging_help">충전 중 대기할 때도 화면을 유지하려면 개발자 옵션에서 ‘충전 중 화면 켜짐 유지’를 켜세요. 메뉴가 없으면 휴대전화 정보(갤럭시는 소프트웨어 정보)의 빌드번호를 7번 누르세요.</string>
-    <string name="model_optional">피클·웹 직접 제어에서는 선택 사항</string>
+    <string name="model_optional">외부 AI나 웹으로 직접 제어할 때는 선택 사항</string>
     <string name="post_body">본문</string>
     <string name="post_title">제목</string>
     <string name="direct_body">본문 커서에 글을 입력합니다.</string>
@@ -374,8 +374,8 @@
     <string name="retry_connection">다시 연결</string>
     <string name="optional_video">내 폰에서 실시간 영상 보기</string>
     <string name="optional_api">공기계 자체 AI용 API 설정</string>
-    <string name="local_api_help">피클은 자체 AI를 사용해요. 이 설정은 공기계 자체 AI에 맡기는 작업용이에요.</string>
-    <string name="pair_auto_help">페어링과 접근성 설정이 끝나면 원격 조작이 시작돼요. 연결한 피클이나 웹에서 현재 앱 화면을 요청하고 누를 수 있어요. 이 폰에서 언제든 일시 정지할 수 있어요.</string>
+    <string name="local_api_help">피클, Meta Muse, ChatGPT의 dot은 각자의 AI를 사용해요. 공기계 자체 AI에 작업을 맡길 때 여기에 키를 입력하세요.</string>
+    <string name="pair_auto_help">페어링과 접근성 설정이 끝나면 원격 조작이 시작돼요. 연결한 브라우저 에이전트나 내 웹 컨트롤러에서 현재 앱 화면을 보고 누를 수 있어요. 이 폰에서 언제든 일시 정지할 수 있어요.</string>
     <string name="pointer_hint">컨트롤러에서 화면을 열고 본문 첫 줄을 눌러 입력 위치를 선택해 주세요.</string>
     <string name="pointer_focus">선택한 입력 위치 누르기</string>
     <string name="pointer_frame_expired">그림이 만료되었거나 새 그림으로 바뀌었어요. ‘현재 공기계 화면 보기’를 열고 새 그림에서 눌러 주세요.</string>

@@ -39,7 +39,7 @@
     <string name="vision">Also send an image of the active app to the model</string>
     <string name="access_on">Accessibility service on</string>
     <string name="access_off">Accessibility service off</string>
-    <string name="consent_details">A Pickle phone connection lets its holder switch apps, tap, type and finish ordinary tasks such as posting. It shares app names and labeled controls. Payments, account security and device permissions require the owner. Personal worker-AI tasks send screen text to your model. Stop from the notification or this app.</string>
+    <string name="consent_details">Anyone with the private phone control link can see app names and labeled controls, switch apps, tap, type and publish posts. Payments, account security and device permissions require the owner. Personal worker-AI tasks send screen text to your model. Stop from the notification or this app.</string>
     <string name="open_accessibility">Open accessibility settings</string>
     <string name="consent_allow">Allow this control on my worker</string>
     <string name="start_worker">Start worker session</string>
@@ -357,7 +357,7 @@
     <string name="display_ready_help">If the power button turns off the screen during a job, the worker wakes it to continue. Unlock locally when Android asks for a credential. Use Stop in the notification to end the job.</string>
     <string name="charging_settings">Open charging display settings</string>
     <string name="charging_help">For long waits on power, turn on Stay awake in Android Developer options. To enable the menu, tap Build number seven times under About phone (on Galaxy, Software information).</string>
-    <string name="model_optional">Optional for Pickle and web direct control</string>
+    <string name="model_optional">Optional for browser agents and manual web control</string>
     <string name="post_body">Post body</string>
     <string name="post_title">Post title</string>
     <string name="direct_body">Entering text at the post body cursor.</string>
@@ -374,7 +374,7 @@
     <string name="retry_connection">Reconnect</string>
     <string name="optional_video">Live video for the owner</string>
     <string name="optional_api">On-device AI API settings</string>
-    <string name="local_api_help">These keys are for jobs handled by the spare phone’s own AI. Pickle uses its own model.</string>
+    <string name="local_api_help">Browser agents such as Meta Muse or your dot in ChatGPT use their own AI. Add a key here for tasks run by the spare phone’s AI.</string>
     <string name="pair_auto_help">Pairing turns on remote control once accessibility is enabled. Your paired operator can request a picture of the active app and touch the screen. Pause anytime on this phone.</string>
     <string name="pointer_hint">Choose the first line on the controller preview and enter the post body there.</string>
     <string name="pointer_focus">Focus the selected position</string>

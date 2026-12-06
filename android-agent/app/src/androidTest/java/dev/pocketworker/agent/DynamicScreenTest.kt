@@ -1339,6 +1339,18 @@ class DynamicScreenTest {
         assertEquals(R.string.sensitive_screen,(error as? ManualAction)?.resource)
     }
 
+    @Test fun agentLinkControlsStayPrivateInBothLanguages() = fixture { service, show ->
+        for ((variant, label) in mapOf("agent-link-en" to "Copy agent link", "agent-link-ko" to "AI 연결 링크 복사")) {
+            service.selectApps(job, "Search Notebook Lab", false)
+            show(variant)
+            val view = awaitScreen(service, variant) { entries(it).any { node -> node.optString("text") == label } }
+            assertFalse(service.safePreviewWindow(requireNotNull(service.rootInActiveWindow), view.pkg))
+            service.selectPhoneApps(job, operator = true)
+            val error = runCatching { service.observe() }.exceptionOrNull()
+            assertEquals(R.string.sensitive_screen, (error as? ManualAction)?.resource)
+        }
+    }
+
     @Test fun operatorCanSearchBesideAnAdButCannotPurchaseWithoutOwnerReview() = fixture { service, show ->
         service.selectPhoneApps(job, operator = true)
         show("catalog")

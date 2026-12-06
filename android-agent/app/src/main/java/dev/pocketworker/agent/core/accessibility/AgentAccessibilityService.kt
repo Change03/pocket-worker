@@ -83,7 +83,7 @@ class AgentAccessibilityService : AccessibilityService(), AgentDevice {
     private var previousAt = 0L
     @Volatile private var lastEvent = 0L
     private val protectedText = Regex("비밀번호|본인\\s*인증|일회용\\s*(번호|코드)|인증\\s*번호|보안\\s*키패드|보안문자|로봇이 아닙니다|captcha|\\bpassword\\b|passcode|one.time.(password|code)|verification code|security code|카드\\s*번호|card number", RegexOption.IGNORE_CASE)
-    private val privateControls = Regex("""Delegate Access Token|External AI Bridge|피클 연결 링크 복사|Copy Pickle connection link|관리자 비밀번호|administrator password|복구 코드|recovery codes?|access token|api key|기기 페어링 코드|pairing code|pwd1\.[A-Za-z0-9_-]{12,}""", RegexOption.IGNORE_CASE)
+    private val privateControls = Regex("""Delegate Access Token|External AI Bridge|(?:AI|피클) 연결 링크 복사|Copy (?:temporary )?agent link|Copy Pickle connection link|관리자 비밀번호|administrator password|복구 코드|recovery codes?|access token|api key|기기 페어링 코드|pairing code|pwd1\.[A-Za-z0-9_-]{12,}""", RegexOption.IGNORE_CASE)
     private val risky = Regex("결제|송금|이체|구매|주문|탈퇴|삭제|보내기|전송|등록|구독|신청|동의|승인|허용|확정|확인|제출|예약|공유|purchase|buy|pay|send|delete|transfer|confirm|submit|approve|authorize|consent|allow|place order|checkout|withdraw|subscribe|remove account", RegexOption.IGNORE_CASE)
     private val price = Regex("""(?:\d[\d,.]*\s*원|[₩$€£]\s*\d)""")
     private val routineButton = Regex("""(?:검색(?:창|하기)?|닫기|광고\s*(?:닫기|건너뛰기)|건너뛰기|search|close|dismiss|skip(?: ad)?|×|✕)""", RegexOption.IGNORE_CASE)
