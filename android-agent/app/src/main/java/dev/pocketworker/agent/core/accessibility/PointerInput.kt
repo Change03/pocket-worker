@@ -91,18 +91,22 @@ private fun pixel(jpeg: String): Bitmap {
     return BitmapFactory.decodeByteArray(bytes,0,bytes.size) ?: throw ScreenChanged()
 }
 
-private fun nearPointUnchanged(old: String, current: String, x: Int, y: Int): Boolean {
-    val a = pixel(old)
+private fun nearPointUnchanged(old: AppPreview, current: AppPreview, x: Int, y: Int): Boolean {
+    val a = pixel(old.jpeg)
     try {
-        val b = pixel(current)
+        val b = pixel(current.jpeg)
         try {
-            if (a.width != b.width || a.height != b.height) return false
+            val resized = old.area != current.area
+            if (!resized && (a.width != b.width || a.height != b.height)) return false
             val cx = x*(a.width-1)/9999; val cy = y*(a.height-1)/9999
             var changed = 0; var samples = 0
             for (dy in -24..24 step 2) for (dx in -24..24 step 2) {
                 val px=cx+dx; val py=cy+dy
                 if (px !in 0 until a.width || py !in 0 until a.height) continue
-                val first=a.getPixel(px,py); val second=b.getPixel(px,py)
+                val bx = if (resized) scaleSample(px,a.width,old.area.width(),b.width,current.area.width()) else px
+                val by = if (resized) scaleSample(py,a.height,old.area.height(),b.height,current.area.height()) else py
+                if (bx !in 0 until b.width || by !in 0 until b.height) return false
+                val first=a.getPixel(px,py); val second=b.getPixel(bx,by)
                 val difference = listOf(0,8,16).maxOf { shift -> abs((first ushr shift and 255) - (second ushr shift and 255)) }
                 if (difference > 26) changed++
                 samples++
@@ -112,14 +116,26 @@ private fun nearPointUnchanged(old: String, current: String, x: Int, y: Int): Bo
     } finally { a.recycle() }
 }
 
+private fun scaleSample(pixel: Int, oldPixels: Int, oldSize: Int, newPixels: Int, newSize: Int): Int =
+    kotlin.math.round(pixel.toDouble() * (oldSize-1) * (newPixels-1) / ((oldPixels-1).toDouble() * (newSize-1))).toInt()
+
 @RequiresApi(33)
-internal suspend fun AgentAccessibilityService.checkedPreviewPoint(source: Observation, raw: JSONObject): Point {
+internal suspend fun AgentAccessibilityService.checkedPreviewPoint(source: Observation, raw: JSONObject, allowKeyboardCrop: Boolean = false): Point {
     val old = pointerFrame ?: throw ManualAction(R.string.pointer_changed)
     val x=raw.getInt("x"); val y=raw.getInt("y")
     if (old.token != raw.getString("previewId") || x !in 0..9999 || y !in 0..9999 ||
         old.pkg != source.pkg || old.window != source.window || SystemClock.elapsedRealtime()-old.takenAt > 90000) throw ManualAction(R.string.pointer_changed)
     val frame=capturePointer(source,old.token) ?: throw ManualAction(R.string.pointer_changed)
-    if (old.area != frame.area || !nearPointUnchanged(old.jpeg,frame.jpeg,x,y)) throw ManualAction(R.string.pointer_changed)
+    if (old.area != frame.area) {
+        val before = old.area
+        val after = frame.area
+        val bottomCropped = before.left == after.left && before.top == after.top && before.right == after.right && after.bottom < before.bottom
+        if (!allowKeyboardCrop || !bottomCropped || windows.none { win ->
+            win.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD && win.displayId == android.view.Display.DEFAULT_DISPLAY &&
+                Rect().also(win::getBoundsInScreen).let { ime -> ime.top <= after.bottom+1 && ime.bottom > after.bottom }
+        }) throw ManualAction(R.string.pointer_changed)
+    }
+    if (!nearPointUnchanged(old,frame,x,y)) throw ManualAction(R.string.pointer_changed)
     val point=Point(old.area.left+x*(old.area.width()-1)/9999,old.area.top+y*(old.area.height()-1)/9999)
     if (!bodyPointVisible(source.window,point)) throw ManualAction(R.string.body_covered)
     return point

@@ -11,7 +11,9 @@ import androidx.annotation.RequiresApi
 import dev.pocketworker.agent.R
 
 internal data class BodyFocusTarget(val point: Point, val field: AccessibilityNodeInfo? = null, val named: Boolean = false, val surface: AccessibilityNodeInfo? = null,
-    val otherFieldVisible: Boolean = false)
+    val otherFields: List<AccessibilityNodeInfo> = emptyList()) {
+    val otherFieldVisible get() = otherFields.isNotEmpty()
+}
 
 private data class VisibleNode(val path: String, val node: AccessibilityNodeInfo, val area: Rect)
 private val otherField = Regex("""검색|댓글|태그|캡션|주소|링크|search|comment|caption|tags?|url|link""", RegexOption.IGNORE_CASE)
@@ -111,14 +113,14 @@ private fun selectedTarget(view: Observation, root: AccessibilityNodeInfo, point
     val screen = root.screenBounds()
     if (!screen.contains(point.x,point.y) || point.y <= title.screenBounds().bottom) throw ManualAction(R.string.pointer_hint)
     val hits = ArrayList<VisibleNode>()
-    var otherFieldVisible = false
+    val otherFields = ArrayList<AccessibilityNodeInfo>()
     var visited = 0
     fun walk(node: AccessibilityNodeInfo, path: String, depth: Int) {
         if (++visited > 900 || depth > 36) throw ManualAction(R.string.pointer_changed)
         if (node.packageName?.toString()!=view.pkg || !node.isVisibleToUser) return
         val area=node.screenBounds()
         if (area.contains(point.x,point.y)) hits.add(VisibleNode(path,node,area))
-        else if (node != title && !area.tinyEditor() && Rect.intersects(area,screen) && (node.isInputField() || node.isPassword)) otherFieldVisible = true
+        else if (node != title && !area.tinyEditor() && Rect.intersects(area,screen) && (node.isInputField() || node.isPassword)) otherFields.add(node)
         for (i in 0 until node.childCount) node.getChild(i)?.let { walk(it,"$path.$i",depth+1) }
     }
     walk(root,"r",0)
@@ -136,7 +138,7 @@ private fun selectedTarget(view: Observation, root: AccessibilityNodeInfo, point
     val field=deepest(fields)
     val surface=deepest(hits.filter { it.node.isEditorSurface() })
     if (field==null && surface==null && hits.any { it.node.text?.isNotBlank()==true && !it.node.hasBodyLabel() }) throw ManualAction(R.string.pointer_hint)
-    return BodyFocusTarget(point,field,hits.any { it.node.hasBodyLabel() },surface,otherFieldVisible)
+    return BodyFocusTarget(point,field,hits.any { it.node.hasBodyLabel() },surface,otherFields)
 }
 
 @RequiresApi(33)
@@ -173,7 +175,7 @@ internal fun AgentAccessibilityService.pointFocus(view: Observation, target: Bod
     withEditorDetails(view) { root ->
         val live by lazy(LazyThreadSafetyMode.NONE) { liveBodyTarget(view,root,target) }
         if (fieldAtCursor(view,root,target,editorId) { live } != null) return@withEditorDetails PointFocus.FIELD
-        if (target.otherFieldVisible || live?.otherFieldVisible == true) return@withEditorDetails PointFocus.CONFLICT
+        val peers = target.otherFields + live?.otherFields.orEmpty()
         if (live == null) {
             val p = target.point
             val resizedForIme = !root.screenBounds().contains(p.x,p.y) && windows.any { win ->
@@ -181,18 +183,23 @@ internal fun AgentAccessibilityService.pointFocus(view: Observation, target: Bod
             }
             if (!resizedForIme) return@withEditorDetails PointFocus.CONFLICT
         }
-        val focus = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: return@withEditorDetails PointFocus.HOST
-        if (focus == view.cursorBody?.title || focus.titleField() || focus.isPassword || focus.isCheckable ||
+        val focus = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+        if (focus == null) return@withEditorDetails if (peers.isEmpty()) PointFocus.HOST else PointFocus.CONFLICT
+        if (peers.any { it.isFocused || focus.under(it) || editorId != null && it.viewIdResourceName == editorId }) return@withEditorDetails PointFocus.OTHER_FIELD
+        if (focus == view.cursorBody?.title) return@withEditorDetails if (peers.isEmpty()) PointFocus.TITLE else PointFocus.CONFLICT
+        if (focus.titleField() || focus.isPassword || focus.isCheckable ||
             !ordinaryBodyMetadata(focus.hintText) || !ordinaryBodyMetadata(focus.viewIdResourceName?.substringAfterLast('/'))) return@withEditorDetails PointFocus.CONFLICT
         val bounds = focus.screenBounds()
         val hidden = !focus.isVisibleToUser || bounds.tinyEditor() || !Rect.intersects(bounds,root.screenBounds())
         if (focus.isInputField() && (!focus.ordinaryBodyField() || !hidden)) return@withEditorDetails PointFocus.CONFLICT
-        if (focus == root || hidden || !focus.isInputField() && bounds.contains(target.point.x,target.point.y)) {
-            if (target.surface != null && focus != target.surface && focus.under(target.surface) && hidden) PointFocus.EDITOR_PROXY else PointFocus.HOST
-        } else PointFocus.CONFLICT
+        val surface = target.surface
+        if (hidden && surface != null && live?.surface == surface && focus != surface && focus.under(surface) && peers.none { it.under(surface) }) {
+            return@withEditorDetails PointFocus.EDITOR_PROXY
+        }
+        if (peers.isEmpty() && (focus == root || hidden || !focus.isInputField() && bounds.contains(target.point.x,target.point.y))) PointFocus.HOST else PointFocus.CONFLICT
     }
 
-internal enum class PointFocus { FIELD, EDITOR_PROXY, HOST, CONFLICT }
+internal enum class PointFocus { FIELD, EDITOR_PROXY, HOST, TITLE, OTHER_FIELD, CONFLICT }
 
 @RequiresApi(33)
 internal fun AgentAccessibilityService.confirmSelectedBody(view: Observation, target: BodyFocusTarget, text: String, keyboardVerified: Boolean): Boolean {

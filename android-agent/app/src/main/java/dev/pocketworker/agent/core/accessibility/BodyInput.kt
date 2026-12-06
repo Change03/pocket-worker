@@ -12,11 +12,12 @@ import kotlinx.coroutines.withTimeoutOrNull
 private typealias BodyConnection = Pair<EditorInfo, InputMethod.AccessibilityInputConnection>
 
 @RequiresApi(33)
-private fun InputMethod.keyboardMatchesTitle(title: AccessibilityNodeInfo): Boolean? {
+private fun InputMethod.keyboardMatchesTitle(title: AccessibilityNodeInfo, requireCaret: Boolean = false): Boolean? {
     val value = (if (title.isShowingHintText) "" else title.text?.toString()) ?: return null
     if (value.length > 256) return null
     val sample = currentInputConnection?.getSurroundingText(value.length + 1,value.length + 1,0) ?: return null
     if (sample.selectionStart !in 0..sample.text.length || sample.selectionEnd !in 0..sample.text.length) return null
+    if (requireCaret && sample.selectionStart != sample.selectionEnd) return null
     return sample.offset <= 0 && sample.text.toString() == value
 }
 
@@ -58,7 +59,9 @@ internal suspend fun AgentAccessibilityService.typeCursorBody(
     var verifiedKeyboard: EditorInfo? = null
     var caretBeforeTap: Int? = null
     var titleAtTap: EditorInfo? = null
-    var conflictingField = false
+    var pointStatus: PointFocus? = null
+    var sawTitleText = false
+    var sharedKeyboard: EditorInfo? = null
 
     fun resourceName(editor: EditorInfo) = if (editor.fieldId > 0) runCatching { resources.getResourceName(editor.fieldId) }.getOrNull() else null
     fun boundTitle(): EditorInfo? {
@@ -77,25 +80,38 @@ internal suspend fun AgentAccessibilityService.typeCursorBody(
         if (focus == null || focus != composer.title || !focus.isFocused || focus.text.isNullOrBlank()) return null
         return editor.takeIf { method.keyboardMatchesTitle(focus) == true }
     }
+    fun observedTitleText() = !composer.title.isShowingHintText && !composer.title.text.isNullOrBlank() &&
+        inputMethod?.keyboardMatchesTitle(composer.title) == true
+
+    fun titleAfterTouch(): EditorInfo? {
+        val method = inputMethod ?: return null
+        val editor = method.currentInputEditorInfo ?: return null
+        if (editor.packageName != source.pkg || !ordinaryTextType(editor.inputType)) return null
+        val root = rootInActiveWindow ?: return null
+        if (root.windowId != source.window || root.packageName?.toString() != source.pkg) throw ScreenChanged()
+        val focus = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+        if (focus?.isPassword == true) return null
+        val title = boundTitle()
+        sawTitleText = observedTitleText()
+        if (sawTitleText || title != null && method.keyboardMatchesTitle(composer.title) != false) return editor
+        return null
+    }
+
     suspend fun tapFromTitle(): Boolean {
         val previous = target ?: return false
-        if (previous.otherFieldVisible || conflictingField || titleAtTap != null) return false
-        val fresh = observe()
-        if (!fresh.sameCursorComposer(source,true)) throw ScreenChanged()
-        val title = fresh.nodes.values.singleOrNull { it == composer.title && it.titleField() && it.isVisibleToUser && !it.isPassword } ?: return false
-        if (boundTitle() == null && !title.isFocused && !title.performAction(AccessibilityNodeInfo.ACTION_FOCUS)) return false
-        titleAtTap = withTimeoutOrNull(1100) {
-            var binding = boundTitle()
-            while (binding == null) { delay(75); binding = boundTitle() }
+        if (previous.otherFieldVisible || pointStatus in setOf(PointFocus.CONFLICT,PointFocus.OTHER_FIELD) || !tapComposerTitle(source)) return false
+        titleAtTap = withTimeoutOrNull(1200) {
+            var binding = titleAfterTouch()
+            while (binding == null) { delay(75); binding = titleAfterTouch() }
             binding
         } ?: return false
         recheckPoint()
         val latest = locate() ?: return false
-        if (latest.point != previous.point || latest.otherFieldVisible || boundTitle() !== titleAtTap) return false
+        if (latest.point != previous.point || latest.field != previous.field || latest.surface != previous.surface || latest.otherFieldVisible || titleAfterTouch() !== titleAtTap) return false
         target = latest
         editorBeforeTap = titleAtTap
         caretBeforeTap = null
-        focusBeforeTap = title
+        focusBeforeTap = composer.title
         tap(latest)
         return true
     }
@@ -135,6 +151,7 @@ internal suspend fun AgentAccessibilityService.typeCursorBody(
             focusBeforeTap = rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
             editorBeforeTap = inputMethod?.currentInputEditorInfo?.takeIf { it.packageName == source.pkg }
             titleAtTap = boundTitle()
+            sawTitleText = titleAtTap != null && observedTitleText()
             val prior = editorBeforeTap
             if (prior != null && titleAtTap == null && !found.otherFieldVisible && ordinaryTextType(prior.inputType) &&
                 ordinaryBodyMetadata(resourceName(prior)?.substringAfterLast('/')) && ordinaryBodyMetadata(prior.fieldName) && ordinaryBodyMetadata(prior.hintText)) {
@@ -145,6 +162,14 @@ internal suspend fun AgentAccessibilityService.typeCursorBody(
         tap(found)
     }, selectedPoint = selected, preferFocused = !selected, advance = if (selected) null else ::nextFromTitle,
         retryTap = if (selected) ::tapFromTitle else null,
+        sharesTitle = { it === sharedKeyboard },
+        refusedTarget = {
+            when {
+                pointStatus == PointFocus.OTHER_FIELD -> R.string.selected_other_field
+                sawTitleText && inputMethod?.currentInputEditorInfo === titleAtTap && observedTitleText() -> R.string.selected_same_buffer
+                else -> null
+            }
+        },
         nativeFallback = { fillFocusedEmptyBody(source,target,text,selected) },
         verifyLocal = if (selected) ({
             val sameKeyboard = verifiedKeyboard != null && inputMethod?.currentInputEditorInfo === verifiedKeyboard
@@ -153,13 +178,27 @@ internal suspend fun AgentAccessibilityService.typeCursorBody(
     ) { root, editor, beforeWrite ->
         val focus = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
         val fieldName = resourceName(editor)
+        val position = if (selected) target?.let { pointFocus(source,it,fieldName) } else null
+        pointStatus = position
+        val canShare = tapped && sawTitleText && editor === titleAtTap && target?.otherFieldVisible == false &&
+            position in setOf(PointFocus.HOST, PointFocus.TITLE, PointFocus.EDITOR_PROXY)
+        if (canShare && inputMethod?.keyboardMatchesTitle(composer.title, requireCaret = true) == false) {
+            val titleMetadata = listOfNotNull(titleId?.substringAfterLast('/'), composer.title.hintText?.toString())
+            if (listOf(fieldName?.substringAfterLast('/'), editor.fieldName, editor.hintText?.toString()).all { ordinaryBodyMetadata(it) || it in titleMetadata }) {
+                if (!observe().sameCursorComposer(source, true)) throw ScreenChanged()
+                namedFocus = true
+                verifiedKeyboard = editor
+                sharedKeyboard = editor
+                return@useBodyConnection true
+            }
+        }
+        if (editor === sharedKeyboard) return@useBodyConnection false
         if (focus == composer.title || focus?.titleField() == true || !bodyEditorInfo(null, fieldName) || (fieldName != null && fieldName == titleId)) {
             if (!focusRequested) titleBinding = editor
             return@useBodyConnection false
         }
         if (focus?.isPassword == true || editor === titleBinding) return@useBodyConnection false
         if (!ordinaryBodyMetadata(fieldName?.substringAfterLast('/')) || !ordinaryBodyMetadata(editor.fieldName) || !ordinaryBodyMetadata(editor.hintText)) return@useBodyConnection false
-        val position = if (selected) target?.let { pointFocus(source,it,fieldName) } else null
         val picked = position == PointFocus.FIELD
         if (selected && !picked) {
             val prior = editorBeforeTap
@@ -167,8 +206,7 @@ internal suspend fun AgentAccessibilityService.typeCursorBody(
                 prior.fieldId != editor.fieldId || prior.inputType != editor.inputType || prior.fieldName != editor.fieldName)
             val point = target?.point ?: return@useBodyConnection false
             val hostAtPoint = focus == null || focus != root && !focus.isInputField() && focus.screenBounds().contains(point.x,point.y)
-            conflictingField = position == PointFocus.CONFLICT
-            if (conflictingField || !ordinaryTextType(editor.inputType)) return@useBodyConnection false
+            if (position in setOf(PointFocus.CONFLICT,PointFocus.OTHER_FIELD) || !ordinaryTextType(editor.inputType)) return@useBodyConnection false
             val leftTitle = titleAtTap != null && editor !== titleAtTap && focus != composer.title
             if (leftTitle) verifiedKeyboard = editor
             if (verifiedKeyboard !== editor) {
@@ -196,13 +234,14 @@ internal suspend fun AgentAccessibilityService.typeCursorBody(
 }
 
 internal fun ManualAction.bodyFocusFailed() = resource in setOf(R.string.body_not_ready, R.string.body_title_active,
-    R.string.body_keyboard_unavailable, R.string.body_field_unconfirmed, R.string.selected_cursor_missing, R.string.selected_keyboard_unsuitable, R.string.body_covered, R.string.pointer_hint, R.string.pointer_changed)
+    R.string.body_keyboard_unavailable, R.string.body_field_unconfirmed, R.string.selected_cursor_missing, R.string.selected_other_field, R.string.selected_same_buffer, R.string.selected_keyboard_unsuitable, R.string.body_covered, R.string.pointer_hint, R.string.pointer_changed)
 
 @RequiresApi(33)
 private suspend fun AgentAccessibilityService.useBodyConnection(
     source: Observation, text: String, verifyOnly: Boolean, marked: () -> Boolean, activate: suspend () -> Unit,
     selectedPoint: Boolean = false, preferFocused: Boolean = false, advance: (suspend () -> Boolean)? = null, nativeFallback: (suspend () -> Boolean)? = null,
     retryTap: (suspend () -> Boolean)? = null, verifyLocal: (() -> Boolean)? = null,
+    sharesTitle: (EditorInfo) -> Boolean = { false }, refusedTarget: () -> Int? = { null },
     matchesFocus: (AccessibilityNodeInfo, EditorInfo, Boolean) -> Boolean
 ) {
     val flag = AccessibilityServiceInfo.FLAG_INPUT_METHOD_EDITOR
@@ -233,7 +272,7 @@ private suspend fun AgentAccessibilityService.useBodyConnection(
             }
             return null
         }
-        if (!ordinaryTextType(editor.inputType) || !bodyEditorInfo(editor.hintText, editor.fieldName) ||
+        if (!ordinaryTextType(editor.inputType) || !sharesTitle(editor) && !bodyEditorInfo(editor.hintText, editor.fieldName) ||
             (!marked() && !multilineTextType(editor.inputType) && !namedBodyEditor(editor.hintText, editor.fieldName))) {
             failure = if (selectedPoint) R.string.selected_keyboard_unsuitable else R.string.body_field_unconfirmed
             return null
@@ -251,11 +290,12 @@ private suspend fun AgentAccessibilityService.useBodyConnection(
         if (ready == null) {
             activate()
             ready = awaitBinding(2400)
-            if (ready == null && failure == R.string.selected_cursor_missing && retryTap?.invoke() == true) ready = awaitBinding(2100)
+            if (ready == null && failure in setOf(R.string.selected_cursor_missing, R.string.body_title_active) && retryTap?.invoke() == true) ready = awaitBinding(2100)
             if (ready == null && advance?.invoke() == true) ready = awaitBinding(1400)
         }
         if (ready == null && !verifyOnly && nativeFallback?.invoke() == true) return
-        val first = ready ?: throw ManualAction(failure)
+        val first = ready ?: throw ManualAction(if (selectedPoint && failure in setOf(R.string.selected_cursor_missing, R.string.body_title_active)) refusedTarget() ?: failure else failure)
+        if (sharesTitle(first.first)) delay(100)
         val fresh = observe()
         if (fresh.pkg != source.pkg || fresh.window != source.window || !fresh.safeEditorChrome()) throw ScreenChanged()
         val confirmedEditor = connection(true)

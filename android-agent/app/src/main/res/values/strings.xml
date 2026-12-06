@@ -385,4 +385,6 @@
     <string name="direct_resume_check">Reconnected. Check whether the last action took effect on the phone before entering text or tapping again.</string>
     <string name="direct_resume_stopped">The worker stopped this session.</string>
     <string name="inspect_sent_body">Body text was sent once. Open View current phone screen and check the draft before typing again.</string>
+    <string name="selected_other_field">The cursor is in a different field. No body text was sent. Open the current phone screen to locate the paragraph.</string>
+    <string name="selected_same_buffer">The keyboard returned the same text at the title and at the chosen line. No text was sent. Open the current phone screen to see whether the paragraph is in edit mode.</string>
 </resources>

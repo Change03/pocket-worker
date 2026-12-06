@@ -585,10 +585,27 @@ class AgentAccessibilityService : AccessibilityService(), AgentDevice {
             if (target != null && !bodyPointVisible(latest.window, target.point)) throw ManualAction(R.string.body_covered)
             target
         }, recheckPoint = {
-            if (picture == null || checkedPreviewPoint(observe(),picture) != point) throw ManualAction(R.string.pointer_changed)
+            val current = observe()
+            if (picture == null || current.cursorBody?.title?.screenBounds() != source.cursorBody?.title?.screenBounds() ||
+                checkedPreviewPoint(current,picture,allowKeyboardCrop = true) != point) throw ManualAction(R.string.pointer_changed)
         }, tap = { target ->
             gesture(Path().apply { moveTo(target.point.x.toFloat(), target.point.y.toFloat()) }, 75)
         })
+    }
+
+    @androidx.annotation.RequiresApi(33)
+    internal suspend fun tapComposerTitle(source: Observation): Boolean {
+        unlocked()
+        val fresh = observe()
+        if (!fresh.sameCursorComposer(source, true)) throw ScreenChanged()
+        val title = fresh.cursorBody?.title ?: return false
+        val id = fresh.nodes.entries.singleOrNull { it.value == title }?.key ?: return false
+        val bounds = title.screenBounds()
+        val point = Point(bounds.centerX(), bounds.centerY())
+        if (!title.isVisibleToUser || !title.isEnabled || title.isPassword || !title.titleField() ||
+            !fresh.clearPoint(id, point.x, point.y) || !bodyPointVisible(fresh.window, point)) return false
+        gesture(Path().apply { moveTo(point.x.toFloat(), point.y.toFloat()) }, 75)
+        return true
     }
 
     internal fun bodyPointVisible(window: Int, point: Point) =

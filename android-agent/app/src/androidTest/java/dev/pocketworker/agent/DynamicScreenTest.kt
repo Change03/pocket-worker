@@ -546,6 +546,39 @@ class DynamicScreenTest {
         }
     }
 
+    @Test fun selectedBodyCanReuseTheTitleKeyboardOrSitBesideATagField() = fixture { service, show ->
+        service.selectPhoneApps(job,true)
+        for (layout in listOf("unlisted-proxy-shared-empty","unlisted-proxy-shared-existing","unlisted-proxy-shared-keyboard","unlisted-proxy-shared-ignore","unlisted-proxy-tag","unlisted-proxy-tag-redirect")) {
+            show(layout)
+            val (original,title) = awaitRichTitle(service,layout)
+            service.perform(JSONObject().put("type","TYPE").put("nodeId",title).put("text","성공"),original)
+            show("focus-unlisted")
+            withTimeout(6000) {
+                while (service.inputMethod?.currentInputEditorInfo?.let { it.packageName == original.pkg && it.fieldId == android.R.id.edit } != true) delay(70)
+            }
+            val view = service.observe()
+            val text = if (layout.endsWith("-empty")) "성공" else "본문 한 번"
+            val point = pickParagraph(service,view,text)
+            val initialArea = requireNotNull(service.pointerFrame).area
+            val result = runCatching { service.perform(service.resolvePointer(view,point),view) }
+            val refused = layout.endsWith("-ignore") || layout.endsWith("-redirect")
+            if (refused) assertTrue("Unexpected destination should receive no text: "+layout,result.exceptionOrNull() is ManualAction)
+            else result.getOrThrow()
+            if (layout.endsWith("-keyboard")) {
+                val fresh = service.observe()
+                assertNotNull(service.preview(fresh,UUID.randomUUID().toString()))
+                val crop = requireNotNull(service.pointerFrame).area
+                assertTrue("The keyboard must crop the original app picture",crop.top == initialArea.top && crop.bottom < initialArea.bottom)
+            }
+            show("inspect-rich")
+            val prior = if (layout.endsWith("-empty")) "" else "기존 글 "
+            val tag = if (layout.startsWith("unlisted-proxy-tag")) " | 기존 태그" else ""
+            val expected = "성공 | "+prior+(if (refused) "" else text)+tag
+            awaitScreen(service,layout) { body -> entries(body).any { it.optString("text") == expected } }
+            android.util.Log.i("PocketWorkerFixture","Verified keyboard routing: "+layout)
+        }
+    }
+
     @Test fun mouseSelectsTheBodyFromPixelsAndRejectsAnOldPicture() = fixture { service, show ->
         service.selectPhoneApps(job,true)
         show("unlisted-two-paragraphs")
