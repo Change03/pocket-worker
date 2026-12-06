@@ -114,7 +114,7 @@ test("device-code login replaces the old identity and opens only direct phone co
   const turnId=randomUUID();
   report(job.commandId,"RUNNING",1,{directTurn:{turnId,inApp:true,currentApp:"Blog",controls:[{id:"r.1",kind:"tap",label:"등록"}],text:[]}});
   await take("ACK");
-  const bodyAction={type:"TYPE_BODY",text:"본문 첫 줄\nSecond line"};
+  const bodyAction={type:"TYPE_BODY",text:"글".repeat(1997)+"\n📝"};
   assert.equal((await data(post(path+"/actions",{turnId,action:bodyAction},controller),409)).code,"CONTROL_NOT_OFFERED");
   const act={turnId,action:{type:"CLICK",nodeId:"r.1"}};
   assert.equal((await post(path+"/actions",act,first)).status,404);
@@ -132,6 +132,8 @@ test("device-code login replaces the old identity and opens only direct phone co
   assert.deepEqual(screen.controls.map(c=>c.label),["제목"]);
   assert.equal((await post(path+"/actions",{...cursorRequest,turnId:randomUUID()},controller)).status,409);
   assert.equal((await post(path+"/actions",{...cursorRequest,action:{...bodyAction,nodeId:"r.1"}},controller)).status,400);
+  const oversized={...cursorRequest,action:{...bodyAction,text:bodyAction.text+"끝"}};
+  assert.equal((await data(post(path+"/actions",oversized,controller),400)).code,"INVALID_TEXT");
   await data(post(path+"/actions",cursorRequest,controller),202);
   assert.deepEqual((await take("DIRECT_ACTION")).action,bodyAction);
   await data(post(path+"/actions",cursorRequest,controller),202);

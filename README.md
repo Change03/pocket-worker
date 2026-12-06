@@ -12,6 +12,8 @@ Control from iPhone, Android, or PC — run native apps on a spare Android phone
 
 ## Download Pocket Worker for your spare Android
 
+The current Android release is **0.1.0-beta.25**.
+
 | Which APK should I install? | Download |
 | --- | --- |
 | Follow the phone language. Korean phones open in Korean and English phones open in English. | [Standard APK](https://github.com/Change03/pocket-worker/releases/download/v0.1.0-beta.25/pocket-worker-v0.1.0-beta.25.apk) |
@@ -21,7 +23,7 @@ Choose one file. Both contain the same controls and both languages. If Pocket Wo
 
 The APKs are available to everyone on GitHub Releases. Open the release in your spare phone’s browser, expand **Assets** and tap the `.apk` you chose. The `-en.apk` file is the English edition. The release also includes `SHA256SUMS.txt` with a separate checksum for each APK. [Release files and checksums](https://github.com/Change03/pocket-worker/releases/tag/v0.1.0-beta.25)
 
-[APK download or installation blocked](#install-help) · [Accessibility access denied](#access-help) · [Change the app language](#app-language)
+[APK download or installation blocked](#install-help) · [Accessibility access denied](#access-help) · [Change the app language](#app-language) · [Send a long post](#long-post)
 
 ## First-time setup in three steps
 
@@ -84,7 +86,7 @@ If **Allow restricted settings** is missing, check that you opened **Pocket Work
 
 ## Change the app language
 
-On beta 21, you can already choose **설정 → 언어 → English**. Starting in beta 22, tap **English** at the top of the Korean home screen, or **한국어** on the English home screen. **Settings → Language** offers **System / English / 한국어**. **System** follows the phone language, with English as the fallback. Android 13 and later also lists Pocket Worker in its app-language settings. Android permission dialogs follow the phone’s settings, and the web controller has its own language button. [Android app languages](https://developer.android.com/guide/topics/resources/app-languages)
+Tap **English** at the top of the Korean home screen, or **한국어** on the English home screen. **Settings → Language** offers **System / English / 한국어**. **System** follows the phone language, with English as the fallback. Android 13 and later also lists Pocket Worker in its app-language settings. Android permission dialogs follow the phone’s settings, and the web controller has its own language button. [Android app languages](https://developer.android.com/guide/topics/resources/app-languages)
 
 ## Using with External Cloud Agents (Pickle, Muse, Operator/dot)
 
@@ -96,13 +98,21 @@ Try “Open my blog, title the post ‘First test’, write ‘The body is here�
 2. Click the first line of the body, check the marker, then select **Type body at selected position**. The phone checks the chosen location and types through Android’s active keyboard connection. If the title and body share one keyboard connection, the phone can tap the title and then the chosen line to check which field receives typing. It compares the keyboard text with the title on the phone. A draft that stopped before insertion stays in the same browser tab. If the phone sends the text and the editor does not confirm the result, use **View current phone screen** in the same session to inspect the draft before sending anything else.
 3. If the location changed, use **View current phone screen** to get a fresh picture and choose the line again. If the phone already sent the text and could not verify it, check the draft before retrying.
 
-**Taking a break.** With beta 23 on the spare phone, a reusable Pickle phone link keeps the same session across pauses and Wi-Fi reconnects. Reopen the link or reload the same tab to continue. **Mark task complete** leaves the session ready for the next request. **Stop direct control** ends the job. **Manage connections → Disconnect** also revokes the link. If a tap or edit was interrupted, inspect its result on the fresh screen before repeating it.
+**Taking a break.** A reusable Pickle phone link keeps the same session across pauses and Wi-Fi reconnects. Reopen the link or reload the same tab to continue. **Mark task complete** leaves the session ready for the next request. **Stop direct control** ends the job. **Manage connections → Disconnect** also revokes the link. If a tap or edit was interrupted, inspect its result on the fresh screen before repeating it.
 
 **If body input says the editor is covered.** On beta 25 the phone checks whether a control is an ancestor of the selected paragraph. If another control or window covers the input point, Pickle’s timeline shows the blocking class and its screen bounds in pixels. The spare phone’s **Developer logs** show the full class name and `bounds=[left,top][right,bottom]`. These diagnostics contain no field text or draft content.
 
-**Reddit and Chrome.** Open **View current phone screen** for a scaled picture with the same proportions as the phone display. With beta 24, click the desired spot in the picture, including an unlisted search bar or create button. The phone taps that spot once, even if an ad repaints. After an app switch, rotation, popup or major layout change, open a fresh picture. On a custom editor with no listed body field, choose **Choose post body position**, click the body line, enter your text and press **Type body at selected position**. Android 13+ must expose a text keyboard connection for that editor. In Chrome, focus the address bar, enter a URL or query, then press **Send Enter / Go / Search** when it appears.
+**Reddit and Chrome.** Open **View current phone screen** for a scaled picture with the same proportions as the phone display. Click the desired spot in the picture, including an unlisted search bar or create button. The phone taps that spot once, even if an ad repaints. After an app switch, rotation, popup or major layout change, open a fresh picture. On a custom editor with no listed body field, choose **Choose post body position**, click the body line, enter your text and press **Type body at selected position**. Android 13+ must expose a text keyboard connection for that editor. In Chrome, focus the address bar, enter a URL or query, then press **Send Enter / Go / Search** when it appears.
 
 For ordinary app controls choose **Tap an app control** and click the picture. The phone sends the active app picture on request. Relay forwards it without storing pixels in SQLite.
+
+<a id="long-post"></a>
+
+### Send a long post
+
+Paste your draft into **Post body** in Pickle’s direct controller or your own browser. The counter shows how much fits in one send. If the draft exceeds 2,000, the field keeps everything you pasted, shows the excess and enables sending again when the text fits. Some emoji count as two or more units.
+
+For example, to send 2,500 letters, keep a copy of the full draft. Send the first 2,000 or stop at an earlier paragraph break. Check that the phone shows the first part and the cursor is at its end, then send the rest. To get the counter, copy any unsent text and reload the controller page. If you host your own relay, deploy the latest `relay-server` first. This update works with the beta 25 APK already on the phone.
 
 ## Keep the spare phone available
 
@@ -144,7 +154,7 @@ flowchart LR
   Phone -->|Optional model calls| LLM["OpenAI / Gemini"]
 ```
 
-Model jobs and time-limited shares have a 20-step or 15-minute limit. In beta 23, direct control through a reusable whole-phone operator link has no job, step or idle time limit. Coordinates expire after 90 seconds and can be selected again in the same session. Model-job approvals bind to the observed action and expire after 180 seconds. The relay reports estimated usage and GPT calls through `/status`, rolls over its counters at UTC midnight and removes terminal jobs after 24 hours. It keeps bounded summaries and uses WebSocket auto-response for keepalives. Raw screenshots and full UI trees stay out of SQLite. [Protocol](relay-server/protocol.md) · [Cloudflare quotas](https://developers.cloudflare.com/durable-objects/platform/pricing/)
+Model jobs and time-limited shares have a 20-step or 15-minute limit. Direct control through a reusable whole-phone operator link has no job, step or idle time limit. Coordinates expire after 90 seconds and can be selected again in the same session. Model-job approvals bind to the observed action and expire after 180 seconds. The relay reports estimated usage and GPT calls through `/status`, rolls over its counters at UTC midnight and removes terminal jobs after 24 hours. It keeps bounded summaries and uses WebSocket auto-response for keepalives. Raw screenshots and full UI trees stay out of SQLite. [Protocol](relay-server/protocol.md) · [Cloudflare quotas](https://developers.cloudflare.com/durable-objects/platform/pricing/)
 
 | Component | Build or test from its directory |
 | --- | --- |

@@ -1,3 +1,5 @@
+const directTextLimit = 2000;
+
 export function directControls(send,serverNow,readPreview) {
   const panel=document.getElementById("direct"), controls=document.getElementById("screen-controls");
   let rendered=null, pendingBody=null, locked=false, clearPreview=()=>{}, nextPreviewAt=0;
@@ -12,7 +14,38 @@ export function directControls(send,serverNow,readPreview) {
   }
   function entry(label,parent,max) {
     const text=document.createElement("label"),input=document.createElement("textarea");
-    text.textContent=label;input.maxLength=max;input.rows=2;text.append(input);parent.append(text);return input;
+    text.textContent=label;if(max!==undefined)input.maxLength=max;input.rows=2;text.append(input);parent.append(text);return input;
+  }
+  function bindPhoneText(input, countId, buttons, sendText) {
+    const counter=document.createElement("p");
+    counter.className="text-count";
+    counter.id=countId;
+    counter.setAttribute("role","status");
+    input.setAttribute("aria-describedby",countId);
+    input.parentElement.after(counter);
+    const format=new Intl.NumberFormat(document.documentElement.lang);
+    function update() {
+      const remaining=directTextLimit-input.value.length;
+      const count=format.format(Math.abs(remaining));
+      const limit=format.format(directTextLimit);
+      const over=remaining<0;
+      counter.textContent=over
+        ? text(`${count} over the ${limit}-character limit. Split the text before sending.`,`한 번에 보낼 수 있는 ${limit}자보다 ${count}자 많아요. 글을 나눠서 보내세요.`)
+        : text(`${count} of ${limit} characters remaining.`,`이번 전송에 ${limit}자 중 ${count}자 남았어요.`);
+      input.setAttribute("aria-invalid",String(over));
+      for(const b of buttons) {
+        b.toggleAttribute("data-over-limit",over);
+        b.disabled=locked || over;
+      }
+      return !over;
+    }
+    input.addEventListener("input",update);
+    for(const b of buttons) b.onclick=()=>{
+      if(locked || !update()) return;
+      if(!input.value.trim()) { input.focus(); return; }
+      sendText(input.value);
+    };
+    update();
   }
   return function render(job,app,busy,phone) {
     locked=busy;
@@ -37,7 +70,7 @@ export function directControls(send,serverNow,readPreview) {
         const act=action=>send(job.commandId,turn.turnId,action);
         if(turn.inApp) {
           const bodyInput=turn.bodyInput || turn.pointText;
-          let selectedPoint=null, pickBody=Boolean(turn.retryBodyTurnId), needsPoint=Boolean(turn.pointText), bodyHint=null, submitBody=null;
+          let selectedPoint=null, pickBody=Boolean(turn.retryBodyTurnId), needsPoint=Boolean(turn.pointText), bodyHint=null, submitHere=null;
           if(turn.pointer && readPreview) {
             const box=group(text("Tap the phone screen","화면에서 직접 누르기"));
             const hint=document.createElement("p"), img=document.createElement("img");
@@ -45,7 +78,7 @@ export function directControls(send,serverNow,readPreview) {
             img.className="touch-preview";img.alt=text("Current app on the spare phone","공기계에 열린 앱 화면");
             const picture=document.createElement("div"), mark=document.createElement("span");
             picture.className="touch-picture";mark.className="touch-mark";mark.hidden=true;mark.setAttribute("aria-hidden","true");
-            let preview=null, url=null, fetching=false, generation=0, submitHere=null;
+            let preview=null, url=null, fetching=false, generation=0;
             const instructions=()=>{hint.textContent=pickBody
               ? (preview ? text("Click the first line in the picture, then type the post body below.","그림에서 본문 첫 줄을 누른 뒤 아래에서 본문을 입력하세요.")
                 : text("Use Choose post body position on this page to click the line yourself.","이 페이지에서 ‘본문 위치 선택’을 열고 그림 속 첫 줄을 직접 누르세요."))
@@ -91,7 +124,7 @@ export function directControls(send,serverNow,readPreview) {
             if(bodyInput)button(text("Choose post body position","본문 위치 선택"),()=>{pickBody=true;needsPoint=true;instructions();if(!preview)load();},box);
             button(text("Tap an app control","화면 항목 누르기"),()=>{pickBody=false;needsPoint=Boolean(turn.pointText);selectedPoint=null;mark.hidden=true;if(submitHere)submitHere.hidden=true;instructions();if(!preview)load();},box);
             img.hidden=true;img.draggable=false;picture.append(img,mark);box.append(picture);
-            if(bodyInput){submitHere=button(text("Type body at selected position","선택한 위치에 본문 입력"),()=>submitBody?.(),box);submitHere.hidden=true;}
+            if(bodyInput){submitHere=button(text("Type body at selected position","선택한 위치에 본문 입력"),null,box);submitHere.hidden=true;}
             img.onclick=e=>{
               if(!preview||document.hidden||locked||rendered!==key)return;
               const rect=img.getBoundingClientRect();
@@ -120,26 +153,25 @@ export function directControls(send,serverNow,readPreview) {
             }
           }
           for(const c of turn.controls.filter(c=>c.kind==="field")){
-            const box=group(text("Enter text on phone","텍스트 입력")),input=entry(c.label,box,2000);
-            button(text("Type in "+c.label,c.label+" 입력"),()=>{if(input.value.trim())act({type:"TYPE",nodeId:c.id,text:input.value});},box);
+            const box=group(text("Enter text on phone","텍스트 입력")),input=entry(c.label,box);
+            const submit=button(text("Type in "+c.label,c.label+" 입력"),null,box);
+            bindPhoneText(input,"field-count-"+c.id,[submit],value=>act({type:"TYPE",nodeId:c.id,text:value}));
           }
           if(bodyInput) {
             const box=group(text("Enter text on phone","텍스트 입력"));
-            const input=entry(text("Post body","본문"),box,2000);
+            const input=entry(text("Post body","본문"),box);
             input.rows=4;
             if(pendingBody) input.value=pendingBody.text;
             input.oninput=()=>{pendingBody=input.value?{job:job.commandId,turn:turn.turnId,app:turn.currentApp,text:input.value}:null;};
             const hint=document.createElement("p");
             hint.textContent=(turn.retryBodyTurnId || turn.inspectBodyTurnId) && job.display_status ? job.display_status : turn.pointText ? text("Choose the body line in the phone picture, then send your text.","공기계 그림에서 본문 줄을 선택한 뒤 입력하세요.") : text("Pocket Worker focuses the body and types at its cursor.","공기계가 본문에 커서를 놓고 그 위치에 입력해요.");
             bodyHint=hint;box.append(hint);
-            submitBody=()=>{
-              if(locked)return;
-              if(!input.value.trim()){input.focus();return;}
+            const submit=button(text("Type in post body","본문 입력"),null,box);
+            bindPhoneText(input,"body-count",submitHere ? [submit,submitHere] : [submit],value=>{
               if(needsPoint && !selectedPoint){hint.textContent=text("Choose the body line in the current picture.","현재 화면에서 본문을 넣을 줄을 선택하세요.");return;}
-              pendingBody={job:job.commandId,turn:turn.turnId,app:turn.currentApp,text:input.value};
-              act({type:turn.pointText?"TYPE_AT_POINT":"TYPE_BODY",text:input.value,...(selectedPoint||{})});
-            };
-            button(text("Type in post body","본문 입력"),submitBody,box);
+              pendingBody={job:job.commandId,turn:turn.turnId,app:turn.currentApp,text:value};
+              act({type:turn.pointText?"TYPE_AT_POINT":"TYPE_BODY",text:value,...(selectedPoint||{})});
+            });
           }
           if(turn.enterKey)button(text("Send Enter / Go / Search","Enter · 이동 · 검색 보내기"),()=>act({type:"ENTER"}));
           const nav=group(text("Navigate","화면 이동"));
@@ -157,6 +189,6 @@ export function directControls(send,serverNow,readPreview) {
         button(job.persistentDirect?text("Mark task complete","현재 작업 완료"):text("Finish direct control","직접 제어 완료"),()=>act({type:"DONE",result:job.persistentDirect?text("Task complete.","현재 작업을 마쳤어요."):text("Direct control finished.","직접 제어를 마쳤어요.")}));
       }
     }
-    for(const element of controls.querySelectorAll("button, textarea"))element.disabled=busy;
+    for(const element of controls.querySelectorAll("button, textarea"))element.disabled=busy || element.hasAttribute("data-over-limit");
   };
 }
