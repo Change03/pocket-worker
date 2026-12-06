@@ -924,6 +924,127 @@ class DynamicScreenTest {
         awaitScreen(service,"tap on repainted video"){ b->entries(b).any { it.optString("text")=="Playback touched" } }
     }
 
+    private suspend fun checkWrappedInput(service: AgentAccessibilityService, show: (String) -> Unit, variant: String, kind: String, pictured: Boolean) {
+        service.selectPhoneApps(job,true)
+        show(variant)
+        val (page,titleId) = awaitRichTitle(service,variant)
+        service.perform(JSONObject().put("type","TYPE").put("nodeId",titleId).put("text","Keep this title"),page)
+        val current = awaitScreen(service,"typed title"){ b->entries(b).any { it.optString("text")=="Keep this title" } }
+        val contents = "Only this paragraph"
+        val action = if (pictured) {
+            val point = pickParagraph(service,current,contents).put("type",kind)
+            service.resolvePointer(current,point)
+        } else JSONObject().put("type",kind).put("text",contents)
+        service.perform(action,current)
+        show("inspect-rich")
+        awaitScreen(service,"one body insertion, intact title"){ b->entries(b).any {
+            val readout = it.optString("text")
+            if (!readout.startsWith("Keep this title | ")) false else {
+                val body = readout.substringAfter(" | ")
+                val value = if (variant=="unlisted-web-wrapped") org.json.JSONTokener(body).nextValue().toString().trim() else body
+                value == contents
+            }
+        } }
+    }
+
+    @Test fun automaticBodyIgnoresClickableAncestors() = fixture { service,show ->
+        checkWrappedInput(service,show,"unlisted-wrapped","TYPE_BODY",false)
+    }
+
+    @Test fun selectedBodyPromptIgnoresClickableAncestors() = fixture { service,show ->
+        checkWrappedInput(service,show,"unlisted-wrapped-prompt","TYPE_BODY",true)
+    }
+
+    @Test fun genericPointIgnoresClickableAncestors() = fixture { service,show ->
+        checkWrappedInput(service,show,"unlisted-wrapped","TYPE_AT_POINT",true)
+    }
+
+    @Test fun aWrappedWebViewReceivesTextAtTheSelectedPoint() = fixture { service,show ->
+        checkWrappedInput(service,show,"unlisted-web-wrapped","TYPE_AT_POINT",true)
+    }
+
+    @Test fun unrelatedOverlappingButtonStopsAllBodyPathsAndIdentifiesTheBlocker() = fixture { service, show ->
+        service.selectPhoneApps(job,true)
+        show("unlisted-wrapped-covered")
+        val (view,_) = awaitRichTitle(service,"unlisted-wrapped-covered")
+        val blocker = view.nodes.values.single { it.text == "Private overlay label" }
+        val bounds = blocker.screenBounds()
+        for (kind in listOf("automatic","TYPE_BODY","TYPE_AT_POINT")) {
+            val raw = JSONObject().put("type",if (kind=="automatic") "TYPE_BODY" else kind).put("text","Private draft")
+            if (kind!="automatic") {
+                val token = UUID.randomUUID().toString()
+                assertNotNull(service.preview(view,token))
+                val display=requireNotNull(service.pointerFrame).area
+                raw.put("previewId",token).put("x",bounds.centerX()*9999/(display.width()-1)).put("y",bounds.centerY()*9999/(display.height()-1))
+            }
+            val error=runCatching {
+                val action = if (raw.has("previewId")) service.resolvePointer(view,raw) else raw
+                service.perform(action,view)
+            }.exceptionOrNull()
+            assertTrue("$kind: $error",error is BodyCovered)
+            assertEquals("body_covered source=node class=${blocker.className} bounds=${bounds.toShortString()}",(error as BodyCovered).diagnostic)
+        }
+        show("inspect-rich")
+        awaitScreen(service,"covered editor stayed empty"){ b->entries(b).any { it.optString("text")==" | " } }
+    }
+
+    @Test fun coveredBodyReportsTheClassAndBoundsInTheDirectTimelineAndDeviceLog() = fixture { service, show ->
+        service.selectPhoneApps(job,true)
+        show("unlisted-wrapped-covered")
+        val (view,_) = awaitRichTitle(service,"unlisted-wrapped-covered")
+        val blocker = view.nodes.values.single { it.text == "Private overlay label" }
+        val rect = blocker.screenBounds().toShortString()
+        val lines = mutableListOf<String>()
+        val reports = mutableListOf<JSONObject>()
+        val command = JSONObject().put("type","COMMAND").put("commandId",job).put("goal","Write")
+            .put("controlScope","phone").put("operator",true).put("directSession",true).put("supportsPointer",true)
+            .put("supportsBodyRetry",true).put("deadline",Instant.now().plusSeconds(60).toString())
+        lateinit var engine: AgentEngine
+        var asked = false
+        engine = AgentEngine(SecureStore(test.targetContext),command,{ raw ->
+            val message = JSONObject(raw)
+            reports.add(message)
+            engine.receive(JSONObject().put("type","ACK").put("seq",message.getInt("seq")))
+            message.optJSONObject("directTurn")?.let { turn ->
+                val action = if (asked) JSONObject().put("type","DONE").put("result","Checked")
+                    else JSONObject().put("type","TYPE_BODY").put("text","Private draft")
+                asked = true
+                engine.receive(JSONObject().put("type","DIRECT_ACTION").put("turnId",turn.getString("turnId")).put("action",action))
+            }
+            true
+        },{ lines.add(it) },{ service })
+        withTimeout(30000) { engine.run() }
+        assertEquals("DONE",reports.last().getString("state"))
+        assertTrue(lines.any { it.contains("source=node class=${blocker.className} bounds=$rect") })
+        assertTrue(reports.any { it.optString("display_status").contains("class=Button bounds=$rect") })
+        assertFalse(lines.any { "Private overlay label" in it || "Private draft" in it })
+        service.selectPhoneApps(job,true)
+        show("inspect-rich")
+        awaitScreen(service,"no input behind overlay"){ b->entries(b).any { it.optString("text")==" | " } }
+    }
+
+    @Test fun aDifferentWindowAboveTheEditorReportsItsActualBounds() = fixture { service,show ->
+        service.selectPhoneApps(job,true)
+        val original=awaitScreen(service,"underlying app window") { marker(it)!=null }
+        val known=service.windows.map { it.id }.toSet()
+        show("popup-window-cover")
+        val dialog=withTimeout(8000) {
+            fun overlay(): android.view.accessibility.AccessibilityWindowInfo? {
+                val windows=service.windows
+                val app=windows.firstOrNull { it.id==original.window } ?: return null
+                return windows.firstOrNull { it.type==android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION &&
+                    it.id !in known && it.layer>app.layer && it.root?.packageName==original.pkg }
+            }
+            var win=overlay()
+            while (win==null) { delay(80); win=overlay() }
+            requireNotNull(win)
+        }
+        val rect=android.graphics.Rect().also(dialog::getBoundsInScreen)
+        val error=runCatching { service.requireBodyPointVisible(original.window,android.graphics.Point(rect.centerX(),rect.centerY())) }.exceptionOrNull()
+        assertTrue("$error", error is BodyCovered)
+        assertEquals("body_covered source=window(${dialog.type}) class=${dialog.root?.className} bounds=${rect.toShortString()}",(error as BodyCovered).diagnostic)
+    }
+
     @Test fun pickedOpaqueParagraphNeedsNoTitleAndGoUsesTheFocusedEditor() = fixture { service,show ->
         service.selectPhoneApps(job,true)
         show("location-bar")

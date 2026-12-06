@@ -217,6 +217,10 @@ class AgentEngine(private val store: SecureStore, private val command: JSONObjec
     }
 
     private suspend fun handleManualAction(e: ManualAction): Boolean {
+        if (e is BodyCovered) {
+            log("[$step] ${e.diagnostic}")
+            android.util.Log.i("PocketWorkerBody", e.diagnostic)
+        }
         if (e.resource == R.string.body_unverified && lastBodyTurn != null && (persistentDirect || step < 20) &&
             directSession && phoneOperator && command.optBoolean("supportsBodyInspection") && command.optBoolean("supportsPointer")) {
             inspectBodyTurn = lastBodyTurn
@@ -234,7 +238,7 @@ class AgentEngine(private val store: SecureStore, private val command: JSONObjec
         if (isDirect && e.bodyFocusFailed()) {
             takingAction = false
             ledger("observing")
-            directRetryHint = t(e.resource)
+            directRetryHint = if (e is BodyCovered) t(e.resource) + " · " + e.statusDetail else t(e.resource)
         } else if (isDirect && e.resource in setOf(R.string.missing_item,R.string.unknown_target,
                 R.string.unlabelled,R.string.no_target,R.string.no_field,R.string.wrong_screen)) {
             takingAction=false

@@ -14,12 +14,12 @@ Control from iPhone, Android, or PC — run native apps on a spare Android phone
 
 | Which APK should I install? | Download |
 | --- | --- |
-| Follow the phone language. Korean phones open in Korean and English phones open in English. | [Standard APK](https://github.com/Change03/pocket-worker/releases/download/v0.1.0-beta.24/pocket-worker-v0.1.0-beta.24.apk) |
-| Open in English on the first launch, even on a Korean phone. | [English APK](https://github.com/Change03/pocket-worker/releases/download/v0.1.0-beta.24/pocket-worker-v0.1.0-beta.24-en.apk) |
+| Follow the phone language. Korean phones open in Korean and English phones open in English. | [Standard APK](https://github.com/Change03/pocket-worker/releases/download/v0.1.0-beta.25/pocket-worker-v0.1.0-beta.25.apk) |
+| Open in English on the first launch, even on a Korean phone. | [English APK](https://github.com/Change03/pocket-worker/releases/download/v0.1.0-beta.25/pocket-worker-v0.1.0-beta.25-en.apk) |
 
 Choose one file. Both contain the same controls and both languages. If Pocket Worker is already paired, tap **Update**, open it once and use your existing Pickle link. When updating an English installation, the English APK remembers a later choice of Korean or System.
 
-The APKs are available to everyone on GitHub Releases. Open the release in your spare phone’s browser, expand **Assets** and tap the `.apk` you chose. The `-en.apk` file is the English edition. The release also includes `SHA256SUMS.txt` with a separate checksum for each APK. [Release files and checksums](https://github.com/Change03/pocket-worker/releases/tag/v0.1.0-beta.24)
+The APKs are available to everyone on GitHub Releases. Open the release in your spare phone’s browser, expand **Assets** and tap the `.apk` you chose. The `-en.apk` file is the English edition. The release also includes `SHA256SUMS.txt` with a separate checksum for each APK. [Release files and checksums](https://github.com/Change03/pocket-worker/releases/tag/v0.1.0-beta.25)
 
 [APK download or installation blocked](#install-help) · [Accessibility access denied](#access-help) · [Change the app language](#app-language)
 
@@ -97,6 +97,8 @@ Try “Open my blog, title the post ‘First test’, write ‘The body is here�
 3. If the location changed, use **View current phone screen** to get a fresh picture and choose the line again. If the phone already sent the text and could not verify it, check the draft before retrying.
 
 **Taking a break.** With beta 23 on the spare phone, a reusable Pickle phone link keeps the same session across pauses and Wi-Fi reconnects. Reopen the link or reload the same tab to continue. **Mark task complete** leaves the session ready for the next request. **Stop direct control** ends the job. **Manage connections → Disconnect** also revokes the link. If a tap or edit was interrupted, inspect its result on the fresh screen before repeating it.
+
+**If body input says the editor is covered.** On beta 25 the phone checks whether a control is an ancestor of the selected paragraph. If another control or window covers the input point, Pickle’s timeline shows the blocking class and its screen bounds in pixels. The spare phone’s **Developer logs** show the full class name and `bounds=[left,top][right,bottom]`. These diagnostics contain no field text or draft content.
 
 **Reddit and Chrome.** Open **View current phone screen** for a scaled picture with the same proportions as the phone display. With beta 24, click the desired spot in the picture, including an unlisted search bar or create button. The phone taps that spot once, even if an ad repaints. After an app switch, rotation, popup or major layout change, open a fresh picture. On a custom editor with no listed body field, choose **Choose post body position**, click the body line, enter your text and press **Type body at selected position**. Android 13+ must expose a text keyboard connection for that editor. In Chrome, focus the address bar, enter a URL or query, then press **Send Enter / Go / Search** when it appears.
 

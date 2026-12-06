@@ -32,7 +32,7 @@ import java.util.UUID
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
-class ManualAction(val resource: Int) : Exception(tr(resource))
+open class ManualAction(val resource: Int) : Exception(tr(resource))
 class StaleApproval : Exception()
 data class ApprovalBinding(val rawLabel: String?,val expiresAt: Long,val elapsedDeadline: Long) {
     fun verify(fingerprintMatches: Boolean, label: String?) {
@@ -596,7 +596,7 @@ class AgentAccessibilityService : AccessibilityService(), AgentDevice {
             val latest = observe()
             if (!phoneOperator || !latest.sameCursorComposer(source, true)) throw ScreenChanged()
             val target = if (point!=null) selectedBodyTarget(latest,point) else detailedBodyTarget(latest) ?: latest.cursorBody?.point?.let { BodyFocusTarget(it) }
-            if (target != null && !bodyPointVisible(latest.window, target.point)) throw ManualAction(R.string.body_covered)
+            if (target != null) requireBodyPointVisible(latest.window, target.point)
             target
         }, recheckPoint = {
             val current = observe()
@@ -628,13 +628,11 @@ class AgentAccessibilityService : AccessibilityService(), AgentDevice {
     private fun visiblePoint(windowId: Int, bounds: Rect): Point? {
         val windows = this.windows
         val target = windows.firstOrNull { it.id == windowId } ?: return null
-        fun region(window: AccessibilityWindowInfo) = if (Build.VERSION.SDK_INT >= 30) Region().also(window::getRegionInScreen)
-            else Region(Rect().also(window::getBoundsInScreen))
         val visible = Region(bounds)
-        visible.op(region(target), Region.Op.INTERSECT)
+        visible.op(target.screenRegion(), Region.Op.INTERSECT)
         val center = Point(bounds.centerX(), bounds.centerY())
         for (other in windows.filter { it.layer > target.layer }) {
-            val cover = region(other)
+            val cover = other.screenRegion()
             if (other.type != AccessibilityWindowInfo.TYPE_SYSTEM && cover.contains(center.x, center.y)) return null
             visible.op(cover, Region.Op.DIFFERENCE)
         }

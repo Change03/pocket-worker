@@ -58,14 +58,6 @@ internal fun AgentAccessibilityService.sendEditorEnter(source: Observation) {
     } else throw ManualAction(R.string.no_field)
 }
 
-internal fun Observation.checkTextPoint(point: Point) {
-    val hits = nodes.values.filter { it.screenBounds().contains(point.x,point.y) }
-    if (hits.any { n -> n.isPassword || n.isCheckable || n.titleField() || n.className.toString().endsWith("Button") ||
-            n.isInputField() && !n.ordinaryBodyField() || n.isClickable && !n.isInputField() && !n.isEditorSurface() &&
-            !n.isScrollable && !n.hasBodyLabel() && !(n.isFocusable && n.text.isNullOrBlank() && n.contentDescription.isNullOrBlank()) })
-        throw ManualAction(R.string.body_covered)
-}
-
 @RequiresApi(33)
 internal suspend fun AgentAccessibilityService.typeAtPoint(source: Observation, action: JSONObject) {
     val previous = activeBodyWindow
@@ -75,8 +67,8 @@ internal suspend fun AgentAccessibilityService.typeAtPoint(source: Observation, 
         val point = checkedPreviewPoint(source,action)
         val fresh = observe()
         if (fresh.pkg != source.pkg || fresh.window != source.window || fresh.operatorNeedsOwner(action,null)) throw ScreenChanged()
-        fresh.checkTextPoint(point)
-        if (!bodyPointVisible(source.window,point)) throw ManualAction(R.string.body_covered)
+        checkTextPoint(fresh,point)
+        requireBodyPointVisible(source.window,point)
         val previousEditor = inputMethod?.currentInputEditorInfo
         gesture(Path().apply { moveTo(point.x.toFloat(),point.y.toFloat()) },75)
         val binding = withTimeoutOrNull(2600) {

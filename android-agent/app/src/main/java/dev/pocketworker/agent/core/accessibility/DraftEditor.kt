@@ -196,7 +196,7 @@ internal fun Observation.hydratedBody(source: Observation, hostId: String): Stri
 }
 
 internal fun AccessibilityNodeInfo.titleField() = marked(titleMark)
-private val bodyPrompt = Regex("""(?:글\s*)?(?:본문|내용)(?:을|를)?\s*(?:입력|작성)(?:해\s*주세요|하세요|하기)?[.!…\s]*|(?:start writing|write (?:your|the) (?:post|content)|(?:enter|add) (?:post )?body)(?: here)?[.!…\s]*""", RegexOption.IGNORE_CASE)
+private val bodyPrompt = Regex("""(?:글\s*)?(?:본문|내용)(?:을|를)?\s*(?:입력|작성)(?:해\s*주세요|하세요|하기)?[.!…\s]*|(?:start writing|write (?:your|the) (?:post|content)|(?:enter|add) (?:post )?body)(?: here)?[.!…\s]*|(?:add\s+)?body(?:\s+text)?(?:\s*\(optional\))?|본문(?:\s*텍스트)?\s*\(선택(?:\s*사항)?\)""", RegexOption.IGNORE_CASE)
 internal fun AccessibilityNodeInfo.hasBodyLabel(): Boolean = marked(bodyMark) ||
     listOf(hintText, contentDescription?.takeUnless { it == text }, text?.takeIf { !isInputField() || isShowingHintText })
         .any { it != null && bodyPrompt.matches(it.toString().trim()) }

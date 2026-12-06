@@ -143,6 +143,15 @@ public class DynamicNotebookActivity extends Activity {
             location.requestFocus();
             getSystemService(android.view.inputmethod.InputMethodManager.class).restartInput(location);
         }
+        if ("popup-window-cover".equals(change)) {
+            Button button = new Button(this);
+            button.setText("Private popup");
+            android.widget.PopupWindow popup = new android.widget.PopupWindow(button, 260, 160, false);
+            popup.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(android.graphics.Color.WHITE));
+            popup.setTouchModal(false);
+            button.setOnClickListener(v -> popup.dismiss());
+            popup.showAtLocation(page, android.view.Gravity.CENTER, 0, 0);
+        }
         if ("pointer-feed".equals(change)) showPointerFeed();
         if ("replace-feed".equals(change)) {
             page.removeAllViews();
@@ -259,7 +268,7 @@ public class DynamicNotebookActivity extends Activity {
         webBody = null;
         otherParagraph = null;
         proxyShowsTitle = false;
-        boolean webVariant = "web-body".equals(variant) || "delayed-web-body".equals(variant) || "unlisted-web-gap".equals(variant) || "unlisted-web-shift".equals(variant);
+        boolean webVariant = "web-body".equals(variant) || "delayed-web-body".equals(variant) || "unlisted-web-gap".equals(variant) || "unlisted-web-shift".equals(variant) || "unlisted-web-wrapped".equals(variant);
         String readyLabel = "Rich editor ready · " + variant.hashCode();
         status = label(webVariant ? "Loading editor" : readyLabel);
         Button publish = new Button(this);
@@ -306,7 +315,15 @@ public class DynamicNotebookActivity extends Activity {
             if ("unlisted-web-shift".equals(variant)) attrs += " oninput=\"this.style.marginTop='100px'\"";
             String bodyStyle = "min-height:100px" + (unlisted ? ";background:#11A761" : "");
             webBody.loadDataWithBaseURL("https://fixture.invalid/", "<meta name='viewport' content='width=device-width'><div id='article' "+attrs+" style='"+bodyStyle+"'> </div>","text/html","utf-8",null);
-            content.addView(webBody,new LinearLayout.LayoutParams(-1,240));
+            if ("unlisted-web-wrapped".equals(variant)) {
+                FrameLayout wrapper = new FrameLayout(this);
+                wrapper.setContentDescription("Rich paragraph container");
+                wrapper.setClickable(true);
+                wrapper.setImportantForAccessibility(android.view.View.IMPORTANT_FOR_ACCESSIBILITY_YES);
+                webBody.setImportantForAccessibility(android.view.View.IMPORTANT_FOR_ACCESSIBILITY_YES);
+                wrapper.addView(webBody, new FrameLayout.LayoutParams(-1,-1));
+                content.addView(wrapper,new LinearLayout.LayoutParams(-1,240));
+            } else content.addView(webBody,new LinearLayout.LayoutParams(-1,240));
         } else {
             if (variant.equals("unlisted-proxy-no-readback")) {
                 draftBody = new EditText(this) {
@@ -459,6 +476,41 @@ public class DynamicNotebookActivity extends Activity {
                 drawing.addView(draftBody,new FrameLayout.LayoutParams(2,2));
                 content.addView(drawing,new LinearLayout.LayoutParams(-1,240));
                 if (besideTag) content.addView(otherParagraph,new LinearLayout.LayoutParams(-1,100));
+            } else if (variant.startsWith("unlisted-wrapped")) {
+                FrameLayout outer = new FrameLayout(this);
+                outer.setImportantForAccessibility(android.view.View.IMPORTANT_FOR_ACCESSIBILITY_YES);
+                outer.setContentDescription("Composer container");
+                outer.setClickable(true);
+                FrameLayout inner = new FrameLayout(this);
+                inner.setImportantForAccessibility(android.view.View.IMPORTANT_FOR_ACCESSIBILITY_YES);
+                inner.setContentDescription("Paragraph container");
+                inner.setClickable(true);
+                draftBody.setHint("Body");
+                draftBody.setImportantForAccessibility(android.view.View.IMPORTANT_FOR_ACCESSIBILITY_YES);
+                draftBody.setBackgroundColor(android.graphics.Color.rgb(17,167,97));
+                if (variant.endsWith("-prompt")) {
+                    draftBody.setAccessibilityDelegate(new android.view.View.AccessibilityDelegate() {
+                        @Override public void onInitializeAccessibilityNodeInfo(android.view.View host, android.view.accessibility.AccessibilityNodeInfo node) {
+                            super.onInitializeAccessibilityNodeInfo(host, node);
+                            node.setClassName("android.widget.TextView");
+                            node.setEditable(false);
+                            node.setClickable(false);
+                            node.setHintText(null);
+                            node.setText(null);
+                            node.setContentDescription("Body text (optional)");
+                            node.removeAction(android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_TEXT);
+                        }
+                    });
+                }
+                inner.addView(draftBody, new FrameLayout.LayoutParams(-1,-1));
+                outer.addView(inner, new FrameLayout.LayoutParams(-1,-1));
+                if (variant.endsWith("-covered")) {
+                    Button sibling = new Button(this);
+                    sibling.setText("Private overlay label");
+                    sibling.setOnClickListener(v -> status.setText("Wrong overlay tap"));
+                    outer.addView(sibling, new FrameLayout.LayoutParams(-1,-1));
+                }
+                content.addView(outer, new LinearLayout.LayoutParams(-1,240));
             } else if (variant.equals("unlisted-covered") || variant.equals("unlisted-placeholder")) {
                 FrameLayout layer = new FrameLayout(this);
                 layer.addView(draftBody, new FrameLayout.LayoutParams(-1,-1));

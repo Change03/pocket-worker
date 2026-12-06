@@ -182,7 +182,7 @@ internal suspend fun AgentAccessibilityService.checkedPreviewPoint(source: Obser
     val previous = old.controlAt(point)
     val current = frame.controlAt(point)
     if (previous != current || previous == null && !nearPointUnchanged(old,frame,x,y)) throw ManualAction(R.string.pointer_changed)
-    if (!bodyPointVisible(source.window,point)) throw ManualAction(R.string.body_covered)
+    requireBodyPointVisible(source.window,point)
     return point
 }
 
@@ -193,7 +193,7 @@ internal suspend fun AgentAccessibilityService.resolvePreviewPoint(view: Observa
     if (frame.turn != view.id || frame.token != raw.getString("previewId")) throw ManualAction(receiptError)
     when (raw.getString("type")) {
         "POINTER_TAP" -> return JSONObject(raw.toString())
-        "TYPE_AT_POINT" -> view.checkTextPoint(checkedPreviewPoint(view, raw))
+        "TYPE_AT_POINT" -> checkTextPoint(view,checkedPreviewPoint(view, raw))
         "TYPE_BODY" -> selectedBodyTarget(view, checkedPreviewPoint(view, raw))
         else -> throw ManualAction(R.string.pointer_changed)
     }
@@ -222,7 +222,7 @@ internal suspend fun AgentAccessibilityService.consumeTapPoint(source: Observati
     if (!before.stillShows(after, point, old.area)) changed()
     val geometry = pointerGeometry(source) ?: changed()
     if (geometry.display != old.area || geometry.window != old.windowBounds || geometry.rotation != old.rotation) changed()
-    if (!bodyPointVisible(source.window, point)) throw ManualAction(R.string.body_covered)
+    requireBodyPointVisible(source.window, point)
     unlocked()
     pointerFrame = null
     return point

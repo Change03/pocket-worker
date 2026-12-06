@@ -16,6 +16,14 @@ internal data class BodyFocusTarget(val point: Point, val field: AccessibilityNo
 }
 
 private data class VisibleNode(val path: String, val node: AccessibilityNodeInfo, val area: Rect)
+private fun AccessibilityNodeInfo.buttonRole() = className.toString().endsWith("Button")
+
+private fun VisibleNode.wrapsEditor(targets: List<VisibleNode>) = targets.any { target ->
+    target.path.startsWith(path + ".") && !node.isPassword && !node.isCheckable && !node.titleField() &&
+        (!node.isInputField() || node.ordinaryBodyField()) &&
+        (!node.buttonRole() || target.node.ordinaryBodyField() || target.node.isEditorSurface())
+}
+
 private val otherField = Regex("""검색|댓글|태그|캡션|주소|링크|search|comment|caption|tags?|url|link""", RegexOption.IGNORE_CASE)
 
 internal fun ordinaryBodyMetadata(value: CharSequence?) =
@@ -79,12 +87,13 @@ private fun localBodyTarget(view: Observation, root: AccessibilityNodeInfo): Bod
     val underPrompt = editors.filter { it.area.contains(point.x, point.y) }
     val field = if (choice in editors) choice else underPrompt.singleOrNull()
     if (underPrompt.size > 1) throw ManualAction(R.string.body_field_unconfirmed)
-    val blocked = entries.any { (path, n, area) ->
-        n != choice.node && n != field?.node && area.contains(point.x, point.y) &&
-            (n.isClickable || n.isCheckable || n.isInputField() || n.isPassword) &&
-            !(choice.path.startsWith("$path.") && (n.isScrollable || n.isEditorSurface() || !n.isClickable || eligible.any { it.path == path }))
+    val targets = listOfNotNull(choice, field)
+    val blocker = entries.asReversed().firstOrNull { hit ->
+        val n = hit.node
+        hit.path != choice.path && hit.path != field?.path && hit.area.contains(point.x, point.y) &&
+            (n.isClickable || n.isCheckable || n.isInputField() || n.isPassword || n.buttonRole()) && !hit.wrapsEditor(targets)
     }
-    if (blocked) throw ManualAction(R.string.body_covered)
+    if (blocker != null) throw BodyCovered(blocker.node)
     return BodyFocusTarget(point, field?.node, choice in labels)
 }
 
@@ -108,10 +117,11 @@ private fun <T> AgentAccessibilityService.withEditorDetails(view: Observation, r
 
 private fun Rect.tinyEditor() = minOf(width(),height()) <= 4 * Resources.getSystem().displayMetrics.density
 
-private fun selectedTarget(view: Observation, root: AccessibilityNodeInfo, point: Point): BodyFocusTarget {
-    val title = view.cursorBody?.title ?: throw ScreenChanged()
+private data class BodyHits(val nodes: List<VisibleNode>, val otherFields: List<AccessibilityNodeInfo>)
+
+private fun collectBodyHits(view: Observation, root: AccessibilityNodeInfo, point: Point): BodyHits {
     val screen = root.screenBounds()
-    if (!screen.contains(point.x,point.y) || point.y <= title.screenBounds().bottom) throw ManualAction(R.string.pointer_hint)
+    val title = view.cursorBody?.title
     val hits = ArrayList<VisibleNode>()
     val otherFields = ArrayList<AccessibilityNodeInfo>()
     var visited = 0
@@ -124,12 +134,38 @@ private fun selectedTarget(view: Observation, root: AccessibilityNodeInfo, point
         for (i in 0 until node.childCount) node.getChild(i)?.let { walk(it,"$path.$i",depth+1) }
     }
     walk(root,"r",0)
-    val fields=hits.filter { it.node.isInputField() }
-    if (hits.any { (path,n,_) -> n.isPassword || n.isCheckable || n==title || n.titleField() ||
-            n.className.toString().endsWith("Button") || n.isInputField() && !n.ordinaryBodyField() ||
-            n.isClickable && !n.isInputField() && !n.isEditorSurface() && !n.isScrollable && !n.hasBodyLabel() &&
-                hits.none { it.path.startsWith("$path.") && (it.node.ordinaryBodyField() || it.node.isEditorSurface()) } } )
-        throw ManualAction(R.string.body_covered)
+    return BodyHits(hits, otherFields)
+}
+
+private fun checkPointCover(hits: List<VisibleNode>, title: AccessibilityNodeInfo?, allowAnonymousHost: Boolean) {
+    val fields = hits.filter { it.node.ordinaryBodyField() }
+    val targets = fields.ifEmpty { hits.filter { it.node.isEnabled && it.node.isEditorSurface() } }
+        .ifEmpty { hits.filter { it.node.isEnabled && it.node.hasBodyLabel() && !it.node.buttonRole() } }
+    val blocker = hits.asReversed().firstOrNull { hit ->
+        val n = hit.node
+        when {
+            n == title || n.titleField() || n.isPassword || n.isCheckable || n.isInputField() && !n.ordinaryBodyField() -> true
+            hit.wrapsEditor(targets) -> false
+            n.buttonRole() -> true
+            !n.isClickable || n.isInputField() || n.isEditorSurface() || n.isScrollable || n.hasBodyLabel() -> false
+            else -> !(allowAnonymousHost && targets.isEmpty() && n.isFocusable && n.text.isNullOrBlank() && n.contentDescription.isNullOrBlank())
+        }
+    }
+    if (blocker != null) throw BodyCovered(blocker.node)
+    if (fields.count { field -> fields.none { it.path.startsWith(field.path + ".") } } > 1) throw ManualAction(R.string.body_field_unconfirmed)
+}
+
+@RequiresApi(33)
+internal fun AgentAccessibilityService.checkTextPoint(view: Observation, point: Point) =
+    withEditorDetails(view) { root -> checkPointCover(collectBodyHits(view, root, point).nodes, view.cursorBody?.title, allowAnonymousHost = true) }
+
+private fun selectedTarget(view: Observation, root: AccessibilityNodeInfo, point: Point): BodyFocusTarget {
+    val title = view.cursorBody?.title ?: throw ScreenChanged()
+    val screen = root.screenBounds()
+    if (!screen.contains(point.x,point.y) || point.y <= title.screenBounds().bottom) throw ManualAction(R.string.pointer_hint)
+    val (hits, otherFields) = collectBodyHits(view, root, point)
+    checkPointCover(hits, title, allowAnonymousHost = false)
+    val fields = hits.filter { it.node.isInputField() }
     fun deepest(items: List<VisibleNode>): AccessibilityNodeInfo? {
         val leaves=items.filter { item -> items.none { it.path.startsWith(item.path+".") } }
         if (leaves.size>1) throw ManualAction(R.string.pointer_hint)
@@ -149,7 +185,7 @@ private fun AccessibilityNodeInfo.under(parent: AccessibilityNodeInfo) =
     generateSequence(this) { it.parent }.take(40).any { it == parent }
 
 private fun liveBodyTarget(view: Observation, root: AccessibilityNodeInfo, target: BodyFocusTarget) =
-    try { selectedTarget(view,root,target.point) } catch (_: ManualAction) { null }
+    try { selectedTarget(view,root,target.point) } catch (e: BodyCovered) { throw e } catch (_: ManualAction) { null }
 
 private fun fieldAtCursor(view: Observation, root: AccessibilityNodeInfo, target: BodyFocusTarget, editorId: String? = null,
     hit: () -> BodyFocusTarget? = { liveBodyTarget(view,root,target) }): AccessibilityNodeInfo? {
