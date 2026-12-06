@@ -180,7 +180,7 @@ public class DynamicNotebookActivity extends Activity {
         webBody = null;
         otherParagraph = null;
         proxyShowsTitle = false;
-        boolean webVariant = "web-body".equals(variant) || "delayed-web-body".equals(variant) || "unlisted-web-gap".equals(variant);
+        boolean webVariant = "web-body".equals(variant) || "delayed-web-body".equals(variant) || "unlisted-web-gap".equals(variant) || "unlisted-web-shift".equals(variant);
         String readyLabel = "Rich editor ready · " + variant.hashCode();
         status = label(webVariant ? "Loading editor" : readyLabel);
         Button publish = new Button(this);
@@ -224,7 +224,8 @@ public class DynamicNotebookActivity extends Activity {
             });
             if (unlisted) webBody.setImportantForAccessibility(android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
             String attrs = "delayed-web-body".equals(variant) ? "" : "role='textbox' aria-label='본문' contenteditable='true'";
-            String bodyStyle = "min-height:100px" + ("unlisted-web-gap".equals(variant) ? ";background:#11A761" : "");
+            if ("unlisted-web-shift".equals(variant)) attrs += " oninput=\"this.style.marginTop='100px'\"";
+            String bodyStyle = "min-height:100px" + (unlisted ? ";background:#11A761" : "");
             webBody.loadDataWithBaseURL("https://fixture.invalid/", "<meta name='viewport' content='width=device-width'><div id='article' "+attrs+" style='"+bodyStyle+"'> </div>","text/html","utf-8",null);
             content.addView(webBody,new LinearLayout.LayoutParams(-1,240));
         } else {

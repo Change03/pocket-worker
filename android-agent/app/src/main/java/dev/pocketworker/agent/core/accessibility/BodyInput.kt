@@ -4,6 +4,7 @@ import android.accessibilityservice.AccessibilityServiceInfo
 import android.accessibilityservice.InputMethod
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.SurroundingText
 import androidx.annotation.RequiresApi
 import dev.pocketworker.agent.R
 import kotlinx.coroutines.delay
@@ -19,6 +20,12 @@ private fun InputMethod.keyboardMatchesTitle(title: AccessibilityNodeInfo, requi
     if (sample.selectionStart !in 0..sample.text.length || sample.selectionEnd !in 0..sample.text.length) return null
     if (requireCaret && sample.selectionStart != sample.selectionEnd) return null
     return sample.offset <= 0 && sample.text.toString() == value
+}
+
+@RequiresApi(33)
+private fun SurroundingText.endsAtCaret(suffix: String): Boolean {
+    val end = selectionStart
+    return end == selectionEnd && end in suffix.length..text.length && text.subSequence(end-suffix.length,end).toString() == suffix
 }
 
 @RequiresApi(33)
@@ -315,22 +322,40 @@ private suspend fun AgentAccessibilityService.useBodyConnection(
         val fresh = observe()
         if (fresh.pkg != source.pkg || fresh.window != source.window || !fresh.safeEditorChrome()) throw ScreenChanged()
         val confirmedEditor = connection(true)
-        val (_, editor) = if (confirmedEditor?.first === first.first) confirmedEditor else awaitBinding(650) ?: throw ManualAction(failure)
-        if (!verifyOnly) editor.commitText(text, 1, null)
+        val (sentInfo, editor) = if (confirmedEditor?.first === first.first) confirmedEditor else awaitBinding(650) ?: throw ManualAction(failure)
         val tail = text.takeLast(160)
+        val before = if (selectedPoint && !verifyOnly) editor.getSurroundingText(tail.length,0,0) else null
+        val expectedEnd = before?.takeIf { it.offset >= 0 && it.selectionStart in 0..it.text.length && it.selectionEnd in 0..it.text.length }
+            ?.let { it.offset + minOf(it.selectionStart,it.selectionEnd) + text.length }
+        val hadSuffix = before?.endsAtCaret(tail)
+        if (!verifyOnly) {
+            unlocked()
+            val root = rootInActiveWindow ?: throw ScreenChanged()
+            if (root.windowId != source.window || root.packageName?.toString() != source.pkg || inputMethod?.currentInputEditorInfo !== sentInfo) throw ScreenChanged()
+            editor.commitText(text, 1, null)
+        }
         val confirmed = try {
             withTimeoutOrNull(1800L) {
                 while (true) {
                     delay(90)
+                    if (selectedPoint && before != null && inputMethod?.currentInputEditorInfo === sentInfo) {
+                        unlocked()
+                        val current = observe()
+                        if (!current.sameCursorComposer(source,requireTitle = false)) throw ScreenChanged()
+                        val focus = rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+                        if (focus?.isPassword != true && focus?.titleField() != true && (focus?.isInputField() != true || focus.ordinaryBodyField())) {
+                            val after = editor.getSurroundingText(tail.length,0,0)
+                            if (after != null && after.endsAtCaret(tail) && (hadSuffix == false ||
+                                expectedEnd != null && after.offset >= 0 && after.offset + after.selectionStart == expectedEnd)) break
+                        }
+                    }
                     val active = connection(beforeWrite = true)?.second
                     if (verifyOnly) {
                         val value = active?.getSurroundingText(text.length + 1,text.length + 1,0)?.text
                         if (value?.toString()?.replace("\r\n","\n") == text.replace("\r\n","\n")) break
                     } else {
                         val around = active?.getSurroundingText(tail.length,0,0)
-                        val end = around?.selectionStart ?: -1
-                        if (around != null && end in tail.length..around.text.length &&
-                            around.text.subSequence(end-tail.length,end).toString() == tail) break
+                        if (around?.endsAtCaret(tail) == true) break
                         if (verifyLocal?.invoke() == true) break
                     }
                 }

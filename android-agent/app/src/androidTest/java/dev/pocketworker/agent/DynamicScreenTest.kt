@@ -617,21 +617,24 @@ class DynamicScreenTest {
             awaitScreen(service,layout){ sc->entries(sc).any { it.optString("text")=="성공 | "+expected+" | 기존 문단" } }
             android.util.Log.i("PocketWorkerFixture","Verified pointed field: "+layout)
         }
-        show("unlisted-web-gap")
-        val (webView,webTitle)=awaitRichTitle(service,"unlisted-web-gap")
-        service.perform(JSONObject().put("type","TYPE").put("nodeId",webTitle).put("text","웹 제목"),webView)
-        val webPoint=pick()
-        val webError = runCatching { service.perform(service.resolvePointer(view,webPoint),view) }.exceptionOrNull()
-        show("inspect-rich")
-        if (webError != null) {
-            val saved=awaitScreen(service,"inspect selected WebView"){ sc -> entries(sc).any { it.optString("text").contains("웹 제목 |") } }
-            val actual=entries(saved.body).first { it.optString("text").contains("웹 제목 |") }.optString("text")
-            throw AssertionError("WebView pointer after commit: $actual",webError)
+        for (layout in listOf("unlisted-web-gap","unlisted-web-shift")) {
+            show(layout)
+            val (webView,webTitle)=awaitRichTitle(service,layout)
+            service.perform(JSONObject().put("type","TYPE").put("nodeId",webTitle).put("text","웹 제목"),webView)
+            val webPoint=pick()
+            val webError = runCatching { service.perform(service.resolvePointer(view,webPoint),view) }.exceptionOrNull()
+            val feedback = if (webError != null) service.inputMethod?.currentInputConnection?.getSurroundingText(120,4,0) else null
+            show("inspect-rich")
+            if (webError != null) {
+                val saved=awaitScreen(service,"inspect selected WebView"){ sc -> entries(sc).any { it.optString("text").contains("웹 제목 |") } }
+                val actual=entries(saved.body).first { it.optString("text").contains("웹 제목 |") }.optString("text")
+                throw AssertionError("$layout after commit: $actual, keyboard offset ${feedback?.offset}, selection ${feedback?.selectionStart}, matching suffix ${feedback?.text?.toString()?.endsWith(text)}",webError)
+            }
+            awaitScreen(service,"selected WebView body"){ sc -> entries(sc).any { n ->
+                val contents=n.optString("text")
+                contents.startsWith("웹 제목 | ") && contents.contains("본문 첫 줄") && contents.contains("마우스로 입력")
+            } }
         }
-        awaitScreen(service,"selected WebView body"){ sc -> entries(sc).any { n ->
-            val contents=n.optString("text")
-            contents.startsWith("웹 제목 | ") && contents.contains("본문 첫 줄") && contents.contains("마우스로 입력")
-        } }
         android.util.Log.i("PocketWorkerFixture","Verified visual pointer into unlisted WebView contenteditable")
         show("editor")
         var page=awaitScreen(service,"standard editor controls",matches=::editorReady)
