@@ -4,6 +4,7 @@ import dev.pocketworker.agent.R
 import dev.pocketworker.agent.tr
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.content.ComponentName
+import android.content.Context
 import android.os.Bundle
 import android.view.accessibility.AccessibilityManager
 import androidx.activity.ComponentActivity
@@ -21,6 +22,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.res.painterResource
 import androidx.compose.foundation.Image
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -38,8 +40,18 @@ class MainActivity : ComponentActivity() {
     private var foreground by mutableStateOf(false)
     private var enabled by mutableStateOf(false)
     private var navigation by mutableIntStateOf(0)
+    private var languageChoice by mutableStateOf("system")
     var batteryExempt by mutableStateOf(false)
         private set
+    override fun attachBaseContext(newBase: Context) = super.attachBaseContext(AppLanguage.activityContext(newBase))
+
+    private fun changeLanguage(language: String) {
+        if (languageChoice == language) return
+        AppLanguage.select(this, language)
+        languageChoice = language
+        if (android.os.Build.VERSION.SDK_INT < 33) recreate()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -63,7 +75,12 @@ class MainActivity : ComponentActivity() {
                         Row(Modifier.fillMaxWidth().heightIn(min=54.dp),verticalAlignment=Alignment.CenterVertically) {
                             Image(painterResource(R.drawable.ic_pocket_worker),null,Modifier.size(30.dp))
                             Spacer(Modifier.width(9.dp))
-                            Text(tr(R.string.app_name),Modifier.weight(1f),style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold)
+                            Text(tr(R.string.app_name),Modifier.weight(1f),style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold,
+                                maxLines=1,overflow=TextOverflow.Ellipsis)
+                            val korean = languageChoice == "ko" || languageChoice == "system" && AppLanguage.active() == "ko"
+                            TextButton(onClick={changeLanguage(if (korean) "en" else "ko")}) {
+                                Text(tr(if (korean) R.string.english else R.string.korean))
+                            }
                             TextButton(onClick={settings=true}) {Text(tr(R.string.app_settings))}
                         }
                         key(origin,navigation) {
@@ -77,11 +94,7 @@ class MainActivity : ComponentActivity() {
                         Text(tr(R.string.language),style=MaterialTheme.typography.titleMedium)
                         Row(horizontalArrangement=Arrangement.spacedBy(6.dp)) {
                             listOf("system" to R.string.system,"en" to R.string.english,"ko" to R.string.korean).forEach { (lang,label) ->
-                                FilterChip(selected=AppLanguage.choice()==lang,onClick={
-                                    settings=false
-                                    AppLanguage.select(this@MainActivity,lang)
-                                    if(android.os.Build.VERSION.SDK_INT<33) recreate()
-                                },label={Text(tr(label))})
+                                FilterChip(selected=languageChoice==lang,onClick={changeLanguage(lang)},label={Text(tr(label))})
                             }
                         }
                         InviteScanner(api,!worker) {origin=api.base;settings=false;navigation++}
@@ -112,6 +125,7 @@ class MainActivity : ComponentActivity() {
     override fun onPause() { foreground=false; super.onPause() }
     override fun onResume() {
         super.onResume()
+        languageChoice = AppLanguage.choice()
         batteryExempt=getSystemService(android.os.PowerManager::class.java).isIgnoringBatteryOptimizations(packageName)
         val name = ComponentName(this,AgentAccessibilityService::class.java)
         enabled=getSystemService(AccessibilityManager::class.java).getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_ALL_MASK)

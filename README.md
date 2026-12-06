@@ -10,7 +10,18 @@ Control from iPhone, Android, or PC — run native apps on a spare Android phone
 | Personal phone or computer | iOS Safari or its home-screen PWA, an Android browser, or a desktop browser |
 | Optional agent | Pickle, Muse or Operator/dot with a private direct-control link, or a ChatGPT Custom GPT with Actions |
 
-**Already connected?** Install the update over the existing APK on the spare phone. Open the app once and use your existing Pickle link or web controller. [Download the beta 21 APK](https://github.com/Change03/pocket-worker/releases/download/v0.1.0-beta.21/pocket-worker-v0.1.0-beta.21.apk) · [Release notes and checksum](https://github.com/Change03/pocket-worker/releases/tag/v0.1.0-beta.21)
+## Download Pocket Worker for your spare Android
+
+| Which APK should I install? | Download |
+| --- | --- |
+| Follow the phone language. Korean phones open in Korean and English phones open in English. | [Standard APK](https://github.com/Change03/pocket-worker/releases/download/v0.1.0-beta.22/pocket-worker-v0.1.0-beta.22.apk) |
+| Open in English on the first launch, even on a Korean phone. | [English APK](https://github.com/Change03/pocket-worker/releases/download/v0.1.0-beta.22/pocket-worker-v0.1.0-beta.22-en.apk) |
+
+Choose one file. Both contain the same controls and both languages. If Pocket Worker is already paired, tap **Update**, open it once and use your existing Pickle link. When updating an English installation, the English APK remembers a later choice of Korean or System.
+
+Pocket Worker distributes its Android app through GitHub Releases. On the spare phone, sign in to GitHub with an account that can access this private repository. Open **Assets** on the release and tap the `.apk` you chose. The `-en.apk` file is the English edition. The release also includes `SHA256SUMS.txt` with a separate checksum for each APK. [Release files and checksums](https://github.com/Change03/pocket-worker/releases/tag/v0.1.0-beta.22)
+
+[APK download or installation blocked](#install-help) · [Accessibility access denied](#access-help) · [Change the app language](#app-language)
 
 ## First-time setup in three steps
 
@@ -22,13 +33,13 @@ To create your own relay, verify your Cloudflare account email, click the deploy
 
 [![Deploy to Cloudflare Workers](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/Change03/pocket-worker/tree/main/relay-server)
 
-The public deployment button requires a public source repository. While this repository is private, an authorized account can import it from GitHub in Cloudflare and set the root directory to `relay-server`. GitHub also requires repository access to download private release assets. [Cloudflare deploy buttons](https://developers.cloudflare.com/workers/platform/deploy-buttons/)
+The public deployment button requires a public source repository. While this repository is private, an authorized account can import it from GitHub in Cloudflare and set the root directory to `relay-server`. [Cloudflare deploy buttons](https://developers.cloudflare.com/workers/platform/deploy-buttons/)
 
 ### 2. Prepare the spare Android
 
-1. Install the release APK. On the spare phone tap **Scan controller QR** and scan the registration QR shown on the administrator’s website. This fills the relay address and registers the phone. If you already registered it, keep that connection.
-2. In Pocket Worker tap **Accessibility permission**, open Android settings, turn on **Pocket Worker device control**, and return to the app.
-3. Return to Pocket Worker. Pairing and accessibility turn on the connection automatically. When the phone shows **Online**, ask Pickle to carry out your task. **Resume remote control** appears after a manual pause.
+1. On the spare phone, open the release in your browser. Expand **Assets**, download one APK, then tap the downloaded file and choose **Install** or **Update**. When installation finishes, tap **Open**. If a warning appears, match its wording in the [installation guide](#install-help).
+2. In Pocket Worker choose **Accessibility permission → Open accessibility settings**. Select **Pocket Worker device control**, turn it on and confirm. If the switch is gray, follow the [Access denied guide](#access-help).
+3. Back in the app, tap **Scan controller QR** and scan the registration QR on the administrator’s website. An already registered phone keeps its connection. When the phone shows **Online**, you can control it from your browser or Pickle. **Resume remote control** appears after a manual pause.
 
 ### 3. Connect the browser or Pickle
 
@@ -39,6 +50,41 @@ The public deployment button requires a public source repository. While this rep
 | Add an icon on iPhone | Open the relay in Safari and choose **Share → Add to Home Screen**. |
 
 The QR shown **in the browser** registers a spare phone. The QR or six digits shown **on the spare phone** sign another browser into its controls. Pairing codes last five minutes. To replace one, tap **Get a new pairing code**. To switch phones in an existing browser session, open your relay with `/?pair=1`. Administrators can find device management at `/?manage=1`.
+
+<a id="install-help"></a>
+
+## If the APK will not download or install
+
+Read the name at the top of the message. A GitHub download, an Android installer permission and a Google Play Protect verdict each have a different next step.
+
+| What you see on the spare phone | What to do |
+| --- | --- |
+| GitHub asks you to sign in, shows **404**, or shows a list of files | Open the release in the browser where you are signed in to the authorized GitHub account. Under **Assets**, choose the standard or English APK. If the download already finished, open **Files / My Files → Downloads** and tap the APK. |
+| Chrome reports a **dangerous** or **suspicious** download before the installer opens | Open **⋮ → Downloads** and read Chrome’s reason. Use the HTTPS link in this repository’s release. If Chrome offers a file check, wait for its result. If the official file is marked dangerous, share its filename and warning with the maintainer for review. [Chrome download warnings](https://support.google.com/chrome/answer/6261569?hl=en) |
+| Android says the browser or file manager cannot install unknown apps | Tap **Settings** in that prompt. Allow installation for the app that **opened the APK** (for example, Chrome or My Files), go back, then tap **Install** or **Update**. You can find that switch later by searching Settings for **Install unknown apps**, and turn it off again after installation. [Android installation help](https://support.google.com/pixelphone/answer/7391672?hl=en) |
+| **Google Play Protect** offers to scan the app | Choose the scan and wait for the verdict. If installation is offered after the scan, continue there. You can check Play Protect under your profile picture in Google Play. [Google Play Protect help](https://support.google.com/googleplay/answer/2812853?hl=en) |
+| **Google Play Protect** says the app is harmful or **App blocked to protect your device** | Keep Play Protect on. In some markets, requesting Accessibility can trigger this block for an app installed from the internet. Note the exact warning, APK filename, phone model and Android version and send them to the maintainer. The maintainer can review that build and appeal an incorrect classification. Use a reviewed release or your administrator’s approved distribution when it is available. [Google’s warning and review guidance](https://developers.google.com/android/play-protect/warning-dev-guidance) |
+| A **Samsung Auto Blocker** message explicitly names Auto Blocker | On a personal Galaxy, open **Settings → Security and privacy → Auto Blocker**. Samsung documents temporarily turning it off if you choose to install this trusted GitHub release. Reopen the downloaded APK, finish installation, then turn Auto Blocker back on. For a managed phone, contact the administrator. [Samsung Auto Blocker help](https://www.samsung.com/us/support/answer/ANS10003636/) |
+| The update reports a conflicting package or signature | Get the update from the same signing source as the installed copy. If the existing app was a local debug build, keep it installed while deciding how to preserve its pairing. The two APKs in this release share one signing certificate. |
+
+<a id="access-help"></a>
+
+## If the Accessibility switch is gray or says “Access denied”
+
+This part starts **after Pocket Worker is installed**. Accessibility lets the paired operator read the active app and tap or type on the spare phone. Grant it on the spare phone you intend to control.
+
+1. In Pocket Worker tap **Accessibility permission → Open accessibility settings**. Open **Installed apps** on a Galaxy, or **Downloaded apps** on devices using that label. Select **Pocket Worker device control**. If the switch works, turn it on, accept Android’s service prompt and skip to step 4.
+2. On Android 13 or later, dismiss the access-denied dialog if it appears. Back in Pocket Worker, open **Accessibility permission → Switch unavailable? (Android 13+) → Open Pocket Worker app info**. You can also long-press the Pocket Worker icon and tap the **ⓘ** button.
+3. On **Pocket Worker’s App info** screen, open **⋮ → Allow restricted settings**. Complete Android’s identity check if prompted. Return to the Accessibility list, select **Pocket Worker device control**, and **turn on the service**. Allowing the restricted setting makes this switch available.
+4. Back in Pocket Worker, the setup checklist should read **Accessibility service on**. A registered phone with a working relay connection then shows **Online**. To withdraw access later, turn off the same service in Android settings.
+
+If **Allow restricted settings** is missing, check that you opened **Pocket Worker’s own App info** in the profile where you installed it, then revisit the service switch. Menu labels vary by manufacturer. If a work or supervised profile says an administrator blocked the setting, use your organization’s approved process or your own spare phone. [Android restricted settings help](https://support.google.com/android/answer/12623953?hl=en)
+
+<a id="app-language"></a>
+
+## Change the app language
+
+On beta 21, you can already choose **설정 → 언어 → English**. Starting in beta 22, tap **English** at the top of the Korean home screen, or **한국어** on the English home screen. **Settings → Language** offers **System / English / 한국어**. **System** follows the phone language, with English as the fallback. Android 13 and later also lists Pocket Worker in its app-language settings. Android permission dialogs follow the phone’s settings, and the web controller has its own language button. [Android app languages](https://developer.android.com/guide/topics/resources/app-languages)
 
 ## Using with External Cloud Agents (Pickle, Muse, Operator/dot)
 
@@ -77,7 +123,7 @@ Power controls vary across manufacturers. The worker releases its job wake locks
 | Symptom | First check |
 | --- | --- |
 | Cloudflare error 10034 or missing relay address | Verify the deploying account’s email and retry. In Workers & Pages configure **Your subdomain** and enable the Worker’s route under **Settings → Domains & Routes**. [workers.dev setup](https://developers.cloudflare.com/workers/configuration/routing/workers-dev/) |
-| Accessibility is greyed out on Android 13+ | In the worker’s Accessibility setup open **Switch unavailable? → Open Pocket Worker app info**. For an APK you trust, choose **⋮ → Allow restricted settings**, then return to Accessibility. Managed-device policies can restrict this option. [Android restricted settings](https://support.google.com/android/answer/12623953) |
+| The Accessibility switch is gray or unavailable | Follow the steps for your phone, including returning to the service switch after granting the restricted setting. [Accessibility setup](#access-help) |
 | A pairing code is expired or the phone is offline | Get a new code on the spare phone. Check both devices use the same relay address, run **Test connection**, then check Wi-Fi and whether the phone is paused. |
 
 <details>
@@ -101,6 +147,8 @@ Jobs run for up to 20 steps or 15 minutes. Model-job approvals bind to the obser
 | [Android worker](android-agent/) | JDK 17 or 21, Android SDK 36.1, Build Tools 36.0.0. Run `./gradlew :app:assembleDebug :app:testDebugUnitTest` (Windows uses `gradlew.bat`). |
 | [Relay and PWA](relay-server/) | Node 22.12+. Run `npm ci`, then `npm test`. Use `npm run dev` for local Wrangler. |
 | Android device tests | Use a disposable emulator with Accessibility enabled. Build with `-PpocketWorkerInstrumentFixture=true`, then run instrumentation with the `pocketWorkerDisposable=true` argument. |
+
+From `android-agent`, `./gradlew :app:assembleRelease` builds the system-language edition. Add `-PpocketWorkerInitialLanguage=en` for the English-first edition. Both use the same application ID and should be signed with the same release key for in-place updates.
 
 A release build can prefill a self-hosted relay using `-PpocketWorkerRelayUrl=https://YOUR-WORKER.workers.dev`. Physical phones, third-party editors and overnight battery management can behave differently from the fixtures.
 

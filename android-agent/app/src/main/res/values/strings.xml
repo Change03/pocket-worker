@@ -228,7 +228,7 @@
     <string name="battery_help">Android will ask whether Pocket Worker can keep its connection while this phone is idle. You can also start a session with the default battery settings.</string>
     <string name="access_guide">In Accessibility, open Installed apps or Downloaded apps and turn on Pocket Worker device control. This lets the worker read and operate apps during a session.</string>
     <string name="access_denied_title">Seeing “Access denied”?</string>
-    <string name="access_denied_help">For an APK you trust, open its App info. If Android offers More (⋮) → Allow restricted settings, confirm there. Then return to Accessibility to turn on the service. Device or work-profile policies may hide this option.</string>
+    <string name="access_denied_help">If Android says access is denied, close that message. Open Pocket Worker app info below, tap More (⋮) → Allow restricted settings and confirm on the phone if asked. Return to Accessibility → Installed apps or Downloaded apps → Pocket Worker device control and turn it on. A managed profile may require its administrator.</string>
     <string name="own_app_info">Open Pocket Worker app info</string>
     <string name="settings_unavailable">This settings screen is unavailable on this device.</string>
     <string name="plan_reconnect">Reconnect ChatGPT</string>

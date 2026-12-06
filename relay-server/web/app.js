@@ -50,10 +50,12 @@ $("connection-test").onclick=async()=>{
   finally {button.disabled=false;}
 };
 $("dismiss").onclick = () => { save(localStorage,"pw-ios","1"); $("ios").hidden=true; };
+const standardApk = $("bridge-update").getAttribute("href");
 function translate() {
   document.documentElement.lang=lang;
   document.querySelectorAll("[data-t]").forEach(el=>el.textContent=t(el.dataset.t));
   $("pair-language").value=lang;
+  $("bridge-update").href=lang==="en" ? standardApk.replace(/\.apk$/, "-en.apk") : standardApk;
   $("lang").textContent=lang==="en"?"한국어":"English";
   $("lang").lang=lang==="en"?"ko":"en";
   $("admin-login").href="/web/login?lang="+lang;

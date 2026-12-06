@@ -17,7 +17,25 @@ class PocketWorkerApp : Application() {
 
 object AppLanguage {
     private lateinit var app: Context
-    fun initialize(context: Context) { app = context.applicationContext }
+    fun initialize(context: Context) {
+        app = context.applicationContext
+        val appearance = app.getSharedPreferences("appearance", Context.MODE_PRIVATE)
+        val edition = BuildConfig.INITIAL_APP_LANGUAGE
+        if (appearance.getString("installedEdition", "system") != edition) {
+            if (edition == "en") select(app, "en")
+            appearance.edit().putString("installedEdition", edition).apply()
+        }
+    }
+
+    fun activityContext(base: Context): Context {
+        if (Build.VERSION.SDK_INT >= 33) return base
+        val language = choice(base)
+        if (language == "system") return base
+        val configuration = Configuration(base.resources.configuration)
+        configuration.setLocale(Locale.forLanguageTag(language))
+        return base.createConfigurationContext(configuration)
+    }
+
     fun choice(context: Context = app): String {
         if (Build.VERSION.SDK_INT >= 33) {
             return context.getSystemService(LocaleManager::class.java).applicationLocales.get(0)?.language ?: "system"

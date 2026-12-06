@@ -1,4 +1,4 @@
-const shell = "pocket-worker-shell-23";
+const shell = "pocket-worker-shell-24";
 const files = ["/", "/app.js", "/live-screen.js", "/delegate-admin.js", "/registration.js", "/i18n.js", "/poll-policy.js", "/style.css", "/manifest.json", "/icon-192.png", "/icon-512.png", "/apple-touch-icon.png"];
 self.addEventListener("install", event => event.waitUntil(caches.open(shell).then(cache => cache.addAll(files)).then(() => self.skipWaiting())));
 self.addEventListener("activate", event => event.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(key => key.startsWith("pocket-worker-shell-") && key !== shell).map(key => caches.delete(key)))).then(() => self.clients.claim())));
