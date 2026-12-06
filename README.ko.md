@@ -19,7 +19,7 @@
 
 두 파일 중 하나를 고르세요. 기능은 같고 두 파일 모두 영어와 한국어를 지원합니다. 이미 페어링했다면 기존 앱 위에 **업데이트**한 뒤 한 번 여세요. 피클은 기존 연결 링크를 그대로 사용합니다. 영어판에서 한국어나 시스템 언어로 바꾼 뒤 영어판을 업데이트해도 그 선택이 유지됩니다.
 
-Pocket Worker의 Android 앱 배포처는 GitHub Releases입니다. 공기계의 브라우저에서 이 비공개 저장소에 접근할 수 있는 GitHub 계정으로 로그인하세요. 릴리스의 **Assets**를 펼치고 선택한 `.apk` 파일을 누르세요. 파일명이 `-en.apk`로 끝나면 영어판입니다. 같은 곳의 `SHA256SUMS.txt`에서 각 파일의 검증값을 확인할 수 있습니다. [릴리스 파일과 검증값](https://github.com/Change03/pocket-worker/releases/tag/v0.1.0-beta.22)
+누구나 GitHub Releases에서 APK를 받을 수 있습니다. 공기계의 브라우저에서 아래 릴리스를 열고 **Assets**를 펼친 뒤 선택한 `.apk` 파일을 누르세요. 파일명이 `-en.apk`로 끝나면 영어판입니다. 같은 곳의 `SHA256SUMS.txt`에서 각 파일의 검증값을 확인할 수 있습니다. [릴리스 파일과 검증값](https://github.com/Change03/pocket-worker/releases/tag/v0.1.0-beta.22)
 
 [APK 다운로드·설치 차단](#install-help) · [접근성 액세스 거부](#access-help) · [앱 언어 바꾸기](#app-language)
 
@@ -33,7 +33,7 @@ Pocket Worker의 Android 앱 배포처는 GitHub Releases입니다. 공기계의
 
 [![Deploy to Cloudflare Workers](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/Change03/pocket-worker/tree/main/relay-server)
 
-공개 배포 버튼은 공개 저장소에서 동작합니다. 비공개인 동안에는 저장소 접근 권한이 있는 계정으로 Cloudflare에서 GitHub 저장소를 가져오고 루트 폴더를 `relay-server`로 지정하세요. [Cloudflare 배포 버튼 안내](https://developers.cloudflare.com/workers/platform/deploy-buttons/)
+Cloudflare에서 GitHub 저장소를 직접 가져오는 경우 `Change03/pocket-worker`를 선택하고 루트 폴더를 `relay-server`로 지정하세요. [Cloudflare 배포 버튼 안내](https://developers.cloudflare.com/workers/platform/deploy-buttons/)
 
 ### 2. Android 공기계 준비하기
 
@@ -59,7 +59,7 @@ Pocket Worker의 Android 앱 배포처는 GitHub Releases입니다. 공기계의
 
 | 공기계에서 보이는 화면 | 이렇게 하세요 |
 | --- | --- |
-| GitHub 로그인 화면, **404**, 또는 여러 파일 목록 | 저장소에 접근할 수 있는 GitHub 계정으로 로그인한 브라우저에서 릴리스를 여세요. **Assets**를 펼쳐 기본판이나 영어판 APK를 누르세요. 이미 다운로드를 마쳤다면 **파일 / 내 파일 → 다운로드**에서 APK를 누르세요. |
+| GitHub에서 **404**가 뜨거나 여러 파일 목록이 보임 | 저장소 첫 화면에서 **Releases**를 열고 원하는 버전을 선택하세요. **Assets**를 펼쳐 기본판이나 영어판 APK를 누르세요. 이미 다운로드를 마쳤다면 **파일 / 내 파일 → 다운로드**에서 APK를 누르세요. |
 | 설치 화면을 열기 전에 Chrome에서 **위험한 다운로드** 또는 **의심스러운 다운로드**가 뜸 | Chrome의 **⋮ → 다운로드**에서 차단 사유를 확인하세요. 이 저장소의 릴리스에 있는 HTTPS 링크를 사용하고, 파일 검사가 제공되면 결과를 기다리세요. 공식 파일이 위험하다고 표시되면 관리자에게 파일명과 경고 문구를 알려주세요. [Chrome 다운로드 경고 안내](https://support.google.com/chrome/answer/6261569?hl=ko) |
 | **이 출처의 앱을 설치할 수 없음**, **출처를 알 수 없는 앱 설치** | 안내창의 **설정**을 누르세요. **실제로 APK를 연 앱**(Chrome, 삼성 인터넷, 내 파일 등)에 대해 **이 출처 허용**을 켜세요. 뒤로 돌아가 **설치** 또는 **업데이트**를 누르세요. 설치가 끝나면 설정에서 **출처를 알 수 없는 앱 설치**를 검색해 방금 허용한 앱의 스위치를 다시 끌 수 있습니다. [Android 설치 도움말](https://support.google.com/pixelphone/answer/7391672?hl=ko) |
 | **Google Play 프로텍트**가 앱 검사를 제안함 | **검사**를 누르고 결과를 기다리세요. 검사 후 설치 버튼이 나오면 거기서 진행하세요. Play 스토어의 프로필 사진 → **Play 프로텍트**에서 검사 상태를 볼 수 있습니다. [Google Play 프로텍트 안내](https://support.google.com/googleplay/answer/2812853?hl=ko) |

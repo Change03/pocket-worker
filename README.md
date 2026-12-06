@@ -19,7 +19,7 @@ Control from iPhone, Android, or PC — run native apps on a spare Android phone
 
 Choose one file. Both contain the same controls and both languages. If Pocket Worker is already paired, tap **Update**, open it once and use your existing Pickle link. When updating an English installation, the English APK remembers a later choice of Korean or System.
 
-Pocket Worker distributes its Android app through GitHub Releases. On the spare phone, sign in to GitHub with an account that can access this private repository. Open **Assets** on the release and tap the `.apk` you chose. The `-en.apk` file is the English edition. The release also includes `SHA256SUMS.txt` with a separate checksum for each APK. [Release files and checksums](https://github.com/Change03/pocket-worker/releases/tag/v0.1.0-beta.22)
+The APKs are available to everyone on GitHub Releases. Open the release in your spare phone’s browser, expand **Assets** and tap the `.apk` you chose. The `-en.apk` file is the English edition. The release also includes `SHA256SUMS.txt` with a separate checksum for each APK. [Release files and checksums](https://github.com/Change03/pocket-worker/releases/tag/v0.1.0-beta.22)
 
 [APK download or installation blocked](#install-help) · [Accessibility access denied](#access-help) · [Change the app language](#app-language)
 
@@ -33,7 +33,7 @@ To create your own relay, verify your Cloudflare account email, click the deploy
 
 [![Deploy to Cloudflare Workers](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/Change03/pocket-worker/tree/main/relay-server)
 
-The public deployment button requires a public source repository. While this repository is private, an authorized account can import it from GitHub in Cloudflare and set the root directory to `relay-server`. [Cloudflare deploy buttons](https://developers.cloudflare.com/workers/platform/deploy-buttons/)
+If you use Cloudflare’s manual GitHub import, select `Change03/pocket-worker` and set the root directory to `relay-server`. [Cloudflare deploy buttons](https://developers.cloudflare.com/workers/platform/deploy-buttons/)
 
 ### 2. Prepare the spare Android
 
@@ -59,7 +59,7 @@ Read the name at the top of the message. A GitHub download, an Android installer
 
 | What you see on the spare phone | What to do |
 | --- | --- |
-| GitHub asks you to sign in, shows **404**, or shows a list of files | Open the release in the browser where you are signed in to the authorized GitHub account. Under **Assets**, choose the standard or English APK. If the download already finished, open **Files / My Files → Downloads** and tap the APK. |
+| GitHub shows **404** or a list of files | Open **Releases** on the project’s GitHub page and select the release you want. Under **Assets**, choose the standard or English APK. If the download already finished, open **Files / My Files → Downloads** and tap the APK. |
 | Chrome reports a **dangerous** or **suspicious** download before the installer opens | Open **⋮ → Downloads** and read Chrome’s reason. Use the HTTPS link in this repository’s release. If Chrome offers a file check, wait for its result. If the official file is marked dangerous, share its filename and warning with the maintainer for review. [Chrome download warnings](https://support.google.com/chrome/answer/6261569?hl=en) |
 | Android says the browser or file manager cannot install unknown apps | Tap **Settings** in that prompt. Allow installation for the app that **opened the APK** (for example, Chrome or My Files), go back, then tap **Install** or **Update**. You can find that switch later by searching Settings for **Install unknown apps**, and turn it off again after installation. [Android installation help](https://support.google.com/pixelphone/answer/7391672?hl=en) |
 | **Google Play Protect** offers to scan the app | Choose the scan and wait for the verdict. If installation is offered after the scan, continue there. You can check Play Protect under your profile picture in Google Play. [Google Play Protect help](https://support.google.com/googleplay/answer/2812853?hl=en) |
