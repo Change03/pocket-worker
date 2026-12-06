@@ -1,6 +1,6 @@
 import { DAY, TERMINAL, UUID, check, fields, id, json, seal } from "./common.js";
 
-import { sessionRoute, submitAction } from "./direct-control.js";
+import { sessionRoute, submitAction, turnAvailable } from "./direct-control.js";
 
 const jobPath = /^\/jobs\/([^/]+)(?:\/(cancel|actions|approve|answer))?$/;
 export const prefix = "pwd1.";
@@ -116,7 +116,8 @@ export function delegateView(job,now) {
   if (job.checkLastAction && !TERMINAL.has(job.state)) view.check_last_action=true;
   if (job.directApp) view.directApp=job.directApp;
   if (job.controlScope==="phone") view.controlScope="phone";
-  if (job.state==="RUNNING" && job.directTurn && Date.parse(job.directTurn.expiresAt)>now) view.directTurn=job.directTurn;
+  if (job.deadline===null) view.persistentDirect=true;
+  if (job.state==="RUNNING" && turnAvailable(job.directTurn,now)) view.directTurn=job.directTurn;
   if (job.state==="PENDING_APPROVAL" && job.pending) {
     view.pendingApproval=job.reviewer==="delegate" ? job.pending : {button_label:job.pending.button_label||"",expiresAt:job.pending.expiresAt};
   }

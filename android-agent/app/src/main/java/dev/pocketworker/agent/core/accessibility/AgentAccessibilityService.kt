@@ -62,6 +62,7 @@ interface AgentDevice {
     fun approvalSummary(action: JSONObject, o: Observation): String?
     fun buttonLabel(action: JSONObject,o: Observation): String?
     suspend fun perform(action: JSONObject, o: Observation, approval: ApprovalBinding? = null)
+    fun canEnter(o: Observation): Boolean = false
     fun pointerAvailable(o: Observation): Boolean = false
     suspend fun preview(o: Observation, token: String): String? = null
     suspend fun resolvePointer(o: Observation, raw: JSONObject): JSONObject = throw ScreenChanged()
@@ -90,7 +91,8 @@ class AgentAccessibilityService : AccessibilityService(), AgentDevice {
     @Volatile internal var activeBodyWindow: Pair<String, Int>? = null
     internal var pointerCaptureAt = 0L
     internal var pointerFrame: AppPreview? = null
-    override fun pointerAvailable(o: Observation) = Build.VERSION.SDK_INT >= 33 && phoneOperator && o.pkg in targets && o.bodyImeAllowed && !o.body.optBoolean("truncated") && o.safeEditorChrome()
+    override fun canEnter(o: Observation) = phoneOperator && o.pkg in targets && enterOffered(o)
+    override fun pointerAvailable(o: Observation) = Build.VERSION.SDK_INT >= 33 && phoneOperator && o.pkg in targets && o.bodyImeAllowed && (!o.body.optBoolean("truncated") || o.body.optBoolean("previewChecked")) && o.safeEditorChrome()
     override suspend fun preview(o: Observation, token: String): String? {
         if (!pointerAvailable(o) || Build.VERSION.SDK_INT < 33) return null
         pointerFrame = null
@@ -101,7 +103,7 @@ class AgentAccessibilityService : AccessibilityService(), AgentDevice {
         return resolvePreviewPoint(o, raw)
     }
     private var composingIme = false
-    private fun enableComposerIme(enable: Boolean) {
+    internal fun enableComposerIme(enable: Boolean) {
         if (Build.VERSION.SDK_INT < 33 || composingIme == enable) return
         val info = serviceInfo ?: return
         val flag = AccessibilityServiceInfo.FLAG_INPUT_METHOD_EDITOR
@@ -188,6 +190,18 @@ class AgentAccessibilityService : AccessibilityService(), AgentDevice {
         while (SystemClock.elapsedRealtime() - lastEvent < 200 && SystemClock.elapsedRealtime() - start < 1800) delay(100)
     }
 
+    internal fun safePreviewWindow(root: AccessibilityNodeInfo, pkg: String): Boolean {
+        var remaining=2400
+        fun check(node: AccessibilityNodeInfo, depth: Int): Boolean {
+            if (--remaining<0 || depth>52 || node.packageName?.toString()!=pkg) return false
+            if (!node.isVisibleToUser) return true
+            val text=listOfNotNull(node.text,node.contentDescription,node.hintText,node.viewIdResourceName,node.paneTitle).joinToString(" ")
+            if (node.isPassword || protectedText.containsMatchIn(text) || privateControls.containsMatchIn(text) || hasProtectedEditorContext(text)) return false
+            return (0 until node.childCount).all { i -> node.getChild(i)?.let { check(it,depth+1) }==true }
+        }
+        return check(root,0)
+    }
+
     @Synchronized override fun observe(): Observation {
         unlocked()
         if (Build.VERSION.SDK_INT >= 33) clearCache()
@@ -235,7 +249,7 @@ class AgentAccessibilityService : AccessibilityService(), AgentDevice {
             val rect = Rect().also(n::getBoundsInScreen)
             val input = n.isInputField()
             if (!rect.isEmpty && (label.isNotBlank() || desc.isNotBlank() || n.isClickable || input || n.isScrollable ||
-                    directPhone && (n.isEditorSurface() || rid.isNotEmpty() && n.isFocusable))) {
+                    directPhone && (n.isEditorSurface() || n.isPlaybackSurface() || rid.isNotEmpty() && n.isFocusable))) {
                 val item = JSONObject().put("id", path).put("bounds", JSONArray(listOf(rect.left, rect.top, rect.right, rect.bottom)))
                 if (label.isNotBlank()) item.put("text", label)
                 if (desc.isNotBlank()) item.put("description", desc)
@@ -258,12 +272,13 @@ class AgentAccessibilityService : AccessibilityService(), AgentDevice {
         walk(root, "r", 0, null)
         body.put("package", pkg).put("window", root.windowId).put("nodes", nodes).put("truncated", truncated)
             .put("screenBounds", JSONArray(listOf(screen.left, screen.top, screen.right, screen.bottom)))
+        if (directPhone && truncated && Build.VERSION.SDK_INT>=33 && safePreviewWindow(root,pkg)) body.put("previewChecked",true)
         val fingerprint = hash(pkg + "|" + root.windowId + "|" + screen.flattenToString() + "|" + panes + "|" + nodes + "|" + order)
         return Observation(observationId, pkg, root.windowId, body, fingerprint, byId, rows, panes, order,directPhone).also { observed ->
             if (directPhone) {
                 observed.previousCursorBody = previousBody?.takeIf { it.title.windowId == root.windowId && it.title.packageName?.toString() == pkg }
                 lastCursorBody = observed.cursorBody
-                enableComposerIme(activeBodyWindow == (pkg to root.windowId) || lastCursorBody != null || observed.bodyAnchor != null)
+                enableComposerIme(activeBodyWindow == (pkg to root.windowId) || lastCursorBody != null || observed.bodyAnchor != null || observed.focusedEditor?.isInputField()==true)
             }
         }
     }
@@ -278,6 +293,10 @@ class AgentAccessibilityService : AccessibilityService(), AgentDevice {
 
     override fun approvalSummary(action: JSONObject, o: Observation): String? {
         val type = action.getString("type")
+        if (type in setOf("TYPE_AT_POINT","TAP_MEDIA","ENTER")) {
+            if (!phoneOperator || o.pkg !in targets || o.operatorNeedsOwner(action,null) || type=="ENTER" && !canEnter(o)) throw ScreenChanged()
+            return null
+        }
         if (type == "FOCUS_FIELD") return approvalSummary(JSONObject(action.toString()).put("type","TYPE").put("text",""),o)
         if (type == "TYPE_BODY" || type == "FOCUS_BODY") {
             if (!phoneOperator || o.cursorBody == null || o.operatorNeedsOwner(action, null)) throw ScreenChanged()
@@ -486,6 +505,19 @@ class AgentAccessibilityService : AccessibilityService(), AgentDevice {
                     !fresh.clearPoint(id,point.x,point.y) || !bodyPointVisible(fresh.window,point) || approvalSummary(live,fresh)!=null) changed()
                 gesture(Path().apply { moveTo(point.x.toFloat(),point.y.toFloat()) },75)
             }
+            "TAP_MEDIA" -> {
+                if (Build.VERSION.SDK_INT<33 || !pointerAvailable(currentView)) changed()
+                val point=checkedPreviewPoint(currentView,live)
+                val latest=observe()
+                if (latest.pkg!=currentView.pkg || latest.window!=currentView.window || latest.operatorNeedsOwner(live,null) ||
+                    latest.mediaAt(point)!=live.getString("nodeId") || !bodyPointVisible(latest.window,point)) changed()
+                gesture(Path().apply { moveTo(point.x.toFloat(),point.y.toFloat()) },75)
+            }
+            "ENTER" -> sendEditorEnter(currentView)
+            "TYPE_AT_POINT" -> {
+                if (Build.VERSION.SDK_INT < 33 || !pointerAvailable(currentView)) changed()
+                typeAtPoint(currentView,live)
+            }
             "FOCUS_BODY", "TYPE_BODY" -> {
                 if (!phoneOperator || Build.VERSION.SDK_INT < 33 || !currentView.sameCursorComposer(o, true)) changed()
                 if (type == "FOCUS_BODY") {
@@ -636,7 +668,7 @@ class AgentAccessibilityService : AccessibilityService(), AgentDevice {
         return point
     }
 
-    private suspend fun gesture(path: Path, duration: Long) = suspendCancellableCoroutine<Unit> { c ->
+    internal suspend fun gesture(path: Path, duration: Long) = suspendCancellableCoroutine<Unit> { c ->
         val gesture = GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(path, 0, duration)).build()
         if (!dispatchGesture(gesture, object : GestureResultCallback() {
             override fun onCompleted(g: GestureDescription?) { if (c.isActive) c.resume(Unit) }
@@ -645,7 +677,7 @@ class AgentAccessibilityService : AccessibilityService(), AgentDevice {
     }
 
     @androidx.annotation.RequiresApi(30)
-    internal suspend fun captureAppWindow(windowId: Int): Bitmap? =
+    internal suspend fun captureAppWindow(windowId: Int, wholeDisplay: Boolean = false): Bitmap? =
         suspendCancellableCoroutine<Bitmap?> { c ->
             val callback = object : TakeScreenshotCallback {
                 override fun onSuccess(s: ScreenshotResult) {
@@ -661,7 +693,7 @@ class AgentAccessibilityService : AccessibilityService(), AgentDevice {
                     else c.resume(null)
                 }
             }
-            if (Build.VERSION.SDK_INT >= 34) takeScreenshotOfWindow(windowId, mainExecutor, callback)
+            if (Build.VERSION.SDK_INT >= 34 && !wholeDisplay) takeScreenshotOfWindow(windowId, mainExecutor, callback)
             else takeScreenshot(Display.DEFAULT_DISPLAY, mainExecutor, callback)
         }
 

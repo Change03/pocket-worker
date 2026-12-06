@@ -13,6 +13,7 @@ import dev.pocketworker.agent.core.agent.AgentEngine
 import dev.pocketworker.agent.core.llm.LLMProvider
 import dev.pocketworker.agent.ui.MainActivity
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
@@ -568,7 +569,7 @@ class DynamicScreenTest {
                 val fresh = service.observe()
                 assertNotNull(service.preview(fresh,UUID.randomUUID().toString()))
                 val crop = requireNotNull(service.pointerFrame).area
-                assertTrue("The keyboard must crop the original app picture",crop.top == initialArea.top && crop.bottom < initialArea.bottom)
+                assertEquals("The keyboard must preserve the original full-display coordinates",initialArea,crop)
             }
             show("inspect-rich")
             val prior = if (layout.endsWith("-empty")) "" else "기존 글 "
@@ -751,6 +752,130 @@ class DynamicScreenTest {
         show("inspect-rich")
         awaitScreen(service,"one insertion after visual inspection"){ body->entries(body).any { it.optString("text")=="성공 | 기존 글 "+value } }
         android.util.Log.i("PocketWorkerFixture","Verified one body submission and visual inspection in the same direct session")
+    }
+
+    @Test fun fullPreviewKeepsAnAnimatedControlAndRejectsAReplacedControl() = fixture { service,show ->
+        service.selectPhoneApps(job,true)
+        val view=service.observe()
+        val id=click(view.body).getString("nodeId")
+        val rect=view.nodes.getValue(id).screenBounds()
+        val token=UUID.randomUUID().toString()
+        val frame=requireNotNull(service.preview(view,token))
+        val area=requireNotNull(service.pointerFrame).area
+        val bounds=android.graphics.Point()
+        @Suppress("DEPRECATION")
+        test.targetContext.getSystemService(android.hardware.display.DisplayManager::class.java).getDisplay(android.view.Display.DEFAULT_DISPLAY).getRealSize(bounds)
+        assertEquals(android.graphics.Rect(0,0,bounds.x,bounds.y),area)
+        val bytes=android.util.Base64.decode(frame,android.util.Base64.NO_WRAP)
+        val picture=android.graphics.BitmapFactory.decodeByteArray(bytes,0,bytes.size)
+        try { assertTrue(kotlin.math.abs(picture.width*bounds.y-picture.height*bounds.x)<=maxOf(bounds.x,bounds.y)) } finally { picture.recycle() }
+        val point=JSONObject().put("type","POINTER_TAP").put("previewId",token)
+            .put("x",rect.centerX()*9999/(area.width()-1)).put("y",rect.centerY()*9999/(area.height()-1))
+        show("repaint-search")
+        assertEquals("CLICK",service.resolvePointer(view,point).getString("type"))
+        show("popup")
+        assertTrue(runCatching { service.resolvePointer(view,point) }.exceptionOrNull() is ManualAction)
+        show("uncover")
+        show("video-surface")
+        val player=awaitScreen(service,"video surface"){ b->entries(b).any { it.optString("description")=="Video player" } }
+        val media=player.nodes.values.single { it.contentDescription=="Video player" }.screenBounds()
+        val videoToken=UUID.randomUUID().toString()
+        assertNotNull(service.preview(player,videoToken))
+        val videoPoint=JSONObject().put("type","POINTER_TAP").put("previewId",videoToken)
+            .put("x",media.centerX()*9999/(area.width()-1)).put("y",media.centerY()*9999/(area.height()-1))
+        show("next-video-frame")
+        val tap=service.resolvePointer(player,videoPoint)
+        assertEquals("TAP_MEDIA",tap.getString("type"))
+        service.perform(tap,player)
+        awaitScreen(service,"tap on repainted video"){ b->entries(b).any { it.optString("text")=="Playback touched" } }
+    }
+
+    @Test fun pickedOpaqueParagraphNeedsNoTitleAndGoUsesTheFocusedEditor() = fixture { service,show ->
+        service.selectPhoneApps(job,true)
+        show("location-bar")
+        val location=withTimeout(6000) {
+            var view=service.observe()
+            while (!service.canEnter(view)) { delay(100);view=service.observe() }
+            view
+        }
+        val field=location.nodes.entries.single { it.value.isFocused && it.value.isEditable }.key
+        service.perform(JSONObject().put("type","TYPE").put("nodeId",field).put("text","https://example.org"),location)
+        service.perform(JSONObject().put("type","ENTER"),service.observe())
+        awaitScreen(service,"IME_ACTION_GO on URL"){ b->entries(b).any { it.optString("text")=="Navigated 2 https://example.org" } }
+        show("generic-body")
+        val view=awaitScreen(service,"untitled editor"){ b->entries(b).any { it.optString("text").startsWith("Rich editor ready") } }
+        assertNull(view.cursorBody)
+        val point=pickParagraph(service,view,"Selected once").put("type","TYPE_AT_POINT")
+        service.perform(service.resolvePointer(view,point),view)
+        show("inspect-rich")
+        awaitScreen(service,"only the selected paragraph changed"){ b->entries(b).any { it.optString("text").contains("Selected once") && it.optString("text").endsWith("기존 문단") } }
+    }
+
+    @Test fun installedChromeNavigatesToALocalPageWithTheEditorAction() = fixture { service,_ ->
+        assumeTrue(InstrumentationRegistry.getArguments().getString("pocketWorkerChrome")=="true")
+        val chrome="com.android.chrome"
+        assumeTrue(chrome in service.selectPhoneApps(job,true))
+        val automation=test.getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)
+        fun shell(command:String) = ParcelFileDescriptor.AutoCloseInputStream(automation.executeShellCommand(command)).use { it.readBytes().decodeToString() }
+        val opened=shell("am start -W -a android.intent.action.VIEW -d http://127.0.0.1:8089/initial -p com.android.chrome")
+        assertTrue("Chrome launch failed: "+opened,opened.contains("Status: ok"))
+        suspend fun chromeView(testView:(Observation)->Boolean) = withTimeoutOrNull(14000) {
+            var view=service.observe()
+            while (view.pkg!=chrome || !testView(view)) { delay(120);view=service.observe() }
+            view
+        }
+        fun location(o:Observation)=o.nodes.entries.firstOrNull { it.value.viewIdResourceName?.substringAfterLast('/') in setOf("url_bar","search_box_text","search_box") }
+        val page=chromeView { location(it)!=null } ?: throw AssertionError("Chrome needs an initialized guest tab before this test")
+        val point=location(page)!!.value.screenBounds()
+        shell("input tap "+point.centerX()+" "+point.centerY())
+        val editing=requireNotNull(chromeView { service.canEnter(it) && it.nodes.values.any { n->n.isFocused && n.isInputField() } }) { "Chrome did not offer a navigation action" }
+        val field=editing.nodes.entries.single { it.value.isFocused && it.value.isInputField() }.key
+        java.net.ServerSocket(0,4,java.net.InetAddress.getByName("127.0.0.1")).use { server ->
+            server.soTimeout=12000
+            val address="http://127.0.0.1:"+server.localPort+"/editor-go"
+            service.perform(JSONObject().put("type","TYPE").put("nodeId",field).put("text",address),editing)
+            service.perform(JSONObject().put("type","ENTER"),service.observe())
+            val request=kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                server.accept().use { client ->
+                    client.soTimeout=5000
+                    val first=client.getInputStream().bufferedReader().readLine()
+                    client.getOutputStream().write("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nOK".toByteArray())
+                    first
+                }
+            }
+            assertEquals("GET /editor-go HTTP/1.1",request)
+        }
+    }
+
+    @Test fun persistentOperatorWaitsAndContinuesUntilStopped() = fixture { service, _ ->
+        val idle = InstrumentationRegistry.getArguments().getString("pocketWorkerIdleMillis")?.toLong() ?: 0L
+        val command = JSONObject().put("type","RESUME_DIRECT").put("commandId",job).put("controlScope","phone")
+            .put("operator",true).put("directSession",true).put("persistentDirect",true).put("deadline",JSONObject.NULL)
+            .put("goal","Direct control").put("step",20).put("seq",64)
+        val turns = kotlinx.coroutines.channels.Channel<JSONObject>(4)
+        val states = mutableListOf<String>()
+        lateinit var engine: AgentEngine
+        engine = AgentEngine(SecureStore(test.targetContext),command,{ raw ->
+            val frame = JSONObject(raw)
+            assertEquals(job,frame.getString("commandId"))
+            states += frame.getString("state")
+            engine.receive(JSONObject().put("type","ACK").put("seq",frame.getInt("seq")))
+            if (frame.has("directTurn")) turns.trySend(frame).getOrThrow()
+            true
+        },{}, { service })
+        withTimeout(idle + 30000) {
+            val running = launch { engine.run() }
+            val first = turns.receive()
+            assertEquals(21,first.getInt("step"))
+            delay(idle)
+            engine.receive(JSONObject().put("type","DIRECT_ACTION").put("turnId",first.getJSONObject("directTurn").getString("turnId"))
+                .put("action",JSONObject().put("type","DONE").put("result","Draft ready")))
+            assertEquals(22,turns.receive().getInt("step"))
+            engine.receive(JSONObject().put("type","CANCEL"))
+            running.join()
+        }
+        assertEquals("CANCELLED",states.last())
+        assertFalse(states.contains("DONE"))
     }
 
     @Test fun resumedDirectSessionReadsANewScreenWithoutReplayingText() = fixture { service, show ->

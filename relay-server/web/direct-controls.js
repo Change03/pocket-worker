@@ -17,9 +17,9 @@ export function directControls(send,serverNow,readPreview) {
   return function render(job,app,busy,phone) {
     locked=busy;
     panel.hidden=!app && !phone;document.getElementById("shared-app").textContent=phone?text("Spare phone","공기계"):app||"";
-    const turn=job?.state==="RUNNING" && job.directTurn && Date.parse(job.directTurn.expiresAt)>serverNow()?job.directTurn:null;
+    const turn=job?.state==="RUNNING" && job.directTurn && (job.directTurn.expiresAt===null || Date.parse(job.directTurn.expiresAt)>serverNow())?job.directTurn:null;
     if (pendingBody && (job?.commandId!==pendingBody.job || !["RUNNING","DEVICE_LOCKED"].includes(job.state) || job.check_last_action ||
-      turn && (!turn.bodyInput || turn.currentApp!==pendingBody.app || turn.turnId!==pendingBody.turn &&
+      turn && (!(turn.bodyInput || turn.pointText) || turn.currentApp!==pendingBody.app || turn.turnId!==pendingBody.turn &&
         turn.retryBodyTurnId!==pendingBody.turn && turn.replacesTurnId!==pendingBody.turn))) pendingBody=null;
     if (turn && pendingBody) pendingBody.turn=turn.turnId;
     let hint=text("Open direct control to see the phone screen.","직접 제어를 열면 공기계 화면이 표시돼요.");
@@ -36,7 +36,8 @@ export function directControls(send,serverNow,readPreview) {
       if (turn) {
         const act=action=>send(job.commandId,turn.turnId,action);
         if(turn.inApp) {
-          let selectedPoint=null, pickBody=Boolean(turn.retryBodyTurnId), needsPoint=false, bodyHint=null, submitBody=null;
+          const bodyInput=turn.bodyInput || turn.pointText;
+          let selectedPoint=null, pickBody=Boolean(turn.retryBodyTurnId), needsPoint=Boolean(turn.pointText), bodyHint=null, submitBody=null;
           if(turn.pointer && readPreview) {
             const box=group(text("Tap the phone screen","화면에서 직접 누르기"));
             const hint=document.createElement("p"), img=document.createElement("img");
@@ -65,21 +66,25 @@ export function directControls(send,serverNow,readPreview) {
                 const bytes=Uint8Array.from(atob(response.jpeg),c=>c.charCodeAt(0));
                 url=URL.createObjectURL(new Blob([bytes],{type:"image/jpeg"}));
                 preview=response.previewId;img.src=url;img.hidden=false;instructions();
-              }catch{if(current===generation)hint.textContent=text("The app picture is unavailable. Read the current screen and try again.","현재 앱 화면을 가져오지 못했어요. 화면을 다시 읽어 주세요.");}
+              }catch(error){
+                if(current===generation) hint.textContent=error?.code==="DELEGATE_RATE_LIMIT" || error?.code==="DELEGATE_DAILY_REQUESTS" ? error.message :
+                  error?.code==="PREVIEW_BUSY" ? text("Wait a moment, then open the picture again.","잠시 뒤 현재 공기계 화면 보기를 다시 누르세요.") :
+                  text("The app picture is unavailable. Read the current screen and try again.","현재 앱 화면을 가져오지 못했어요. 화면을 다시 읽어 주세요.");
+              }
               finally{fetching=false;}
             };
             button(text("View current phone screen","현재 공기계 화면 보기"),load,box);
-            if(turn.bodyInput)button(text("Choose post body position","본문 위치 선택"),()=>{pickBody=true;needsPoint=true;instructions();if(!preview)load();},box);
-            button(text("Tap an app control","화면 항목 누르기"),()=>{pickBody=false;needsPoint=false;selectedPoint=null;mark.hidden=true;if(submitHere)submitHere.hidden=true;instructions();if(!preview)load();},box);
+            if(bodyInput)button(text("Choose post body position","본문 위치 선택"),()=>{pickBody=true;needsPoint=true;instructions();if(!preview)load();},box);
+            button(text("Tap an app control","화면 항목 누르기"),()=>{pickBody=false;needsPoint=Boolean(turn.pointText);selectedPoint=null;mark.hidden=true;if(submitHere)submitHere.hidden=true;instructions();if(!preview)load();},box);
             img.hidden=true;img.draggable=false;picture.append(img,mark);box.append(picture);
-            if(turn.bodyInput){submitHere=button(text("Type body at selected position","선택한 위치에 본문 입력"),()=>submitBody?.(),box);submitHere.hidden=true;}
+            if(bodyInput){submitHere=button(text("Type body at selected position","선택한 위치에 본문 입력"),()=>submitBody?.(),box);submitHere.hidden=true;}
             img.onclick=e=>{
               if(!preview||document.hidden||locked||rendered!==key)return;
               const rect=img.getBoundingClientRect();
               if(!rect.width||!rect.height)return;
               const unit=n=>Math.min(9999,Math.max(0,Math.floor(n*10000)));
               const point={previewId:preview,x:unit((e.clientX-rect.left)/rect.width),y:unit((e.clientY-rect.top)/rect.height)};
-              if(pickBody && turn.bodyInput){
+              if(pickBody && bodyInput){
                 needsPoint=true;selectedPoint=point;mark.style.left=(point.x/99.99)+"%";mark.style.top=(point.y/99.99)+"%";mark.hidden=false;submitHere.hidden=false;
                 hint.textContent=text("Body position selected. Type body at selected position will send your text to this line.","본문 위치를 선택했어요. ‘선택한 위치에 본문 입력’을 누르면 표시한 줄에 글을 보냅니다.");
                 if(bodyHint)bodyHint.textContent=hint.textContent;
@@ -104,24 +109,25 @@ export function directControls(send,serverNow,readPreview) {
             const box=group(text("Enter text on phone","텍스트 입력")),input=entry(c.label,box,2000);
             button(text("Type in "+c.label,c.label+" 입력"),()=>{if(input.value.trim())act({type:"TYPE",nodeId:c.id,text:input.value});},box);
           }
-          if(turn.bodyInput) {
+          if(bodyInput) {
             const box=group(text("Enter text on phone","텍스트 입력"));
             const input=entry(text("Post body","본문"),box,2000);
             input.rows=4;
             if(pendingBody) input.value=pendingBody.text;
             input.oninput=()=>{pendingBody=input.value?{job:job.commandId,turn:turn.turnId,app:turn.currentApp,text:input.value}:null;};
             const hint=document.createElement("p");
-            hint.textContent=(turn.retryBodyTurnId || turn.inspectBodyTurnId) && job.display_status ? job.display_status : text("Pocket Worker focuses the body and types at its cursor.","공기계가 본문에 커서를 놓고 그 위치에 입력해요.");
+            hint.textContent=(turn.retryBodyTurnId || turn.inspectBodyTurnId) && job.display_status ? job.display_status : turn.pointText ? text("Choose the body line in the phone picture, then send your text.","공기계 그림에서 본문 줄을 선택한 뒤 입력하세요.") : text("Pocket Worker focuses the body and types at its cursor.","공기계가 본문에 커서를 놓고 그 위치에 입력해요.");
             bodyHint=hint;box.append(hint);
             submitBody=()=>{
               if(locked)return;
               if(!input.value.trim()){input.focus();return;}
               if(needsPoint && !selectedPoint){hint.textContent=text("Choose the body line in the current picture.","현재 화면에서 본문을 넣을 줄을 선택하세요.");return;}
               pendingBody={job:job.commandId,turn:turn.turnId,app:turn.currentApp,text:input.value};
-              act({type:"TYPE_BODY",text:input.value,...(selectedPoint||{})});
+              act({type:turn.pointText?"TYPE_AT_POINT":"TYPE_BODY",text:input.value,...(selectedPoint||{})});
             };
             button(text("Type in post body","본문 입력"),submitBody,box);
           }
+          if(turn.enterKey)button(text("Send Enter / Go / Search","Enter · 이동 · 검색 보내기"),()=>act({type:"ENTER"}));
           const nav=group(text("Navigate","화면 이동"));
           for(const dir of ["UP","DOWN","LEFT","RIGHT"])button(text("Scroll "+dir.toLowerCase(),({UP:"위",DOWN:"아래",LEFT:"왼쪽",RIGHT:"오른쪽"})[dir]+"로 스크롤"),()=>act({type:"SCROLL",dir}),nav);
           button(text("Go back","뒤로"),()=>act({type:"BACK"}),nav);
@@ -134,7 +140,7 @@ export function directControls(send,serverNow,readPreview) {
           button(text("Open app","앱 열기"),()=>{if(input.value.trim())act({type:"OPEN_APP",name:input.value.trim()});},box);
         }
         button(text("Read phone screen again","현재 화면 다시 읽기"),()=>act({type:"REFRESH"}));
-        button(text("Finish direct control","직접 제어 완료"),()=>act({type:"DONE",result:text("Direct control finished.","직접 제어를 마쳤어요.")}));
+        button(job.persistentDirect?text("Mark task complete","현재 작업 완료"):text("Finish direct control","직접 제어 완료"),()=>act({type:"DONE",result:job.persistentDirect?text("Task complete.","현재 작업을 마쳤어요."):text("Direct control finished.","직접 제어를 마쳤어요.")}));
       }
     }
     for(const element of controls.querySelectorAll("button, textarea"))element.disabled=busy;

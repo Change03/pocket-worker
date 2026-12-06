@@ -177,7 +177,7 @@
     <string name="standby">번인 방지 대기 화면</string>
     <string name="exit_standby">조작 화면으로 돌아가기</string>
     <string name="standby_title">공기계 대기 중</string>
-    <string name="worker_step">AI 실행 중 · %1$d/20단계</string>
+    <string name="worker_step">AI 실행 중 · %1$d단계</string>
     <string name="timeline_step">%1$d단계 · %2$s · %3$s</string>
     <string name="detected_button">감지한 버튼 · %1$s</string>
     <string name="action_target">화면 동작</string>
@@ -387,4 +387,5 @@
     <string name="inspect_sent_body">본문을 한 번 보냈어요. ‘현재 공기계 화면 보기’에서 초안을 확인한 뒤 이어가세요.</string>
     <string name="selected_other_field">다른 입력칸에 커서가 있어 본문을 보내지 않았어요. 현재 공기계 화면에서 글을 넣으려는 문단을 확인해 주세요.</string>
     <string name="selected_same_buffer">제목과 선택한 줄에서 키보드가 같은 내용을 돌려줘 글을 보내지 않았어요. 현재 공기계 화면에서 본문 편집이 열렸는지 확인해 주세요.</string>
+    <string name="direct_enter">현재 입력칸에 이동·검색 또는 Enter 키를 보냈어요.</string>
 </resources>

@@ -69,7 +69,11 @@ class WorkerForegroundService : Service() {
         if (intent?.action == "STOP") {
             val store = SecureStore(this)
             store.put("worker.pausedFor", RelayApi(store).pairedDeviceId())
-            currentEngine?.stopFromWorker()
+            val engine = currentEngine
+            if (engine != null) engine.stopFromWorker() else {
+                val lastId = JSONObject(store.get("relay.ledger","{}")).optString("id")
+                if (lastId.isNotBlank()) store.put("relay.localStop",lastId)
+            }
             stopSelf()
             return START_NOT_STICKY
         }
@@ -89,7 +93,7 @@ class WorkerForegroundService : Service() {
                         currentEngine = engine
                         val lock = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"PocketWorker:job")
                         try {
-                            lock.acquire(15 * 60_000L)
+                            if (engine.persistentDirect) lock.acquire() else lock.acquire(15 * 60_000L)
                             engine.run()
                         } catch (e: CancellationException) { throw e }
                         catch (e: Exception) { log(e.message?.take(120) ?: tr(R.string.job_end)) }

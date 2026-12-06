@@ -414,7 +414,7 @@ components:
         step:
           type: integer
           minimum: 0
-          maximum: 20
+          description: Model jobs have up to 20 steps. A persistent direct session counts until stopped.
         summary:
           type: string
           maxLength: 1000

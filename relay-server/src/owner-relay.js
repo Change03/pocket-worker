@@ -41,7 +41,9 @@ function status(job, now) {
 function due(job) {
   if (TERMINAL.has(job.state)) return job.updated + DAY;
   const expires = job.pending?.expiresAt || job.control?.expiresAt || job.directTurn?.expiresAt;
-  return Math.min(job.deadline, expires ? Date.parse(expires) : Infinity);
+  if (expires) return Math.min(job.deadline ?? Infinity, Date.parse(expires));
+  if (job.state === "CANCEL_REQUESTED" && job.deadline === null) return job.updated + 30_000;
+  return job.deadline ?? 0;
 }
 
 export class OwnerRelay extends DurableObject {
@@ -68,6 +70,7 @@ export class OwnerRelay extends DurableObject {
   one(query, ...args) { return this.sql.exec(query, ...args).toArray()[0]; }
 
   async ensureAlarm(time) {
+    if (!time) return;
     const current = await this.ctx.storage.getAlarm();
     if (current === null || time < current) await this.meter.setAlarm(time);
   }
@@ -98,7 +101,7 @@ export class OwnerRelay extends DurableObject {
   expire(row, now) {
     if (!row) return null;
     const job = JSON.parse(row.data);
-    if (row.due > now) return job;
+    if (row.due === 0 || row.due > now) return job;
     if (!row.active || row.due + DAY <= now) {
       this.sql.exec("DELETE FROM jobs WHERE id=?", job.id);
       return null;
@@ -110,7 +113,9 @@ export class OwnerRelay extends DurableObject {
       job.recovery ? phrase(job,"The spare phone did not reconnect before the session expired.","작업 기한 안에 공기계가 다시 연결되지 않았어요.") :
       phrase(job,"The job or approval expired.","작업 또는 응답 기한이 지났습니다.");
     delete job.recovery;
-    transition(job, uncertain ? "OUTCOME_UNKNOWN" : "EXPIRED", message, row.due);
+    const stopping = job.state === "CANCEL_REQUESTED";
+    transition(job, (uncertain || stopping && job.directInFlight) ? "OUTCOME_UNKNOWN" : stopping ? "CANCELLED" : "EXPIRED",
+      stopping ? phrase(job,"Direct control stopped.","직접 제어를 중지했어요.") : message, row.due);
     this.write(job);
     this.notifyControllers(job);
     if (waitingForApproval || isDirect(job)) {
@@ -123,10 +128,10 @@ export class OwnerRelay extends DurableObject {
   async alarm() {
     await this.ctx.blockConcurrencyWhile(() => this.meter.event("alarm_invocations", async () => {
       const now = Date.now();
-      const batch = this.sql.exec("SELECT * FROM jobs WHERE due<=? ORDER BY due LIMIT 64", now).toArray();
+      const batch = this.sql.exec("SELECT * FROM jobs WHERE due>0 AND due<=? ORDER BY due LIMIT 64", now).toArray();
       for (const row of batch) this.expire(row, now);
       this.sql.exec("DELETE FROM delegates WHERE expires IS NOT NULL AND expires<=?",now);
-      const next = this.one("SELECT MIN(t) AS due FROM (SELECT MIN(due) AS t FROM jobs UNION ALL SELECT MIN(expires) AS t FROM delegates)");
+      const next = this.one("SELECT MIN(t) AS due FROM (SELECT MIN(due) AS t FROM jobs WHERE due>0 UNION ALL SELECT MIN(expires) AS t FROM delegates)");
       if (next?.due != null) await this.ensureAlarm(Math.max(now + 1000, next.due));
     }));
   }
@@ -151,16 +156,21 @@ export class OwnerRelay extends DurableObject {
       if (job.controlScope==="phone") message.controlScope="phone";
       if (job.operator) {message.operator=true;message.supportsBodyRetry=true;message.supportsPointer=true;message.supportsBodyInspection=true;}
       if (job.directSession) message.directSession=true;
+      if (job.operator && ws.deserializeAttachment()?.editorTools) message.supportsEditorTools=true;
       if (!job.delegateId && !isDirect(job) && ws.deserializeAttachment()?.phoneControl) message.appSelection="automatic";
     }
     if (!message && initial) message = { type: "RESUME", state: job.state };
     if (message) {
-      try { ws.send(JSON.stringify({ ...message, commandId: job.id, seq: job.seq, step: job.step, deadline: iso(job.deadline) })); }
+      if (job.deadline === null) {
+        if (!ws.deserializeAttachment()?.persistentDirect) return;
+        message={...message, persistentDirect:true, directSession:true, controlScope:"phone", operator:true};
+      }
+      try { ws.send(JSON.stringify({ ...message, commandId: job.id, seq: job.seq, step: job.step, deadline: job.deadline === null ? null : iso(job.deadline) })); }
       catch { ws.close(1011, "delivery interrupted"); }
     }
   }
 
-  disconnectDirect(job,now,resumeSupported) {
+  async disconnectDirect(job,now,resumeSupported) {
     if (job.canResume && resumeSupported && ["QUEUED","RUNNING","DEVICE_LOCKED"].includes(job.state) && !job.control && !job.pending) {
       if (job.recovery) return;
       job.recovery={turnId:job.directTurn?.turnId || null};
@@ -179,17 +189,16 @@ export class OwnerRelay extends DurableObject {
       transition(job,state,state==="OUTCOME_UNKNOWN" ? phrase(job,"Direct control ended. Check the last action on the phone.","직접 제어가 끝났어요. 마지막 입력이나 클릭 결과를 공기계에서 확인하세요.") : stopping ? phrase(job,"Direct control stopped.","직접 제어를 중지했어요.") :
         phrase(job,"Direct control ended when the worker disconnected.","공기계 연결이 끊겨 직접 조작을 종료했습니다."),now);
     }
-    this.write(job);
-    this.notifyControllers(job);
+    await this.save(job);
   }
 
-  attach(device, generation, exp, direct, phoneControl, operator, resumeDirect) {
+  async attach(device, generation, exp, direct, phoneControl, operator, resumeDirect, persistent, editorTools) {
     check(this.one("SELECT id FROM devices WHERE id=? AND generation=?", device, generation), 403, "DEVICE_REVOKED");
     const previous = this.ctx.getWebSockets(device);
     const [client, server] = Object.values(new WebSocketPair());
     this.ctx.acceptWebSocket(server, [device]);
     server.serializeAttachment({device,generation,exp,direct,phoneControl:direct && phoneControl,operator:direct && phoneControl && operator,
-      resumeDirect:direct && resumeDirect,lastActive:Date.now()});
+      resumeDirect:direct && resumeDirect,persistentDirect:direct && phoneControl && operator && resumeDirect && persistent,editorTools,lastActive:Date.now()});
     for (const old of previous) old.close(4001, "session replaced");
     const now=Date.now();
     const job=this.expire(this.one("SELECT * FROM jobs WHERE active=1 AND device=?",device),now);
@@ -198,8 +207,17 @@ export class OwnerRelay extends DurableObject {
         if (!direct || job.controlScope==="phone" && !phoneControl || job.operator && !operator) {
           job.pending=job.control=null;
           transition(job,"FAILED",phrase(job,"Update the worker for direct control.","직접 조작을 사용하려면 공기계 앱을 업데이트하세요."),now);
-          this.write(job);this.notifyControllers(job);
-        } else if (job.state!=="QUEUED") this.disconnectDirect(job,now,resumeDirect);
+          await this.save(job);
+        } else {
+          if (server.deserializeAttachment().persistentDirect && job.deadline !== null && job.operator && job.delegateId &&
+              this.one("SELECT id FROM delegates WHERE id=? AND reusable=1 AND phone_operator=1 AND expires IS NULL",job.delegateId)) {
+            job.started??=job.deadline-JOB_LIFETIME;
+            job.deadline=null;
+            if(job.state==="QUEUED")job.canResume=true;
+            this.write(job);
+          }
+          if (job.state!=="QUEUED") await this.disconnectDirect(job,now,job.deadline===null || resumeDirect);
+        }
       }
       if (!TERMINAL.has(job.state)) this.deliver(job,true);
     }
@@ -295,7 +313,8 @@ export class OwnerRelay extends DurableObject {
     if (delegate?.phone_operator===1 || personalDirect) check(worker.deserializeAttachment()?.operator===true,409,"UPDATE_WORKER_FOR_OPERATOR");
     const active = this.expire(this.one("SELECT * FROM jobs WHERE active=1 AND device=?", deviceId), now);
     check(!active || TERMINAL.has(active.state), 409, "DEVICE_BUSY");
-    const job = { id: crypto.randomUUID(), requestId, deviceId, goal, language, started:now, delegateId:delegate?.id ?? null, directApp:delegate?.direct_app ?? null, deadline:Math.min(now + JOB_LIFETIME,delegate?.expires ?? Infinity),
+    const persistentDirect=delegate?.reusable===1 && delegate.phone_operator===1 && delegate.expires===null && worker.deserializeAttachment()?.persistentDirect;
+    const job = { id: crypto.randomUUID(), requestId, deviceId, goal, language, started:now, delegateId:delegate?.id ?? null, directApp:delegate?.direct_app ?? null, deadline:persistentDirect ? null : Math.min(now + JOB_LIFETIME,delegate?.expires ?? Infinity),
       step: 0, seq: 0, history: [], decisions: [], pending: null, control: null };
     if (delegate?.direct_app && delegate.reviewer==="delegate") job.reviewer="delegate";
     if (delegate?.phone_scope===1 || personalDirect) job.controlScope="phone";
@@ -354,7 +373,7 @@ export class OwnerRelay extends DurableObject {
     if (!TERMINAL.has(job.state) && job.state !== "CANCEL_REQUESTED") {
       job.pending=null;job.control={type:"CANCEL"};
       transition(job,"CANCEL_REQUESTED",phrase(job,"Stop requested.","중지 요청"),now);
-      if (job.recovery && !this.socket(job.deviceId)) this.disconnectDirect(job,now,false);
+      if ((job.recovery || job.deadline===null) && !this.socket(job.deviceId)) await this.disconnectDirect(job,now,false);
       else { await this.save(job);this.deliver(job); }
     }
     return receipt(job);
@@ -403,7 +422,7 @@ export class OwnerRelay extends DurableObject {
           return json({ ok: true });
         }
         if (path === "/v1/controller/mirror" || path === "/v1/worker/mirror") return await attachMirror(this,request,path === "/v1/worker/mirror" ? "worker" : "viewer");
-        if (path === "/v1/worker/socket") return this.attach(request.headers.get("X-Device"), request.headers.get("X-Generation"), Number(request.headers.get("X-Expires")),request.headers.get("X-Pocket-Direct")==="1",request.headers.get("X-Pocket-Phone-Control")==="1",request.headers.get("X-Pocket-Operator")==="1",request.headers.get("X-Pocket-Resume")==="1");
+        if (path === "/v1/worker/socket") return await this.attach(request.headers.get("X-Device"), request.headers.get("X-Generation"), Number(request.headers.get("X-Expires")),request.headers.get("X-Pocket-Direct")==="1",request.headers.get("X-Pocket-Phone-Control")==="1",request.headers.get("X-Pocket-Operator")==="1",request.headers.get("X-Pocket-Resume")==="1",request.headers.get("X-Pocket-Persistent")==="1",request.headers.get("X-Pocket-Editor")==="1");
         if (path === "/status") {
           const worker = request.headers.get("X-Device");
           const device = worker || scoped;
@@ -517,9 +536,9 @@ export class OwnerRelay extends DurableObject {
         check(e.type === "REPORT", 400, "UNKNOWN_FRAME");
         const job = this.expire(this.one("SELECT * FROM jobs WHERE id=?", id(e.commandId)), now);
         check(job?.deviceId === peer.device, 404, "NOT_FOUND");
-        check(Number.isInteger(e.seq) && e.seq >= 1 && e.seq <= 64, 400, "INVALID_SEQUENCE");
+        check(Number.isSafeInteger(e.seq) && e.seq >= 1 && (job.deadline===null || e.seq <= 64), 400, "INVALID_SEQUENCE");
         if (e.seq === job.seq + 1 && !TERMINAL.has(job.state)) {
-          check(REPORT_STATES.includes(e.state) && Number.isInteger(e.step) && e.step >= job.step && e.step <= 20, 400, "INVALID_PROGRESS");
+          check(REPORT_STATES.includes(e.state) && Number.isSafeInteger(e.step) && e.step >= job.step && e.step <= (job.deadline===null ? job.step+1 : 20), 400, "INVALID_PROGRESS");
           const blocked = ["PENDING_APPROVAL", "PENDING_INPUT", "CANCEL_REQUESTED"].includes(job.state);
           check(!blocked || ["FAILED", "CANCELLED", "OUTCOME_UNKNOWN"].includes(e.state), 409, "HUMAN_RESPONSE_REQUIRED");
           const summary = string(e.summary, 1000);
@@ -542,7 +561,7 @@ export class OwnerRelay extends DurableObject {
             }
             const interaction = pending.approvalId || pending.questionId;
             check(!job.decisions.some(x => x.id === interaction), 409, "INTERACTION_REUSED");
-            pending.expiresAt = iso(Math.min(job.deadline, now + (pending.approvalId ? 180_000 : 300_000)));
+            pending.expiresAt = iso(Math.min(job.deadline ?? Infinity, now + (pending.approvalId ? 180_000 : 300_000)));
           } else check(e.pending === undefined, 400, "UNEXPECTED_PENDING");
           if (job.directSession && pending) {
             delete job.directInFlight;delete job.directTurn;
@@ -560,7 +579,7 @@ export class OwnerRelay extends DurableObject {
           delete job.directTurn;
           if (e.directTurn !== undefined) {
             check(isDirect(job) && peer.direct && (job.controlScope!=="phone" || peer.phoneControl) && (!job.operator || peer.operator) && e.state==="RUNNING" && (e.step>(job.directStep || 0) || job.recovery?.turnId && e.step===job.directStep),409,"DIRECT_TURN_UNAVAILABLE");
-            const turn=readTurn(e.directTurn,now,job.deadline,job.controlScope==="phone",job.operator===true);
+            const turn=readTurn(e.directTurn,now,job.deadline,job.controlScope==="phone",job.operator===true,peer.editorTools===true);
             check(job.lastDirect?.turnId!==turn.turnId && job.recovery?.turnId!==turn.turnId,409,"TURN_ALREADY_USED");
             if (turn.retryBodyTurnId) check(job.lastDirect?.bodyInput && turn.retryBodyTurnId===job.lastDirect.turnId,409,"INVALID_BODY_RETRY");
             if (turn.inspectBodyTurnId) {
@@ -588,13 +607,13 @@ export class OwnerRelay extends DurableObject {
     const pending = this.previews.get(peer?.device);
     if (pending?.ws === ws) pending.finish(json({code:"PREVIEW_UNAVAILABLE"},409));
     if (peer?.mirror) endMirror(this,ws);
-    else if (peer?.device) await this.ctx.blockConcurrencyWhile(() => this.meter.event(null, () => {
+    else if (peer?.device) await this.ctx.blockConcurrencyWhile(() => this.meter.event(null, async () => {
       if (!this.socket(peer.device)) {
         const now=Date.now();
         this.sql.exec("UPDATE devices SET last_active=? WHERE id=? AND generation=?",peer.lastActive || now,peer.device,peer.generation);
         if (peer.direct) {
           const job=this.expire(this.one("SELECT * FROM jobs WHERE active=1 AND device=?",peer.device),now);
-          if(isDirect(job) && !TERMINAL.has(job.state)) this.disconnectDirect(job,now,peer.resumeDirect);
+          if(isDirect(job) && !TERMINAL.has(job.state)) await this.disconnectDirect(job,now,job.deadline===null || peer.resumeDirect);
         }
       }
     }));

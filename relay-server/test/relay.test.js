@@ -679,6 +679,66 @@ test("local Wrangler relay", { timeout: 150000 }, async t => {
     await result(webAdmin("/delegates/"+limited.id,"DELETE"));await frames.return();
   });
 
+  await t.test("persistent phone control survives elapsed time and accepts only the current editor actions",async t=>{
+    const endpoint="/v1/direct-sessions";
+    const grant=await result(webAdmin("/delegates/link","POST",{deviceIds:[device],controlScope:"phone",operator:true}),201);
+    const url=base.replace("http:","ws:")+"/v1/worker/socket";
+    const oldHeaders={Authorization:"Bearer "+peer.access_token,"X-Pocket-Direct":"1","X-Pocket-Phone-Control":"1","X-Pocket-Operator":"1","X-Pocket-Resume":"1"};
+    const legacy=new WebSocket(url,{headers:oldHeaders}), oldFrames=on(legacy,"message",{signal:AbortSignal.timeout(25000)});
+    t.after(()=>legacy.terminate());await once(legacy,"open");
+    const open={deviceId:device,requestId:randomUUID(),language:"en"};
+    const job=await result(req(endpoint,grant.token,open),201), path=endpoint+"/"+job.commandId;
+    assert.ok(Date.parse(JSON.parse((await oldFrames.next()).value[0]).deadline)>Date.now());
+    const oldTurn={turnId:randomUUID(),currentApp:"Test browser",inApp:true,controls:[],text:[]};
+    legacy.send(JSON.stringify({type:"REPORT",commandId:job.commandId,seq:1,step:1,state:"RUNNING",summary:"Old screen",directTurn:oldTurn}));
+    assert.equal(JSON.parse((await oldFrames.next()).value[0]).type,"ACK");
+    const finite=await result(req(path,grant.token));assert.ok(Date.parse(finite.directTurn.expiresAt)>Date.now());
+    await oldFrames.return();
+    const w=new WebSocket(url,{headers:{...oldHeaders,"X-Pocket-Persistent":"1","X-Pocket-Editor":"1"}});
+    const frames=on(w,"message",{signal:AbortSignal.timeout(25000)});
+    t.after(()=>w.terminate());await once(w,"open");
+    const take=async type=>{const m=JSON.parse((await frames.next()).value[0]);assert.equal(m.type,type,m.code);return m;};
+    const cmd=await take("RESUME_DIRECT");
+    assert.equal(cmd.commandId,job.commandId);assert.equal(cmd.reuseStep,true);
+    assert.equal(cmd.deadline,null);assert.equal(cmd.persistentDirect,true);assert.equal(cmd.supportsEditorTools,true);
+    let turn;
+    for(let n=2;n<=65;n++){
+      turn={turnId:randomUUID(),currentApp:"Test browser",inApp:true,controls:[],text:[],pointer:true,pointText:true,enterKey:true};
+      w.send(JSON.stringify({type:"REPORT",commandId:job.commandId,seq:n,step:n,state:"RUNNING",summary:"Screen",directTurn:turn}));
+      assert.equal((await take("ACK")).seq,n);
+    }
+    const stored=await result(req("/_test/inspect?id="+job.commandId));
+    assert.equal(stored.active,1);assert.equal(stored.due,0);
+    assert.equal((await result(req("/_test/after-two-days?id="+job.commandId))).state,"RUNNING");
+    const view=await result(req(path,grant.token));
+    assert.equal(view.step,65);assert.equal(view.directTurn.expiresAt,null);assert.equal(view.directTurn.turnId,turn.turnId);
+    assert.equal(view.persistentDirect,true);
+    assert.equal((await result(req(endpoint,grant.token,{...open,requestId:randomUUID()}))).commandId,job.commandId);
+    assert.equal((await req(path+"/actions",grant.token,{turnId:turn.turnId,action:{type:"TYPE_AT_POINT",text:"Draft"}})).status,400);
+    assert.equal((await req(path+"/actions",grant.token,{turnId:turn.turnId,action:{type:"TYPE_AT_POINT",text:"Draft",previewId:randomUUID(),x:2500,y:4200}})).status,409);
+    const preview=req(path+"/preview",grant.token,{turnId:turn.turnId});
+    const frame=await take("PREVIEW_REQUEST");
+    w.send(JSON.stringify({type:"POINTER_FRAME",commandId:job.commandId,turnId:turn.turnId,requestId:frame.requestId,jpeg:"/9j/2Q=="}));
+    const picture=await result(preview);
+    const edit={turnId:turn.turnId,action:{type:"TYPE_AT_POINT",text:"Draft",previewId:picture.previewId,x:4000,y:4200}};
+    await result(req(path+"/actions",grant.token,edit),202);
+    assert.deepEqual((await take("DIRECT_ACTION")).action,edit.action);
+    await result(req(path+"/actions",grant.token,edit),202);
+    turn={...turn,turnId:randomUUID()};
+    w.send(JSON.stringify({type:"REPORT",commandId:job.commandId,seq:66,step:66,state:"RUNNING",summary:"Text entered",directTurn:turn}));
+    await take("ACK");
+    await result(req(path+"/actions",grant.token,{turnId:turn.turnId,action:{type:"ENTER"}}),202);
+    assert.equal((await take("DIRECT_ACTION")).action.type,"ENTER");
+    await result(webAdmin("/delegates/"+grant.id,"DELETE"));
+    assert.equal((await take("CANCEL")).commandId,job.commandId);
+    assert.equal((await req(path,grant.token)).status,401);
+    w.send(JSON.stringify({type:"REPORT",commandId:job.commandId,seq:67,step:66,state:"CANCELLED",summary:"Stopped"}));
+    await take("ACK");
+    assert.ok((await result(req("/_test/inspect?id="+job.commandId))).due>Date.now());
+    assert.equal((await result(req("/_test/after-two-days?id="+job.commandId))).state,null);
+    await frames.return();
+  });
+
   await t.test("a private Pickle link survives repeat copies and time, and stops on disconnect or unpairing",async t=>{
     const pair=await result(req("/device/pairings",null,{name:"Link fixture"}),201);
     await result(req("/controller/pairings/claim",token,{ticket:pair.ticket}));

@@ -19,6 +19,7 @@ public class DynamicNotebookActivity extends Activity {
     private Button search;
     private FrameLayout page;
     private Button cover;
+    private android.view.View media;
     private TextView publishLabel;
     private EditText draftTitle, draftBody, otherParagraph;
     private android.webkit.WebView webBody;
@@ -91,6 +92,36 @@ public class DynamicNotebookActivity extends Activity {
         super.onNewIntent(intent);
         String change = intent.getStringExtra("change");
         if ("web-body".equals(change) || "delayed-web-body".equals(change) || "opaque-body".equals(change) || "native-body".equals(change) || "refuse-body".equals(change)) showRichEditor(change);
+        if ("generic-body".equals(change)) {
+            showRichEditor("unlisted-two-paragraphs");
+            draftTitle.setVisibility(android.view.View.GONE);
+        }
+        if ("location-bar".equals(change)) {
+            EditText location = (EditText) content.getChildAt(1);
+            location.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_URI);
+            location.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_GO);
+            location.setOnEditorActionListener((v,action,event) -> {
+                status.setText("Navigated " + action + " " + v.getText());
+                return true;
+            });
+            location.requestFocus();
+            getSystemService(android.view.inputmethod.InputMethodManager.class).restartInput(location);
+        }
+        if ("video-surface".equals(change)) {
+            media=new android.view.View(this);
+            media.setContentDescription("Video player");
+            media.setAccessibilityDelegate(new android.view.View.AccessibilityDelegate(){
+                @Override public void onInitializeAccessibilityNodeInfo(android.view.View host,android.view.accessibility.AccessibilityNodeInfo node) {
+                    super.onInitializeAccessibilityNodeInfo(host,node);
+                    node.setClassName("android.view.SurfaceView");
+                }
+            });
+            media.setBackgroundColor(android.graphics.Color.BLUE);
+            media.setOnTouchListener((v,event)->{if(event.getAction()==android.view.MotionEvent.ACTION_UP)status.setText("Playback touched");return true;});
+            content.addView(media,1,new LinearLayout.LayoutParams(-1,200));
+        }
+        if ("next-video-frame".equals(change)) media.setBackgroundColor(android.graphics.Color.RED);
+        if ("repaint-search".equals(change)) search.setBackgroundColor(android.graphics.Color.MAGENTA);
         if (change != null && change.startsWith("unlisted-")) showRichEditor(change);
         if (("focus-unlisted".equals(change) || "focus-proxy-start".equals(change)) && draftBody != null) {
             draftBody.requestFocus();

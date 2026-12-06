@@ -177,7 +177,7 @@
     <string name="standby">Standby dashboard</string>
     <string name="exit_standby">Return to controls</string>
     <string name="standby_title">Worker on standby</string>
-    <string name="worker_step">AI running · Step %1$d of 20</string>
+    <string name="worker_step">AI running · Step %1$d</string>
     <string name="timeline_step">Step %1$d · %2$s · %3$s</string>
     <string name="detected_button">Detected button · %1$s</string>
     <string name="action_target">Screen action</string>
@@ -387,4 +387,5 @@
     <string name="inspect_sent_body">Body text was sent once. Open View current phone screen and check the draft before typing again.</string>
     <string name="selected_other_field">The cursor is in a different field. No body text was sent. Open the current phone screen to locate the paragraph.</string>
     <string name="selected_same_buffer">The keyboard returned the same text at the title and at the chosen line. No text was sent. Open the current phone screen to see whether the paragraph is in edit mode.</string>
+    <string name="direct_enter">Sent the focused editor’s keyboard action.</string>
 </resources>

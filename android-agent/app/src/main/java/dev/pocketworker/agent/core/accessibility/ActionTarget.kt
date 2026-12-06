@@ -72,7 +72,7 @@ internal fun AccessibilityNodeInfo.identity() = ControlIdentity(
     isClickable, isEditable, isScrollable, isCheckable, isChecked, isSelected
 )
 
-private fun Observation.rowLabels(id: String): List<String>? {
+internal fun Observation.rowLabels(id: String): List<String>? {
     val root = rows[id] ?: return null
     return nodes.filterKeys { root.containsNode(it) }.values.flatMap { node ->
         listOfNotNull(node.text?.toString(), node.contentDescription?.toString())
@@ -132,6 +132,11 @@ internal fun revalidateAction(action: JSONObject, before: Observation, now: Obse
     if (before.pkg.isEmpty() || before.pkg != now.pkg || before.window != now.window) throw ScreenChanged()
     if (type == "TYPE_BODY" || type == "FOCUS_BODY") {
         if (now.cursorBody == null || !now.sameCursorComposer(before, true)) throw ScreenChanged()
+        return action
+    }
+    if (type in setOf("TYPE_AT_POINT","TAP_MEDIA","ENTER")) {
+        if (before.panes != now.panes || now.operatorNeedsOwner(action,null)) throw ScreenChanged()
+        if (type=="ENTER" && before.focusedEditor != now.focusedEditor) throw ScreenChanged()
         return action
     }
     if (before.fingerprint == now.fingerprint) return action

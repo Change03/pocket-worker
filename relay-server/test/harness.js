@@ -21,6 +21,10 @@ export class TestRelay extends OwnerRelay {
       this.write(job);await this.ctx.storage.setAlarm(at);
       return json({at});
     }
+    if (url.pathname === "/_test/after-two-days") {
+      const row=this.one("SELECT * FROM jobs WHERE id=?",command);
+      return json({state:this.expire(row,Date.now()+2*DAY)?.state ?? null});
+    }
     if (url.pathname === "/_test/inspect") return json(this.one("SELECT active,due,data FROM jobs WHERE id=?", command) || {});
     if (url.pathname === "/_test/age") {
       const job = JSON.parse(this.one("SELECT data FROM jobs WHERE id=?", command).data);

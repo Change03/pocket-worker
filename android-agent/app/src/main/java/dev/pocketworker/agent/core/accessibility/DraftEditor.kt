@@ -87,6 +87,8 @@ internal fun Observation.isDraftInput(node: AccessibilityNodeInfo): Boolean =
     isWritingField(node) && hasComposerControls() && editorChrome().none(guardedContext::containsMatchIn)
 
 internal data class BodyAnchor(val id: String, val area: Rect, val marked: Boolean)
+internal fun hasProtectedEditorContext(text: String) = guardedContext.containsMatchIn(text)
+
 internal fun Observation.safeEditorChrome() = (editorChrome() + panes).none(guardedContext::containsMatchIn)
 
 private val cancelWriting = Regex("""(?:글\s*)?작성\s*취소|cancel (?:writing|post|editing)|discard (?:draft|post)""", RegexOption.IGNORE_CASE)
@@ -198,6 +200,7 @@ internal fun Observation.operatorNeedsOwner(action: JSONObject, label: String?):
     if (chrome.any(guardedContext::containsMatchIn) || panes.any(protectedOperation::containsMatchIn)) return true
     val id = intendedNodeId(action, this)
     return when (action.getString("type")) {
+        "TYPE_AT_POINT", "TAP_MEDIA", "ENTER" -> body.optBoolean("truncated") || !bodyImeAllowed
         "TYPE_BODY", "FOCUS_BODY" -> cursorBody == null
         "TYPE", "FOCUS_FIELD" -> {
             val field = nodes[id] ?: return true
