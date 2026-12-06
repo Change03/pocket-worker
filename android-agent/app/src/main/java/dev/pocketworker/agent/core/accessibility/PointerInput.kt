@@ -125,7 +125,17 @@ internal suspend fun AgentAccessibilityService.checkedPreviewPoint(source: Obser
     val x=raw.getInt("x"); val y=raw.getInt("y")
     if (old.token != raw.getString("previewId") || x !in 0..9999 || y !in 0..9999 ||
         old.pkg != source.pkg || old.window != source.window || SystemClock.elapsedRealtime()-old.takenAt > 90000) throw ManualAction(R.string.pointer_changed)
-    val frame=capturePointer(source,old.token) ?: throw ManualAction(R.string.pointer_changed)
+    var captured = capturePointer(source,old.token)
+    if (allowKeyboardCrop && captured == null) {
+        repeat(2) {
+            if (captured == null && pointerFrame === old) {
+                kotlinx.coroutines.delay(120)
+                captured = capturePointer(source,old.token)
+            }
+        }
+    }
+    val frame = captured ?: throw ManualAction(R.string.pointer_changed)
+    if (pointerFrame !== old || SystemClock.elapsedRealtime()-old.takenAt > 90000) throw ManualAction(R.string.pointer_changed)
     if (old.area != frame.area) {
         val before = old.area
         val after = frame.area

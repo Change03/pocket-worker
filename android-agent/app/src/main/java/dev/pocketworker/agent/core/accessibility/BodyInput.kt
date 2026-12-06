@@ -99,12 +99,28 @@ internal suspend fun AgentAccessibilityService.typeCursorBody(
 
     suspend fun tapFromTitle(): Boolean {
         val previous = target ?: return false
-        if (previous.otherFieldVisible || pointStatus in setOf(PointFocus.CONFLICT,PointFocus.OTHER_FIELD) || !tapComposerTitle(source)) return false
-        titleAtTap = withTimeoutOrNull(1200) {
-            var binding = titleAfterTouch()
-            while (binding == null) { delay(75); binding = titleAfterTouch() }
-            binding
-        } ?: return false
+        if (previous.otherFieldVisible || pointStatus in setOf(PointFocus.CONFLICT,PointFocus.OTHER_FIELD)) return false
+        val fresh = observe()
+        if (!fresh.sameCursorComposer(source,true)) throw ScreenChanged()
+        val title = fresh.cursorBody?.title ?: return false
+        if (!title.isVisibleToUser || !title.isEnabled || title.isPassword) return false
+        val focused = !title.isFocused && title.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+        val nativeTitle = if (focused) withTimeoutOrNull(600) {
+            var binding = boundTitle()
+            while (binding == null) { delay(60); binding = boundTitle() }
+            binding.takeIf { inputMethod?.keyboardMatchesTitle(title) != false }
+        } else null
+        titleAtTap = if (nativeTitle != null) {
+            sawTitleText = observedTitleText()
+            nativeTitle
+        } else {
+            if (!tapComposerTitle(source)) return false
+            withTimeoutOrNull(1200) {
+                var binding = titleAfterTouch()
+                while (binding == null) { delay(75); binding = titleAfterTouch() }
+                binding
+            } ?: return false
+        }
         recheckPoint()
         val latest = locate() ?: return false
         if (latest.point != previous.point || latest.field != previous.field || latest.surface != previous.surface || latest.otherFieldVisible || titleAfterTouch() !== titleAtTap) return false

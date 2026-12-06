@@ -174,8 +174,14 @@ private fun fieldAtCursor(view: Observation, root: AccessibilityNodeInfo, target
 internal fun AgentAccessibilityService.pointFocus(view: Observation, target: BodyFocusTarget, editorId: String?): PointFocus =
     withEditorDetails(view) { root ->
         val live by lazy(LazyThreadSafetyMode.NONE) { liveBodyTarget(view,root,target) }
-        if (fieldAtCursor(view,root,target,editorId) { live } != null) return@withEditorDetails PointFocus.FIELD
+        val candidate = fieldAtCursor(view,root,target,editorId) { live }
         val peers = target.otherFields + live?.otherFields.orEmpty()
+        val focus = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+        if (peers.any { it.isFocused || focus?.under(it) == true ||
+                editorId != null && it.viewIdResourceName == editorId && candidate?.viewIdResourceName != editorId }) {
+            return@withEditorDetails PointFocus.OTHER_FIELD
+        }
+        if (candidate != null && (candidate != target.surface || peers.none { it.under(candidate) })) return@withEditorDetails PointFocus.FIELD
         if (live == null) {
             val p = target.point
             val resizedForIme = !root.screenBounds().contains(p.x,p.y) && windows.any { win ->
@@ -183,9 +189,7 @@ internal fun AgentAccessibilityService.pointFocus(view: Observation, target: Bod
             }
             if (!resizedForIme) return@withEditorDetails PointFocus.CONFLICT
         }
-        val focus = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
         if (focus == null) return@withEditorDetails if (peers.isEmpty()) PointFocus.HOST else PointFocus.CONFLICT
-        if (peers.any { it.isFocused || focus.under(it) || editorId != null && it.viewIdResourceName == editorId }) return@withEditorDetails PointFocus.OTHER_FIELD
         if (focus == view.cursorBody?.title) return@withEditorDetails if (peers.isEmpty()) PointFocus.TITLE else PointFocus.CONFLICT
         if (focus.titleField() || focus.isPassword || focus.isCheckable ||
             !ordinaryBodyMetadata(focus.hintText) || !ordinaryBodyMetadata(focus.viewIdResourceName?.substringAfterLast('/'))) return@withEditorDetails PointFocus.CONFLICT
