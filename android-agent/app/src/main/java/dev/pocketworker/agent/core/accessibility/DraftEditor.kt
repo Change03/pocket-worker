@@ -91,6 +91,19 @@ internal fun hasProtectedEditorContext(text: String) = guardedContext.containsMa
 
 internal fun Observation.safeEditorChrome() = (editorChrome() + panes).none(guardedContext::containsMatchIn)
 
+internal fun Observation.allowsPublishConfirmation(chrome: List<String> = editorChrome() + panes) = nodes.values.any(::isWritingField) ||
+    composerSettings.count { marker -> chrome.any(marker::containsMatchIn) } >= 2
+
+internal fun AccessibilityNodeInfo.blocksPointer(composer: Boolean): Boolean {
+    val field = isInputField()
+    val captions = listOfNotNull(contentDescription, hintText, if (field) null else text, viewIdResourceName?.substringAfterLast('/'))
+        .map { it.toString().publishCaption() }
+    return isPassword || (!isEnabled && (isClickable || field)) || captions.any {
+        protectedOperation.containsMatchIn(it) || field && fieldRisk.containsMatchIn(it) ||
+            genericConsent.matches(it) && !(composer && publishLabel.matches(it))
+    }
+}
+
 private val cancelWriting = Regex("""(?:글\s*)?작성\s*취소|cancel (?:writing|post|editing)|discard (?:draft|post)""", RegexOption.IGNORE_CASE)
 private val qualifiedTitle = Regex("""(?:document|blog|post|article|se)title(?:input|field|text)?""")
 internal data class CursorBody(val title: AccessibilityNodeInfo, val chrome: AccessibilityNodeInfo, val point: Point?)
@@ -200,9 +213,10 @@ internal fun Observation.operatorNeedsOwner(action: JSONObject, label: String?):
     if (chrome.any(guardedContext::containsMatchIn) || panes.any(protectedOperation::containsMatchIn)) return true
     val id = intendedNodeId(action, this)
     return when (action.getString("type")) {
-        "TYPE_AT_POINT", "TAP_MEDIA", "ENTER" -> body.optBoolean("truncated") || !bodyImeAllowed
-        "TYPE_BODY", "FOCUS_BODY" -> cursorBody == null
-        "TYPE", "FOCUS_FIELD" -> {
+        "POINTER_TAP" -> !bodyImeAllowed || body.optBoolean("truncated") && !body.optBoolean("previewChecked")
+        "TYPE_AT_POINT", "ENTER" -> body.optBoolean("truncated") || !bodyImeAllowed
+        "TYPE_BODY" -> cursorBody == null
+        "TYPE" -> {
             val field = nodes[id] ?: return true
             if (id == bodyAnchor?.id) return false
             val hints = listOfNotNull(field.hintText, field.contentDescription?.takeUnless { it == field.text }, field.viewIdResourceName?.substringAfterLast('/'))
@@ -217,7 +231,7 @@ internal fun Observation.operatorNeedsOwner(action: JSONObject, label: String?):
             if (nodes[selected.id]?.viewIdResourceName?.substringAfterLast('/')?.let(protectedOperation::containsMatchIn)==true) return true
             if (body.optBoolean("truncated") && !navigationLabel.matches(caption) && !isDraftLabel(caption)) return true
             genericConsent.matches(caption) && !(publishLabel.matches(caption) &&
-                (nodes.values.any(::isWritingField) || composerSettings.count { marker -> chrome.any(marker::containsMatchIn) } >= 2))
+                allowsPublishConfirmation(chrome))
         }
         "BACK", "SCROLL" -> false
         else -> true

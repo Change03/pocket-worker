@@ -582,9 +582,21 @@ class DynamicScreenTest {
 
     @Test fun mouseSelectsTheBodyFromPixelsAndRejectsAnOldPicture() = fixture { service, show ->
         service.selectPhoneApps(job,true)
-        show("unlisted-two-paragraphs")
-        val (starting,id)=awaitRichTitle(service,"unlisted-two-paragraphs")
-        service.perform(JSONObject().put("type","TYPE").put("nodeId",id).put("text","성공"),starting)
+        suspend fun prepareTitle(variant: String, value: String) {
+            show(variant)
+            withTimeout(15000) {
+                while (true) {
+                    val (page, id) = awaitRichTitle(service, variant)
+                    val title = page.nodes.getValue(id).text?.toString().orEmpty()
+                    if (title == value) break
+                    assertTrue("Unexpected fixture title in $variant: $title", title.isEmpty())
+                    try { service.perform(JSONObject().put("type","TYPE").put("nodeId",id).put("text",value),page) }
+                    catch (_: ScreenChanged) { delay(100); continue }
+                    delay(100)
+                }
+            }
+        }
+        prepareTitle("unlisted-two-paragraphs","성공")
         var view=service.observe()
         val text="본문 첫 줄\n마우스로 입력"
         val automatic=JSONObject().put("type","TYPE_BODY").put("text",text)
@@ -596,19 +608,32 @@ class DynamicScreenTest {
         }
         val stale=pick()
         show("repaint-body")
-        assertTrue(runCatching { service.resolvePointer(view,stale) }.exceptionOrNull() is ManualAction)
-        show("unlisted-two-paragraphs")
-        val (reset,titleId)=awaitRichTitle(service,"unlisted-two-paragraphs")
-        service.perform(JSONObject().put("type","TYPE").put("nodeId",titleId).put("text","성공"),reset)
+        val display = test.getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)
+        withTimeout(8000) {
+            while (true) {
+                val image = display.takeScreenshot()
+                if (image != null) {
+                    val color = try {
+                        image.getPixel(stale.getInt("x") * (image.width-1) / 9999, stale.getInt("y") * (image.height-1) / 9999)
+                    } finally { image.recycle() }
+                    if (android.graphics.Color.red(color)>200 && android.graphics.Color.green(color)<60 &&
+                        android.graphics.Color.blue(color)>200) break
+                }
+                delay(100)
+            }
+        }
+        val staleError=runCatching { service.resolvePointer(view,stale) }.exceptionOrNull()
+        assertTrue("Repainted paragraph under a stale receipt: $staleError", staleError is ManualAction)
+        show("inspect-rich")
+        awaitScreen(service,"untouched paragraph after repaint"){ sc->entries(sc).any { it.optString("text")=="성공 |  | 기존 문단" } }
+        prepareTitle("unlisted-two-paragraphs","성공")
         val chosen=pick()
         val action=service.resolvePointer(view,chosen)
         service.perform(action,view)
         show("inspect-rich")
         awaitScreen(service,"contents after the chosen mouse point"){ sc->entries(sc).any { it.optString("text")=="성공 | "+text+" | 기존 문단" } }
         for (layout in listOf("unlisted-recreated","unlisted-redirected")) {
-            show(layout)
-            val (original,title)=awaitRichTitle(service,layout)
-            service.perform(JSONObject().put("type","TYPE").put("nodeId",title).put("text","성공"),original)
+            prepareTitle(layout,"성공")
             val point=pick()
             val result=runCatching { service.perform(service.resolvePointer(view,point),view) }
             if (layout=="unlisted-recreated") result.getOrThrow()
@@ -619,9 +644,7 @@ class DynamicScreenTest {
             android.util.Log.i("PocketWorkerFixture","Verified pointed field: "+layout)
         }
         for (layout in listOf("unlisted-web-gap","unlisted-web-shift")) {
-            show(layout)
-            val (webView,webTitle)=awaitRichTitle(service,layout)
-            service.perform(JSONObject().put("type","TYPE").put("nodeId",webTitle).put("text","웹 제목"),webView)
+            prepareTitle(layout,"웹 제목")
             val webPoint=pick()
             val webError = runCatching { service.perform(service.resolvePointer(view,webPoint),view) }.exceptionOrNull()
             val feedback = if (webError != null) service.inputMethod?.currentInputConnection?.getSurroundingText(120,4,0) else null
@@ -657,7 +680,6 @@ class DynamicScreenTest {
             }
             resolved
         }
-        assertEquals("CLICK",button.getString("type"))
         service.perform(button,page)
         awaitScreen(service,"button invoked from picture"){ sc->entries(sc).any { it.optString("text")=="Draft saved" } }
         android.util.Log.i("PocketWorkerFixture","Verified visual pointer from pixels, unchanged title and neighbouring paragraph, stale picture rejection and button click")
@@ -754,6 +776,113 @@ class DynamicScreenTest {
         android.util.Log.i("PocketWorkerFixture","Verified one body submission and visual inspection in the same direct session")
     }
 
+    private fun feedPoint(jpeg: String, token: String, top: Boolean): JSONObject {
+        val bytes = android.util.Base64.decode(jpeg, android.util.Base64.NO_WRAP)
+        val bitmap = android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+        try {
+            val x = bitmap.width * 4 / 5
+            val rows = (0 until bitmap.height).filter { y ->
+                val color = bitmap.getPixel(x, y)
+                val green = android.graphics.Color.green(color)
+                val blue = android.graphics.Color.blue(color)
+                android.graphics.Color.red(color) < 40 && if (top) blue > 210 && green < 50 else green > 210 && blue < 50
+            }
+            require(rows.isNotEmpty()) { "Feed target is missing from the picture" }
+            return JSONObject().put("type", "POINTER_TAP").put("previewId", token)
+                .put("x", x * 9999 / (bitmap.width - 1)).put("y", rows[rows.size / 2] * 9999 / (bitmap.height - 1))
+        } finally { bitmap.recycle() }
+    }
+
+    @Test fun pictureReceiptsRejectExpiryReplacementAndProtectedButtons() = fixture { service, show ->
+        service.selectPhoneApps(job, true)
+        show("pointer-feed")
+        val view = awaitScreen(service, "first feed") { b -> entries(b).any { it.optString("text") == "Feed ready" } }
+        val oldToken = UUID.randomUUID().toString()
+        val raw = feedPoint(requireNotNull(service.preview(view, oldToken)), oldToken, false)
+        assertTrue(runCatching { service.resolvePointer(service.observe(), raw) }.isFailure)
+        service.pointerFrame = requireNotNull(service.pointerFrame).copy(takenAt = SystemClock.elapsedRealtime() - 91_000)
+        assertTrue(runCatching { service.perform(service.resolvePointer(view, raw), view) }.isFailure)
+        val token = UUID.randomUUID().toString()
+        assertNotNull(service.preview(view, token))
+        assertTrue(runCatching { service.resolvePointer(view, raw) }.isFailure)
+        val action = service.resolvePointer(view, JSONObject(raw.toString()).put("previewId", token))
+        show("replace-feed")
+        assertTrue(runCatching { service.perform(action, view) }.isFailure)
+        assertTrue(service.observe().nodes.values.none { it.text == "Wrong destination" })
+
+        show("")
+        show("catalog")
+        val catalog = awaitScreen(service, "product") { b -> entries(b).any { it.optString("text") == "구매하기" } }
+        val purchase = catalog.nodes.values.single { it.text == "구매하기" }.screenBounds()
+        val buyToken = UUID.randomUUID().toString()
+        assertNotNull(service.preview(catalog, buyToken))
+        val area = requireNotNull(service.pointerFrame).area
+        val buy = JSONObject().put("type","POINTER_TAP").put("previewId",buyToken)
+            .put("x",purchase.centerX()*9999/(area.width()-1)).put("y",purchase.centerY()*9999/(area.height()-1))
+        val failure = runCatching { service.perform(service.resolvePointer(catalog, buy), catalog) }.exceptionOrNull()
+        assertTrue(failure is ManualAction && failure.resource == R.string.direct_local_step)
+        assertTrue(service.observe().nodes.values.none { it.text == "Wrong purchase" })
+    }
+
+    @Test fun directTurnSendsAPictureTapOutsideTheControlList() = fixture { service, show ->
+        service.selectPhoneApps(job, true)
+        show("pointer-feed")
+        awaitScreen(service, "feed controls") { b -> entries(b).any { it.optString("text") == "Feed ready" } }
+        val command = JSONObject().put("type","COMMAND").put("commandId",job).put("goal","Open create")
+            .put("controlScope","phone").put("operator",true).put("directSession",true).put("supportsPointer",true)
+            .put("deadline",Instant.now().plusSeconds(65).toString())
+        val token = UUID.randomUUID().toString()
+        var turns = 0
+        var final = ""
+        lateinit var engine: AgentEngine
+        engine = AgentEngine(SecureStore(test.targetContext), command, { raw ->
+            val message = JSONObject(raw)
+            val turn = message.optJSONObject("directTurn")
+            if (message.getString("type") == "POINTER_FRAME") {
+                val action = feedPoint(message.getString("jpeg"), token, false)
+                engine.receive(JSONObject().put("type","DIRECT_ACTION").put("turnId",message.getString("turnId")).put("action",action))
+            } else {
+                final = message.getString("state")
+                engine.receive(JSONObject().put("type","ACK").put("seq",message.getInt("seq")))
+                if (turn != null && ++turns == 1) {
+                    assertTrue(turn.getBoolean("pointer"))
+                    assertFalse(turn.getJSONArray("controls").toString().contains("Create"))
+                    engine.receive(JSONObject().put("type","PREVIEW_REQUEST").put("commandId",job)
+                        .put("turnId",turn.getString("turnId")).put("requestId",token))
+                } else if (turn != null) {
+                    assertTrue(service.observe().body.toString().contains("Create touches 1"))
+                    engine.receive(JSONObject().put("type","DIRECT_ACTION").put("turnId",turn.getString("turnId"))
+                        .put("action",JSONObject().put("type","DONE").put("result","Create touched")))
+                }
+            }
+            true
+        }, {}, { service })
+        withTimeout(35000) { engine.run() }
+        assertEquals("DONE", final)
+        assertEquals(2, turns)
+    }
+
+    @Test fun feedPictureTapsTheExactPixelEvenWhenTheControlIsMissing() = fixture { service, show ->
+        service.selectPhoneApps(job, true)
+        show("pointer-feed")
+        val origin = awaitScreen(service, "feed") { b -> entries(b).any { it.optString("text") == "Feed ready" } }
+        assertTrue(origin.nodes.values.none { it.contentDescription == "Create" })
+        for ((index, top) in listOf(false, true).withIndex()) {
+            val view = service.observe()
+            val token = UUID.randomUUID().toString()
+            val jpeg = requireNotNull(service.preview(view, token))
+            val raw = feedPoint(jpeg, token, top)
+            show(if (top) "drop-search-node" else "next-video-frame")
+            val action = service.resolvePointer(view, raw)
+            service.perform(action, view)
+            val expected = (if (top) "Feed search" else "Create") + " touches " + (index + 1)
+            awaitScreen(service, expected) { b -> entries(b).any { it.optString("text") == expected } }
+            assertTrue("The same picture must not dispatch twice", runCatching {
+                service.perform(action, view)
+            }.isFailure)
+        }
+    }
+
     @Test fun fullPreviewKeepsAnAnimatedControlAndRejectsAReplacedControl() = fixture { service,show ->
         service.selectPhoneApps(job,true)
         val view=service.observe()
@@ -772,9 +901,15 @@ class DynamicScreenTest {
         val point=JSONObject().put("type","POINTER_TAP").put("previewId",token)
             .put("x",rect.centerX()*9999/(area.width()-1)).put("y",rect.centerY()*9999/(area.height()-1))
         show("repaint-search")
-        assertEquals("CLICK",service.resolvePointer(view,point).getString("type"))
+        val tapped = service.resolvePointer(view, point)
+        service.perform(tapped, view)
+        awaitScreen(service,"search repainted"){ b->entries(b).any { it.optString("text")=="Clicks 1" } }
+        val beforePopup = service.observe()
+        val popupToken = UUID.randomUUID().toString()
+        assertNotNull(service.preview(beforePopup, popupToken))
+        val beforeTap = service.resolvePointer(beforePopup, JSONObject(point.toString()).put("previewId", popupToken))
         show("popup")
-        assertTrue(runCatching { service.resolvePointer(view,point) }.exceptionOrNull() is ManualAction)
+        assertTrue(runCatching { service.perform(beforeTap,beforePopup) }.exceptionOrNull() is ManualAction)
         show("uncover")
         show("video-surface")
         val player=awaitScreen(service,"video surface"){ b->entries(b).any { it.optString("description")=="Video player" } }
@@ -785,7 +920,6 @@ class DynamicScreenTest {
             .put("x",media.centerX()*9999/(area.width()-1)).put("y",media.centerY()*9999/(area.height()-1))
         show("next-video-frame")
         val tap=service.resolvePointer(player,videoPoint)
-        assertEquals("TAP_MEDIA",tap.getString("type"))
         service.perform(tap,player)
         awaitScreen(service,"tap on repainted video"){ b->entries(b).any { it.optString("text")=="Playback touched" } }
     }
@@ -827,7 +961,12 @@ class DynamicScreenTest {
         fun location(o:Observation)=o.nodes.entries.firstOrNull { it.value.viewIdResourceName?.substringAfterLast('/') in setOf("url_bar","search_box_text","search_box") }
         val page=chromeView { location(it)!=null } ?: throw AssertionError("Chrome needs an initialized guest tab before this test")
         val point=location(page)!!.value.screenBounds()
-        shell("input tap "+point.centerX()+" "+point.centerY())
+        val token=UUID.randomUUID().toString()
+        assertNotNull("Guest Chrome should provide a picture of its toolbar", service.preview(page,token))
+        val display=requireNotNull(service.pointerFrame).area
+        val tap=JSONObject().put("type","POINTER_TAP").put("previewId",token)
+            .put("x",point.centerX()*9999/(display.width()-1)).put("y",point.centerY()*9999/(display.height()-1))
+        service.perform(service.resolvePointer(page,tap),page)
         val editing=requireNotNull(chromeView { service.canEnter(it) && it.nodes.values.any { n->n.isFocused && n.isInputField() } }) { "Chrome did not offer a navigation action" }
         val field=editing.nodes.entries.single { it.value.isFocused && it.value.isInputField() }.key
         java.net.ServerSocket(0,4,java.net.InetAddress.getByName("127.0.0.1")).use { server ->
@@ -1207,6 +1346,10 @@ class DynamicScreenTest {
         awaitScreen(service, "banner after approval") { marker(it) != marker(risk.body) }
         val grant = ApprovalBinding("Search", System.currentTimeMillis()+30_000, SystemClock.elapsedRealtime()+30_000)
         assertTrue(runCatching { service.perform(action, risk, grant) }.exceptionOrNull() is StaleApproval)
-        assertTrue(service.observe().body.toString().contains("5000원"))
+        awaitScreen(service, "payment context still visible after stale approval") { body ->
+            val texts = entries(body).map { it.optString("text") }
+            assertFalse("A stale approval dispatched the search button", "Clicks 1" in texts)
+            "결제 5000원" in texts
+        }
     }
 }

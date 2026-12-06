@@ -19,21 +19,14 @@ import kotlin.math.abs
 
 internal data class PreviewControl(val id: String, val identity: ControlIdentity, val label: String?, val bounds: Rect, val row: List<String>?)
 internal data class AppPreview(val token: String, val turn: String, val pkg: String, val window: Int,
-    val area: Rect, val jpeg: String, val takenAt: Long, val controls: List<PreviewControl>)
+    val area: Rect, val windowBounds: Rect, val rotation: Int, val panes: List<String>, val jpeg: String,
+    val takenAt: Long, val controls: List<PreviewControl>, val layout: PointerLayout?)
 
 internal fun android.view.accessibility.AccessibilityNodeInfo.isPlaybackSurface(): Boolean {
     val role=className?.toString()?.substringAfterLast('.')
     return role=="VideoView" || role in setOf("SurfaceView","TextureView","PlayerView") &&
         (role=="PlayerView" || listOf(viewIdResourceName,contentDescription).any { label ->
             label?.toString()?.contains("video",true)==true || label?.toString()?.contains("player",true)==true })
-}
-
-internal fun Observation.mediaAt(p: Point): String? {
-    val media=nodes.entries.singleOrNull { (id,n) -> n.isPlaybackSurface() && n.isEnabled && n.isVisibleToUser &&
-        n.screenBounds().contains(p.x,p.y) && clearPoint(id,p.x,p.y) } ?: return null
-    if (nodes.any { (id,n) -> id!=media.key && n.screenBounds().contains(p.x,p.y) &&
-            (n.isCheckable || n.isInputField() || n.isClickable && !n.isScrollable) }) return null
-    return media.key
 }
 
 private fun Observation.previewControls() = nodes.mapNotNull { (id,n) ->
@@ -49,9 +42,9 @@ private fun AppPreview.controlAt(p: Point): PreviewControl? {
 }
 
 @RequiresApi(33)
-private data class PreviewGeometry(val display: Rect, val window: Rect, val visible: Region, val wholeDisplay: Boolean) {
+private data class PreviewGeometry(val display: Rect, val window: Rect, val visible: Region, val wholeDisplay: Boolean, val rotation: Int) {
     fun matches(other: PreviewGeometry?) = other!=null && display==other.display && window==other.window &&
-        wholeDisplay==other.wholeDisplay && !Region(visible).op(other.visible,Region.Op.XOR)
+        rotation==other.rotation && wholeDisplay==other.wholeDisplay && !Region(visible).op(other.visible,Region.Op.XOR)
 }
 
 @Suppress("DEPRECATION")
@@ -79,11 +72,13 @@ private fun AgentAccessibilityService.pointerGeometry(o: Observation): PreviewGe
         }
     }
     visible.op(screen,Region.Op.INTERSECT)
-    return if (visible.isEmpty) null else PreviewGeometry(screen,window,visible,whole)
+    return if (visible.isEmpty) null else PreviewGeometry(screen,window,visible,whole,display.rotation)
 }
 
+internal enum class PointerCapture { PREVIEW, VERIFY_TAP, VERIFY_TEXT }
+
 @RequiresApi(33)
-internal suspend fun AgentAccessibilityService.capturePointer(o: Observation, token: String): AppPreview? = withContext(Dispatchers.Main.immediate) {
+internal suspend fun AgentAccessibilityService.capturePointer(o: Observation, token: String, mode: PointerCapture = PointerCapture.PREVIEW): AppPreview? = withContext(Dispatchers.Main.immediate) {
     if (!pointerAvailable(o)) return@withContext null
     kotlinx.coroutines.delay((550 - (SystemClock.elapsedRealtime()-pointerCaptureAt)).coerceAtLeast(0))
     val latest = observe()
@@ -111,11 +106,16 @@ internal suspend fun AgentAccessibilityService.capturePointer(o: Observation, to
                 canvas.clipPath(visible.boundaryPath)
                 canvas.drawBitmap(raw,null,destination,android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG))
                 if (geometry.wholeDisplay && small.isBlackFrame()) return@withContext null
+                fun frame(jpeg: String): AppPreview {
+                    val layout = if (mode == PointerCapture.VERIFY_TEXT) null else rootInActiveWindow?.let { PointerLayout.read(it, after, small) }
+                    return AppPreview(token, o.id, o.pkg, o.window, screen, window, geometry.rotation, after.panes, jpeg,
+                        SystemClock.elapsedRealtime(), if (mode == PointerCapture.VERIFY_TAP) emptyList() else after.previewControls(), layout)
+                }
+                if (mode == PointerCapture.VERIFY_TAP) return@withContext frame("")
                 val out = ByteArrayOutputStream()
                 small.compress(Bitmap.CompressFormat.JPEG,65,out)
                 if (out.size() > 120000) { out.reset(); small.compress(Bitmap.CompressFormat.JPEG,42,out) }
-                if (out.size() <= 120000) return@withContext AppPreview(token,o.id,o.pkg,o.window,screen,
-                    Base64.encodeToString(out.toByteArray(),Base64.NO_WRAP),SystemClock.elapsedRealtime(),after.previewControls())
+                if (out.size() <= 120000) return@withContext frame(Base64.encodeToString(out.toByteArray(),Base64.NO_WRAP))
             } finally { small.recycle() }
             longest = longest * 3 / 4
         }
@@ -166,12 +166,12 @@ internal suspend fun AgentAccessibilityService.checkedPreviewPoint(source: Obser
     val x=raw.getInt("x"); val y=raw.getInt("y")
     if (old.token != raw.getString("previewId") || x !in 0..9999 || y !in 0..9999 ||
         old.pkg != source.pkg || old.window != source.window || SystemClock.elapsedRealtime()-old.takenAt > 90000) throw ManualAction(R.string.pointer_changed)
-    var captured = capturePointer(source,old.token)
+    var captured = capturePointer(source,old.token,PointerCapture.VERIFY_TEXT)
     if (allowKeyboardCrop && captured == null) {
         repeat(2) {
             if (captured == null && pointerFrame === old) {
                 kotlinx.coroutines.delay(120)
-                captured = capturePointer(source,old.token)
+                captured = capturePointer(source,old.token,PointerCapture.VERIFY_TEXT)
             }
         }
     }
@@ -188,25 +188,42 @@ internal suspend fun AgentAccessibilityService.checkedPreviewPoint(source: Obser
 
 @RequiresApi(33)
 internal suspend fun AgentAccessibilityService.resolvePreviewPoint(view: Observation, raw: JSONObject): JSONObject {
-    val frame=pointerFrame ?: throw ManualAction(R.string.pointer_changed)
-    if (frame.turn != view.id) throw ManualAction(R.string.pointer_changed)
-    val p=checkedPreviewPoint(view,raw)
-    if (raw.getString("type")=="TYPE_AT_POINT") {
-        view.checkTextPoint(p)
-        return JSONObject(raw.toString())
+    val receiptError = if (raw.optString("type") == "POINTER_TAP") R.string.pointer_frame_expired else R.string.pointer_changed
+    val frame = pointerFrame ?: throw ManualAction(receiptError)
+    if (frame.turn != view.id || frame.token != raw.getString("previewId")) throw ManualAction(receiptError)
+    when (raw.getString("type")) {
+        "POINTER_TAP" -> return JSONObject(raw.toString())
+        "TYPE_AT_POINT" -> view.checkTextPoint(checkedPreviewPoint(view, raw))
+        "TYPE_BODY" -> selectedBodyTarget(view, checkedPreviewPoint(view, raw))
+        else -> throw ManualAction(R.string.pointer_changed)
     }
-    if (raw.getString("type")=="POINTER_TAP") {
-        val fields=view.nodes.filter { (id,n) -> n.isEnabled && n.isInputField() && !n.isPassword &&
-            n.screenBounds().contains(p.x,p.y) && view.clearPoint(id,p.x,p.y) }
-        val field=fields.keys.filter { parent -> fields.keys.none { it.startsWith(parent+".") } }.singleOrNull()
-        if(field!=null) return JSONObject(raw.toString()).put("type","FOCUS_FIELD").put("nodeId",field)
-        val hits=view.nodes.filter { (id,n) -> n.isEnabled && n.isClickable && !n.isInputField() &&
-            n.screenBounds().contains(p.x,p.y) && view.clearPoint(id,p.x,p.y) && view.clickControl(id)!=null }
-        val top=hits.keys.filter { parent -> hits.keys.none { it.startsWith(parent+".") } }.singleOrNull()
-        if (top!=null) return JSONObject().put("type","CLICK").put("nodeId",top)
-        view.mediaAt(p)?.let { return JSONObject(raw.toString()).put("type","TAP_MEDIA").put("nodeId",it) }
-    }
-    if (view.cursorBody==null) throw ManualAction(R.string.pointer_changed)
-    selectedBodyTarget(view,p)
-    return JSONObject(raw.toString()).put("type",if(raw.getString("type")=="TYPE_BODY") "TYPE_BODY" else "FOCUS_BODY")
+    return JSONObject(raw.toString())
+}
+
+@RequiresApi(33)
+internal suspend fun AgentAccessibilityService.consumeTapPoint(source: Observation, action: JSONObject): Point {
+    fun changed(): Nothing = throw ManualAction(R.string.pointer_changed)
+    fun expired(): Nothing = throw ManualAction(R.string.pointer_frame_expired)
+    val old = pointerFrame ?: expired()
+    val x = action.getInt("x")
+    val y = action.getInt("y")
+    if (old.token != action.getString("previewId") || SystemClock.elapsedRealtime() - old.takenAt > 90_000) expired()
+    if (x !in 0..9999 || y !in 0..9999 || old.pkg != source.pkg || old.window != source.window || old.panes != source.panes) changed()
+    val point = Point(old.area.left + (x.toLong() * (old.area.width() - 1) / 9999).toInt(),
+        old.area.top + (y.toLong() * (old.area.height() - 1) / 9999).toInt())
+    val before = old.layout ?: throw ManualAction(R.string.pointer_frame_unavailable)
+    if (!old.windowBounds.contains(point.x, point.y) || !before.allows(point)) throw ManualAction(R.string.direct_local_step)
+    val fresh = capturePointer(source, old.token, PointerCapture.VERIFY_TAP) ?: throw ManualAction(R.string.pointer_frame_unavailable)
+    val after = fresh.layout ?: throw ManualAction(R.string.pointer_frame_unavailable)
+    if (pointerFrame !== old || SystemClock.elapsedRealtime() - old.takenAt > 90_000) expired()
+    if (fresh.area != old.area || fresh.windowBounds != old.windowBounds || fresh.rotation != old.rotation ||
+        fresh.panes != old.panes) changed()
+    if (!after.allows(point)) throw ManualAction(R.string.direct_local_step)
+    if (!before.stillShows(after, point, old.area)) changed()
+    val geometry = pointerGeometry(source) ?: changed()
+    if (geometry.display != old.area || geometry.window != old.windowBounds || geometry.rotation != old.rotation) changed()
+    if (!bodyPointVisible(source.window, point)) throw ManualAction(R.string.body_covered)
+    unlocked()
+    pointerFrame = null
+    return point
 }

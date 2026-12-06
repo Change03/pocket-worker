@@ -79,6 +79,42 @@ public class DynamicNotebookActivity extends Activity {
         return view;
     }
 
+    private android.view.View feedTarget(String name, int color, boolean listed) {
+        android.view.View view = new android.view.View(this);
+        view.setBackgroundColor(color);
+        view.setContentDescription(name);
+        view.setImportantForAccessibility(listed ? android.view.View.IMPORTANT_FOR_ACCESSIBILITY_YES : android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        view.setClickable(true);
+        view.setOnTouchListener((v, event) -> {
+            if (event.getAction() == android.view.MotionEvent.ACTION_UP) {
+                String hit = event.getX() > v.getWidth() * 0.70f ? name : "Off target";
+                status.setText(hit + " touches " + ++clicks);
+            }
+            return true;
+        });
+        return view;
+    }
+
+    private void showPointerFeed() {
+        page.removeAllViews();
+        LinearLayout feed = new LinearLayout(this);
+        feed.setOrientation(LinearLayout.VERTICAL);
+        page.addView(feed, new FrameLayout.LayoutParams(-1, -1));
+        android.view.View searchBar = feedTarget("Feed search", android.graphics.Color.BLUE, true);
+        feed.addView(searchBar, new LinearLayout.LayoutParams(-1, 100));
+        status = label("Feed ready");
+        feed.addView(status);
+        for (int i = 0; i < 36; i++) {
+            Button section = new Button(this);
+            section.setText("Section " + i);
+            feed.addView(section, new LinearLayout.LayoutParams(-1, 4));
+        }
+        media = new android.view.View(this);
+        media.setBackgroundColor(android.graphics.Color.DKGRAY);
+        feed.addView(media, new LinearLayout.LayoutParams(-1, 0, 1));
+        feed.addView(feedTarget("Create", android.graphics.Color.GREEN, false), new LinearLayout.LayoutParams(-1, 112));
+    }
+
     private void showEditorReadout(String value) {
         getSystemService(android.view.inputmethod.InputMethodManager.class).hideSoftInputFromWindow(content.getWindowToken(), 0);
         content.removeAllViews();
@@ -106,6 +142,18 @@ public class DynamicNotebookActivity extends Activity {
             });
             location.requestFocus();
             getSystemService(android.view.inputmethod.InputMethodManager.class).restartInput(location);
+        }
+        if ("pointer-feed".equals(change)) showPointerFeed();
+        if ("replace-feed".equals(change)) {
+            page.removeAllViews();
+            TextView next = label("Account overview");
+            next.setBackgroundColor(android.graphics.Color.YELLOW);
+            next.setOnTouchListener((v,e) -> { next.setText("Wrong destination"); return true; });
+            page.addView(next, new FrameLayout.LayoutParams(-1, -1));
+        }
+        if ("drop-search-node".equals(change)) {
+            LinearLayout feed = (LinearLayout) page.getChildAt(0);
+            feed.getChildAt(0).setImportantForAccessibility(android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         }
         if ("video-surface".equals(change)) {
             media=new android.view.View(this);

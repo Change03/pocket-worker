@@ -14,12 +14,12 @@
 
 | 어떻게 시작할까요? | 다운로드 |
 | --- | --- |
-| 공기계 언어에 맞춰 시작합니다. 한국어 폰은 한국어로, 영어 폰은 영어로 열립니다. | [기본 APK](https://github.com/Change03/pocket-worker/releases/download/v0.1.0-beta.23/pocket-worker-v0.1.0-beta.23.apk) |
-| 한국어 폰에서도 처음부터 영어로 열립니다. | [영어판 APK](https://github.com/Change03/pocket-worker/releases/download/v0.1.0-beta.23/pocket-worker-v0.1.0-beta.23-en.apk) |
+| 공기계 언어에 맞춰 시작합니다. 한국어 폰은 한국어로, 영어 폰은 영어로 열립니다. | [기본 APK](https://github.com/Change03/pocket-worker/releases/download/v0.1.0-beta.24/pocket-worker-v0.1.0-beta.24.apk) |
+| 한국어 폰에서도 처음부터 영어로 열립니다. | [영어판 APK](https://github.com/Change03/pocket-worker/releases/download/v0.1.0-beta.24/pocket-worker-v0.1.0-beta.24-en.apk) |
 
 두 파일 중 하나를 고르세요. 기능은 같고 두 파일 모두 영어와 한국어를 지원합니다. 이미 페어링했다면 기존 앱 위에 **업데이트**한 뒤 한 번 여세요. 피클은 기존 연결 링크를 그대로 사용합니다. 영어판에서 한국어나 시스템 언어로 바꾼 뒤 영어판을 업데이트해도 그 선택이 유지됩니다.
 
-누구나 GitHub Releases에서 APK를 받을 수 있습니다. 공기계의 브라우저에서 아래 릴리스를 열고 **Assets**를 펼친 뒤 선택한 `.apk` 파일을 누르세요. 파일명이 `-en.apk`로 끝나면 영어판입니다. 같은 곳의 `SHA256SUMS.txt`에서 각 파일의 검증값을 확인할 수 있습니다. [릴리스 파일과 검증값](https://github.com/Change03/pocket-worker/releases/tag/v0.1.0-beta.23)
+누구나 GitHub Releases에서 APK를 받을 수 있습니다. 공기계의 브라우저에서 아래 릴리스를 열고 **Assets**를 펼친 뒤 선택한 `.apk` 파일을 누르세요. 파일명이 `-en.apk`로 끝나면 영어판입니다. 같은 곳의 `SHA256SUMS.txt`에서 각 파일의 검증값을 확인할 수 있습니다. [릴리스 파일과 검증값](https://github.com/Change03/pocket-worker/releases/tag/v0.1.0-beta.24)
 
 [APK 다운로드·설치 차단](#install-help) · [접근성 액세스 거부](#access-help) · [앱 언어 바꾸기](#app-language)
 
@@ -98,7 +98,7 @@ Cloudflare에서 GitHub 저장소를 직접 가져오는 경우 `Change03/pocket
 
 **중간에 쉬었다 이어가려면.** 공기계를 베타 23으로 업데이트하면 피클의 재사용 공기계 링크가 대기 중에도 같은 작업을 유지합니다. Wi-Fi가 돌아오거나 같은 탭을 새로고침하면 기존 작업에서 이어갑니다. **현재 작업 완료**를 눌러도 다음 지시를 받을 수 있습니다. **직접 제어 중지**는 현재 작업을 끝내고, **연결 관리 → 연결 끊기**는 링크 권한도 폐기합니다. 연결이 끊기기 직전에 입력이나 클릭을 보냈다면 새 화면에서 결과부터 확인하세요.
 
-**Reddit·Chrome에서 쓰려면.** **현재 공기계 화면 보기**는 공기계 전체 화면 비율을 유지합니다. 광고 영상이 재생 중이어도 같은 위치에 같은 버튼이 있으면 누를 수 있습니다. 버튼이 이동하거나 다른 창에 가려지면 새 화면에서 다시 선택하세요. 본문 입력칸이 목록에 없는 편집기에서는 **본문 위치 선택 → 그림에서 본문 줄 선택 → 본문 작성 → 선택한 위치에 본문 입력** 순서로 입력합니다. Android 13 이상에서 편집기가 일반 텍스트 키보드 연결을 제공해야 합니다. Chrome에서는 주소창을 누르고 URL이나 검색어를 입력한 뒤 **Enter · 이동 · 검색 보내기**를 누르세요.
+**Reddit·Chrome에서 쓰려면.** **현재 공기계 화면 보기**는 공기계 전체 화면 비율을 유지합니다. 베타 24에서는 목록에 없는 검색창이나 만들기 버튼도 그림에서 원하는 위치를 누르면 공기계가 그 자리를 한 번 터치합니다. 광고 영상이 바뀌는 동안에도 사용할 수 있습니다. 앱 전환, 화면 회전, 팝업 또는 큰 배치 변화가 있었다면 새 그림에서 다시 누르세요. 본문 입력칸이 목록에 없는 편집기에서는 **본문 위치 선택 → 그림에서 본문 줄 선택 → 본문 작성 → 선택한 위치에 본문 입력** 순서로 입력합니다. Android 13 이상에서 편집기가 일반 텍스트 키보드 연결을 제공해야 합니다. Chrome에서는 주소창을 누르고 URL이나 검색어를 입력한 뒤 **Enter · 이동 · 검색 보내기**를 누르세요.
 
 일반 버튼은 **화면 항목 누르기**에서 그림을 눌러 선택할 수 있습니다. 공기계는 요청된 앱 화면만 전송하며, Relay는 이미지를 SQLite에 저장하지 않습니다.
 
@@ -116,7 +116,7 @@ Cloudflare에서 GitHub 저장소를 직접 가져오는 경우 `Change03/pocket
 
 ## 실시간 영상과 AI 옵션
 
-- **내 폰에서 실시간 영상 보기.** 개인용 실시간 영상은 공기계의 **설정 → 내 폰에서 실시간 영상 보기**에서 켭니다. Android에서 화면 공유를 허용한 뒤, 관리자 웹에서 **실시간으로 보기**를 선택하세요. 피클의 화면 한 장 보기와 본문 입력은 영상 공유를 꺼 둔 상태에서도 동작합니다.
+- **내 폰에서 실시간 영상 보기.** 개인용 실시간 영상은 공기계의 **설정 → 내 폰에서 실시간 영상 보기**에서 켭니다. Android에서 화면 공유를 허용한 뒤, 관리자 웹에서 **실시간으로 보기**를 선택하세요. 관리자 웹의 영상 플레이어는 보기 전용입니다. 피클에서 누르거나 입력하려면 직접 제어 화면을 사용하세요. 화면 공유가 꺼져 있어도 피클은 필요한 그림을 요청할 수 있습니다.
 - **공기계 자체 AI 실행.** 피클은 자체 모델을 사용합니다. 공기계 자체 모델에 맡길 때만 **설정 → 공기계 자체 AI용 API 설정**에서 OpenAI 또는 Gemini 키와 모델을 저장하세요.
 - **ChatGPT Custom Action 연결하기.** GPT 편집기의 Actions에서 `https://내-Relay-주소/openapi.yaml`을 가져오세요. OAuth를 선택하고 Relay와 GPT 편집기에 같은 `GPT_CLIENT_ID`와 `GPT_CLIENT_SECRET`을 설정하세요. 인증·토큰 주소는 Relay의 `/oauth/authorize`와 `/oauth/token`, 범위는 `devices.read commands.read commands.write approvals.write`입니다. 편집기에 표시된 콜백 주소를 Relay의 `/setup/gpt`에 등록한 뒤 “연결된 기기 보여줘”, “네이버 열어줘”로 확인하세요. [OpenAPI 명세](relay-server/openapi.yaml) · [Actions 인증](https://developers.openai.com/api/docs/actions/authentication)
 

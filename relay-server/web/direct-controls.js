@@ -1,6 +1,6 @@
 export function directControls(send,serverNow,readPreview) {
   const panel=document.getElementById("direct"), controls=document.getElementById("screen-controls");
-  let rendered=null, pendingBody=null, locked=false, clearPreview=()=>{};
+  let rendered=null, pendingBody=null, locked=false, clearPreview=()=>{}, nextPreviewAt=0;
   document.addEventListener("visibilitychange",()=>{if(document.hidden)clearPreview();});
   const text=(en,ko)=>document.documentElement.lang==="ko"?ko:en;
   function button(label,fn,container=controls) {
@@ -49,7 +49,7 @@ export function directControls(send,serverNow,readPreview) {
             const instructions=()=>{hint.textContent=pickBody
               ? (preview ? text("Click the first line in the picture, then type the post body below.","그림에서 본문 첫 줄을 누른 뒤 아래에서 본문을 입력하세요.")
                 : text("Use Choose post body position on this page to click the line yourself.","이 페이지에서 ‘본문 위치 선택’을 열고 그림 속 첫 줄을 직접 누르세요."))
-              : text("Click an app control in the picture.","그림에서 누를 항목을 선택하세요.");};
+              : text("Click the spot you want to tap, including buttons missing from the list.","누를 위치를 그림에서 선택하세요. 목록에 없는 버튼도 누를 수 있어요.");};
             const reset=()=>{
               generation++;preview=null;selectedPoint=null;mark.hidden=true;if(submitHere)submitHere.hidden=true;
               if(needsPoint && bodyHint)bodyHint.textContent=text("Choose the body line in the current picture.","현재 화면에서 본문을 넣을 줄을 선택하세요.");
@@ -61,8 +61,22 @@ export function directControls(send,serverNow,readPreview) {
               reset();const current=generation;fetching=true;
               hint.textContent=text("Reading the current app picture…","현재 앱 화면을 가져오고 있어요.");
               try{
-                const response=await readPreview(job.commandId,turn.turnId);
-                if(rendered!==key || current!==generation || document.hidden || response.turnId!==turn.turnId)return;
+                const valid=()=>rendered===key && current===generation && !document.hidden;
+                const request=async()=>{
+                  const wait=nextPreviewAt-performance.now();
+                  if(wait>0)await new Promise(resolve=>setTimeout(resolve,wait));
+                  if(!valid())return;
+                  nextPreviewAt=performance.now()+1550;
+                  return readPreview(job.commandId,turn.turnId);
+                };
+                let response;
+                try { response=await request(); }
+                catch(error) {
+                  if(error?.code!=="PREVIEW_BUSY" || !valid())throw error;
+                  nextPreviewAt=performance.now()+1550;
+                  response=await request();
+                }
+                if(!valid() || response?.turnId!==turn.turnId)return;
                 const bytes=Uint8Array.from(atob(response.jpeg),c=>c.charCodeAt(0));
                 url=URL.createObjectURL(new Blob([bytes],{type:"image/jpeg"}));
                 preview=response.previewId;img.src=url;img.hidden=false;instructions();

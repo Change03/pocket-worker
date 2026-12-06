@@ -148,22 +148,10 @@ class AgentEngine(private val store: SecureStore, private val command: JSONObjec
         if (!raw.has("previewId")) return turn.action(raw) { t(it) }
         require(pointer)
         val resolved = service.resolvePointer(view,raw)
-        if (resolved.getString("type")=="CLICK") {
-            val controls=screen.getJSONArray("controls")
-            if ((0 until controls.length()).none { controls.getJSONObject(it).let { c->c.getString("id")==resolved.getString("nodeId") && c.getString("kind")=="tap" } }) throw ManualAction(R.string.pointer_changed)
-            return turn.action(resolved) { t(it) }
-        }
-        if (resolved.getString("type")=="FOCUS_FIELD") {
-            val controls=screen.getJSONArray("controls")
-            val field = resolved.getString("nodeId")
-            val isBody = screen.optBoolean("bodyInput") && field == view.bodyAnchor?.id
-            if (!isBody && (0 until controls.length()).none { controls.getJSONObject(it).let { c -> c.getString("id") == field && c.getString("kind") == "field" } }) throw ManualAction(R.string.pointer_changed)
-            return resolved.put("display_status",t(R.string.pointer_focus))
-        }
-        if (resolved.getString("type")=="TAP_MEDIA") return resolved.put("display_status",t(R.string.direct_click))
+        if (resolved.getString("type")=="POINTER_TAP") return resolved.put("display_status",t(R.string.direct_click))
         if (resolved.getString("type")=="TYPE_AT_POINT") return resolved.put("display_status",t(R.string.direct_body))
         if (!screen.optBoolean("bodyInput")) throw ManualAction(R.string.pointer_hint)
-        return resolved.put("display_status", t(if(resolved.getString("type")=="TYPE_BODY") R.string.direct_body else R.string.pointer_focus))
+        return resolved.put("display_status", t(R.string.direct_body))
     }
 
     private suspend fun countCall() {
@@ -196,8 +184,7 @@ class AgentEngine(private val store: SecureStore, private val command: JSONObjec
             "ENTER" -> directSession && phoneOperator && keys==setOf("type")
             "TYPE_AT_POINT" -> point && text("text",2000) && keys==setOf("type","text","x","y","previewId")
             "TYPE_BODY" -> isDirect && phoneOperator && text("text",2000) && (keys==setOf("type","text") || point && keys==setOf("type","text","x","y","previewId"))
-            "FOCUS_FIELD", "TAP_MEDIA" -> point && keys==setOf("type","nodeId","x","y","previewId") && text("nodeId",160)
-            "FOCUS_BODY" -> point && keys==setOf("type","x","y","previewId")
+            "POINTER_TAP" -> point && keys==setOf("type","x","y","previewId")
             "TYPE" -> keys == setOf("type","text","nodeId") && text("text",8000) && text("nodeId",160)
             "SCROLL" -> keys == setOf("type","dir") && a.optString("dir") in listOf("UP","DOWN","LEFT","RIGHT")
             "HOME" -> usesPhoneApps && keys == setOf("type")

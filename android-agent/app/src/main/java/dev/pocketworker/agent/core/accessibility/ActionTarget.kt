@@ -130,11 +130,11 @@ internal fun revalidateAction(action: JSONObject, before: Observation, now: Obse
     val type = action.getString("type")
     if (type == "LAUNCH_APP") return action
     if (before.pkg.isEmpty() || before.pkg != now.pkg || before.window != now.window) throw ScreenChanged()
-    if (type == "TYPE_BODY" || type == "FOCUS_BODY") {
+    if (type == "TYPE_BODY") {
         if (now.cursorBody == null || !now.sameCursorComposer(before, true)) throw ScreenChanged()
         return action
     }
-    if (type in setOf("TYPE_AT_POINT","TAP_MEDIA","ENTER")) {
+    if (type in setOf("TYPE_AT_POINT","POINTER_TAP","ENTER")) {
         if (before.panes != now.panes || now.operatorNeedsOwner(action,null)) throw ScreenChanged()
         if (type=="ENTER" && before.focusedEditor != now.focusedEditor) throw ScreenChanged()
         return action

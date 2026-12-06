@@ -378,6 +378,8 @@
     <string name="pair_auto_help">Pairing turns on remote control once accessibility is enabled. Your paired operator can request a picture of the active app and touch the screen. Pause anytime on this phone.</string>
     <string name="pointer_hint">Choose the first line on the controller preview and enter the post body there.</string>
     <string name="pointer_focus">Focus the selected position</string>
+    <string name="pointer_frame_expired">This picture has expired or was replaced. Open View current phone screen and tap the new picture.</string>
+    <string name="pointer_frame_unavailable">The phone could not verify the current app window. Open View current phone screen and try again.</string>
     <string name="pointer_changed">The selected position changed. Read the current screen and choose it again.</string>
     <string name="selected_cursor_missing">Android could not identify the chosen paragraph as the keyboard target. No text was sent. Read the current phone screen to check which field opened.</string>
     <string name="selected_keyboard_unsuitable">The keyboard at this position does not accept ordinary post text. Select an editable line inside the body.</string>

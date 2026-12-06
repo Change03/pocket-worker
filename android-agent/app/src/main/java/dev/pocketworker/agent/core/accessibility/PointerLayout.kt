@@ -1,0 +1,106 @@
+package dev.pocketworker.agent.core.accessibility
+
+import android.graphics.Bitmap
+import android.graphics.Point
+import android.graphics.Rect
+import android.view.accessibility.AccessibilityNodeInfo
+import kotlin.math.abs
+
+private data class TapAnchor(val role: String, val resource: String?, val label: String?, val bounds: Rect, val interactive: Boolean) {
+    fun samePlace(other: TapAnchor, tolerance: Int): Boolean {
+        if (role != other.role || abs(bounds.left - other.bounds.left) > tolerance || abs(bounds.top - other.bounds.top) > tolerance ||
+            abs(bounds.right - other.bounds.right) > tolerance || abs(bounds.bottom - other.bounds.bottom) > tolerance) return false
+        return when {
+            resource != null || other.resource != null -> resource == other.resource
+            else -> label == other.label
+        }
+    }
+}
+
+internal class PointerLayout private constructor(
+    private val anchors: List<TapAnchor>, private val blocked: List<Rect>, private val colors: IntArray
+) {
+    companion object {
+        private const val columns = 18
+        private const val rows = 32
+
+        fun read(root: AccessibilityNodeInfo, view: Observation, bitmap: Bitmap): PointerLayout? {
+            val anchors = mutableListOf<TapAnchor>()
+            val blocked = mutableListOf<Rect>()
+            var visited = 0
+            val composer = view.allowsPublishConfirmation()
+            fun visit(node: AccessibilityNodeInfo, parentButton: Rect?, depth: Int): Boolean {
+                if (++visited > 2400 || depth > 52 || node.packageName?.toString() != view.pkg) return false
+                if (!node.isVisibleToUser) return true
+                val bounds = node.screenBounds()
+                val interactive = node.isClickable || node.isCheckable || node.isInputField() || node.isPlaybackSurface()
+                val button = if ((node.isClickable || node.isCheckable) && !node.isScrollable) bounds else parentButton
+                val role = node.className?.toString().orEmpty()
+                val resource = node.viewIdResourceName?.substringAfterLast('/')
+                val label = (node.contentDescription ?: node.text ?: node.hintText)?.toString()?.trim()?.takeIf(String::isNotEmpty)
+                if (!bounds.isEmpty && (interactive || resource != null || label != null || node.isScrollable)) {
+                    anchors.add(TapAnchor(role, resource, label, bounds, interactive))
+                    if (node.blocksPointer(composer)) blocked.add(button ?: bounds)
+                }
+                for (i in 0 until node.childCount) {
+                    val child = node.getChild(i)
+                    if (child != null && !visit(child, button, depth + 1)) return false
+                    if (child == null && view.body.optBoolean("truncated")) blocked.add(bounds)
+                }
+                return true
+            }
+            if (root.windowId != view.window || !visit(root, null, 0)) return null
+            val thumbnail = Bitmap.createScaledBitmap(bitmap, columns, rows, true)
+            val pixels = IntArray(columns * rows)
+            try { thumbnail.getPixels(pixels, 0, columns, 0, 0, columns, rows) }
+            finally { if (thumbnail !== bitmap) thumbnail.recycle() }
+            return PointerLayout(anchors, blocked, pixels)
+        }
+    }
+
+    fun allows(point: Point) = blocked.none { it.contains(point.x, point.y) }
+
+    fun stillShows(other: PointerLayout, point: Point, display: Rect): Boolean {
+        val tolerance = maxOf(6, minOf(display.width(), display.height()) / 50)
+        fun hits(list: List<TapAnchor>) = list.filter { it.interactive && it.bounds.contains(point.x, point.y) }
+        val before = hits(anchors)
+        val after = hits(other.anchors)
+        fun sameTarget(a: TapAnchor, b: TapAnchor) = a.samePlace(b, tolerance) &&
+            (a.label == null || b.label == null || a.label == b.label || a.role.endsWith("EditText"))
+        if (before.isNotEmpty() && after.isNotEmpty() &&
+            (before.none { a -> after.any { sameTarget(a, it) } } || after.any { b -> before.none { sameTarget(it, b) } })) return false
+        if (before.any { a -> after.none { sameTarget(a, it) } && anchors.count { it.role == a.role && it.label == a.label } == 1 && other.anchors.any { b ->
+                b.interactive && !b.bounds.contains(point.x, point.y) && a.role == b.role && a.label != null && a.label == b.label
+            } }) return false
+
+        val col = ((point.x - display.left).toLong() * columns / display.width()).toInt().coerceIn(0, columns - 1)
+        val row = ((point.y - display.top).toLong() * rows / display.height()).toInt().coerceIn(0, rows - 1)
+        var same = 0
+        var nearby = 0
+        var nearbySame = 0
+        for (i in colors.indices) {
+            val a = colors[i]
+            val b = other.colors[i]
+            val alike = (0..16 step 8).all { shift -> abs((a ushr shift and 255) - (b ushr shift and 255)) <= 48 }
+            if (alike) same++
+            if (abs(i % columns - col) <= 2 && abs(i / columns - row) <= 1) {
+                nearby++
+                if (alike) nearbySame++
+            }
+        }
+        val localMatch = nearbySame * 3 >= nearby * 2
+        val pictureMatch = same * 3 >= colors.size * 2
+        val regions = mutableSetOf<Pair<Int, Int>>()
+        val positioned = anchors.filter { it.bounds.width() < display.width() * 9 / 10 || it.bounds.height() < display.height() / 2 }
+        val current = other.anchors.groupBy { it.role to (it.resource ?: it.label) }
+        val matches = positioned.count { a ->
+            val found = current[a.role to (a.resource ?: a.label)].orEmpty().any { a.samePlace(it, tolerance) }
+            if (found) regions.add(a.bounds.centerX() * 4 / display.width() to a.bounds.centerY() * 8 / display.height())
+            found
+        }
+        val layoutMatch = matches >= 2 && matches * 2 >= positioned.size && regions.size >= 2
+        if (!layoutMatch && !pictureMatch) return false
+        if (before.isNotEmpty() && after.isNotEmpty()) return true
+        return localMatch || (layoutMatch && before.isEmpty() && after.isEmpty())
+    }
+}

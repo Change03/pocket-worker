@@ -14,12 +14,12 @@ Control from iPhone, Android, or PC — run native apps on a spare Android phone
 
 | Which APK should I install? | Download |
 | --- | --- |
-| Follow the phone language. Korean phones open in Korean and English phones open in English. | [Standard APK](https://github.com/Change03/pocket-worker/releases/download/v0.1.0-beta.23/pocket-worker-v0.1.0-beta.23.apk) |
-| Open in English on the first launch, even on a Korean phone. | [English APK](https://github.com/Change03/pocket-worker/releases/download/v0.1.0-beta.23/pocket-worker-v0.1.0-beta.23-en.apk) |
+| Follow the phone language. Korean phones open in Korean and English phones open in English. | [Standard APK](https://github.com/Change03/pocket-worker/releases/download/v0.1.0-beta.24/pocket-worker-v0.1.0-beta.24.apk) |
+| Open in English on the first launch, even on a Korean phone. | [English APK](https://github.com/Change03/pocket-worker/releases/download/v0.1.0-beta.24/pocket-worker-v0.1.0-beta.24-en.apk) |
 
 Choose one file. Both contain the same controls and both languages. If Pocket Worker is already paired, tap **Update**, open it once and use your existing Pickle link. When updating an English installation, the English APK remembers a later choice of Korean or System.
 
-The APKs are available to everyone on GitHub Releases. Open the release in your spare phone’s browser, expand **Assets** and tap the `.apk` you chose. The `-en.apk` file is the English edition. The release also includes `SHA256SUMS.txt` with a separate checksum for each APK. [Release files and checksums](https://github.com/Change03/pocket-worker/releases/tag/v0.1.0-beta.23)
+The APKs are available to everyone on GitHub Releases. Open the release in your spare phone’s browser, expand **Assets** and tap the `.apk` you chose. The `-en.apk` file is the English edition. The release also includes `SHA256SUMS.txt` with a separate checksum for each APK. [Release files and checksums](https://github.com/Change03/pocket-worker/releases/tag/v0.1.0-beta.24)
 
 [APK download or installation blocked](#install-help) · [Accessibility access denied](#access-help) · [Change the app language](#app-language)
 
@@ -98,7 +98,7 @@ Try “Open my blog, title the post ‘First test’, write ‘The body is here�
 
 **Taking a break.** With beta 23 on the spare phone, a reusable Pickle phone link keeps the same session across pauses and Wi-Fi reconnects. Reopen the link or reload the same tab to continue. **Mark task complete** leaves the session ready for the next request. **Stop direct control** ends the job. **Manage connections → Disconnect** also revokes the link. If a tap or edit was interrupted, inspect its result on the fresh screen before repeating it.
 
-**Reddit and Chrome.** Open **View current phone screen** for a scaled picture with the same proportions as the phone display. A tap on a recognizable stationary control can proceed while a video plays. If the target moves or another window covers it, read a fresh picture. On a custom editor with no listed body field, choose **Choose post body position**, click the body line, enter your text and press **Type body at selected position**. Android 13+ must expose a text keyboard connection for that editor. In Chrome, focus the address bar, enter a URL or query, then press **Send Enter / Go / Search** when it appears.
+**Reddit and Chrome.** Open **View current phone screen** for a scaled picture with the same proportions as the phone display. With beta 24, click the desired spot in the picture, including an unlisted search bar or create button. The phone taps that spot once, even if an ad repaints. After an app switch, rotation, popup or major layout change, open a fresh picture. On a custom editor with no listed body field, choose **Choose post body position**, click the body line, enter your text and press **Type body at selected position**. Android 13+ must expose a text keyboard connection for that editor. In Chrome, focus the address bar, enter a URL or query, then press **Send Enter / Go / Search** when it appears.
 
 For ordinary app controls choose **Tap an app control** and click the picture. The phone sends the active app picture on request. Relay forwards it without storing pixels in SQLite.
 
@@ -116,7 +116,7 @@ Power controls vary across manufacturers. The worker releases its job wake locks
 
 ## Live view and model options
 
-- **Watch live.** Open **Settings → Live video for the owner** on the spare phone, accept the Android capture prompt, then choose **Watch live** in your personal administrator dashboard. Pickle’s on-demand picture and body input work with live video off.
+- **Watch live.** Open **Settings → Live video for the owner** on the spare phone, accept the Android capture prompt, then choose **Watch live** in your personal administrator dashboard. The live player is view-only. To tap or type in Pickle, use its direct controller. It can request pictures while video sharing is off.
 - **On-device AI.** Pickle uses its own model. For jobs handled by the spare phone’s AI, save an OpenAI or Gemini API key and model under **Settings → On-device AI API settings**.
 - **Custom GPT Actions.** Import `https://YOUR-RELAY/openapi.yaml` in the GPT editor. Select OAuth, set the same `GPT_CLIENT_ID` and `GPT_CLIENT_SECRET` on the relay and in the editor, use your relay’s `/oauth/authorize` and `/oauth/token`, and enter `devices.read commands.read commands.write approvals.write`. Register the exact callback shown by the editor at `/setup/gpt`. Ask the GPT to list your devices, then try “Open Naver.” [Action schema](relay-server/openapi.yaml) · [Actions authentication](https://developers.openai.com/api/docs/actions/authentication)
 

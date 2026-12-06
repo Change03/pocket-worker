@@ -257,7 +257,8 @@ internal suspend fun AgentAccessibilityService.typeCursorBody(
 }
 
 internal fun ManualAction.bodyFocusFailed() = resource in setOf(R.string.body_not_ready, R.string.body_title_active,
-    R.string.body_keyboard_unavailable, R.string.body_field_unconfirmed, R.string.selected_cursor_missing, R.string.selected_other_field, R.string.selected_same_buffer, R.string.selected_keyboard_unsuitable, R.string.body_covered, R.string.pointer_hint, R.string.pointer_changed)
+    R.string.body_keyboard_unavailable, R.string.body_field_unconfirmed, R.string.selected_cursor_missing, R.string.selected_other_field, R.string.selected_same_buffer, R.string.selected_keyboard_unsuitable, R.string.body_covered, R.string.pointer_hint, R.string.pointer_changed,
+    R.string.pointer_frame_expired, R.string.pointer_frame_unavailable)
 
 @RequiresApi(33)
 private suspend fun AgentAccessibilityService.useBodyConnection(

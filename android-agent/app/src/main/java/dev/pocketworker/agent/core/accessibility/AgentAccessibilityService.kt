@@ -137,7 +137,7 @@ class AgentAccessibilityService : AccessibilityService(), AgentDevice {
     override suspend fun selectPhoneApps(commandId: String, operator: Boolean) = withContext(Dispatchers.Main.immediate) {
         if (serviceInfo == null) throw ManualAction(R.string.enable_service)
         val installed = NamedApps.installed(this@AgentAccessibilityService, phone = true)
-        if (scopedCommand != commandId) lastCursorBody = null
+        if (scopedCommand != commandId) { lastCursorBody = null; pointerFrame = null }
         scopedCommand = commandId
         phoneOperator = operator
         phoneScope = true
@@ -150,6 +150,7 @@ class AgentAccessibilityService : AccessibilityService(), AgentDevice {
             if (phoneScope) previousApp = null
             observedTarget = null
             lastCursorBody = null
+            pointerFrame = null
             phoneOperator = false
             phoneScope = false
             scopedCommand = null
@@ -293,12 +294,11 @@ class AgentAccessibilityService : AccessibilityService(), AgentDevice {
 
     override fun approvalSummary(action: JSONObject, o: Observation): String? {
         val type = action.getString("type")
-        if (type in setOf("TYPE_AT_POINT","TAP_MEDIA","ENTER")) {
+        if (type in setOf("TYPE_AT_POINT","POINTER_TAP","ENTER")) {
             if (!phoneOperator || o.pkg !in targets || o.operatorNeedsOwner(action,null) || type=="ENTER" && !canEnter(o)) throw ScreenChanged()
             return null
         }
-        if (type == "FOCUS_FIELD") return approvalSummary(JSONObject(action.toString()).put("type","TYPE").put("text",""),o)
-        if (type == "TYPE_BODY" || type == "FOCUS_BODY") {
+        if (type == "TYPE_BODY") {
             if (!phoneOperator || o.cursorBody == null || o.operatorNeedsOwner(action, null)) throw ScreenChanged()
             return null
         }
@@ -494,37 +494,19 @@ class AgentAccessibilityService : AccessibilityService(), AgentDevice {
                     gesture(Path().apply { moveTo(point.x.toFloat(), point.y.toFloat()) }, 75)
                 }
             }
-            "FOCUS_FIELD" -> {
-                if (!phoneOperator || Build.VERSION.SDK_INT<33) changed()
-                val point=checkedPreviewPoint(currentView,live)
-                val fresh=observe()
-                val id=live.getString("nodeId")
-                val field=fresh.nodes[id] ?: changed()
-                if (fresh.pkg!=currentView.pkg || fresh.window!=currentView.window || field!=currentView.nodes[id] ||
-                    !field.isEnabled || field.isPassword || !field.isInputField() || !field.screenBounds().contains(point.x,point.y) ||
-                    !fresh.clearPoint(id,point.x,point.y) || !bodyPointVisible(fresh.window,point) || approvalSummary(live,fresh)!=null) changed()
-                gesture(Path().apply { moveTo(point.x.toFloat(),point.y.toFloat()) },75)
-            }
-            "TAP_MEDIA" -> {
-                if (Build.VERSION.SDK_INT<33 || !pointerAvailable(currentView)) changed()
-                val point=checkedPreviewPoint(currentView,live)
-                val latest=observe()
-                if (latest.pkg!=currentView.pkg || latest.window!=currentView.window || latest.operatorNeedsOwner(live,null) ||
-                    latest.mediaAt(point)!=live.getString("nodeId") || !bodyPointVisible(latest.window,point)) changed()
-                gesture(Path().apply { moveTo(point.x.toFloat(),point.y.toFloat()) },75)
+            "POINTER_TAP" -> {
+                if (Build.VERSION.SDK_INT < 33 || !pointerAvailable(currentView)) changed()
+                val point = consumeTapPoint(currentView, live)
+                gesture(Path().apply { moveTo(point.x.toFloat(), point.y.toFloat()) }, 75)
             }
             "ENTER" -> sendEditorEnter(currentView)
             "TYPE_AT_POINT" -> {
                 if (Build.VERSION.SDK_INT < 33 || !pointerAvailable(currentView)) changed()
                 typeAtPoint(currentView,live)
             }
-            "FOCUS_BODY", "TYPE_BODY" -> {
+            "TYPE_BODY" -> {
                 if (!phoneOperator || Build.VERSION.SDK_INT < 33 || !currentView.sameCursorComposer(o, true)) changed()
-                if (type == "FOCUS_BODY") {
-                    val target = selectedBodyTarget(currentView,checkedPreviewPoint(currentView,live))
-                    if (!bodyPointVisible(currentView.window,target.point)) throw ManualAction(R.string.body_covered)
-                    gesture(Path().apply { moveTo(target.point.x.toFloat(),target.point.y.toFloat()) },75)
-                } else enterCursorBody(currentView,live.getString("text"),live.takeIf { it.has("previewId") })
+                enterCursorBody(currentView,live.getString("text"),live.takeIf { it.has("previewId") })
             }
             "TYPE" -> {
                 val requestedId=intendedNodeId(live,currentView) ?: changed()
