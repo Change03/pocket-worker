@@ -217,6 +217,18 @@ class AgentEngine(private val store: SecureStore, private val command: JSONObjec
     }
 
     private suspend fun handleManualAction(e: ManualAction): Boolean {
+        if (e is PointerBlocked && directSession) {
+            val message = t(e.resource) + " · " + e.detail
+            if (e.resource == R.string.direct_local_step) {
+                report("CANCELLED", message)
+                ledger("done")
+                return false
+            }
+            takingAction = false
+            ledger("observing")
+            directRetryHint = message
+            return true
+        }
         if (e is BodyCovered) {
             log("[$step] ${e.diagnostic}")
             android.util.Log.i("PocketWorkerBody", e.diagnostic)

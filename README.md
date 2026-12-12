@@ -12,16 +12,16 @@ Control apps on a spare Android phone from a browser on your iPhone, Android pho
 
 ## Download Pocket Worker for your spare Android
 
-The current Android release is **0.1.0-beta.27**.
+The current Android release is **0.1.0-beta.28**.
 
 | Which APK should I install? | Download |
 | --- | --- |
-| Follow the phone language. Korean phones open in Korean and English phones open in English. | [Standard APK](https://github.com/Change03/pocket-worker/releases/download/v0.1.0-beta.27/pocket-worker-v0.1.0-beta.27.apk) |
-| Open in English on the first launch, even on a Korean phone. | [English APK](https://github.com/Change03/pocket-worker/releases/download/v0.1.0-beta.27/pocket-worker-v0.1.0-beta.27-en.apk) |
+| Follow the phone language. Korean phones open in Korean and English phones open in English. | [Standard APK](https://github.com/Change03/pocket-worker/releases/download/v0.1.0-beta.28/pocket-worker-v0.1.0-beta.28.apk) |
+| Open in English on the first launch, even on a Korean phone. | [English APK](https://github.com/Change03/pocket-worker/releases/download/v0.1.0-beta.28/pocket-worker-v0.1.0-beta.28-en.apk) |
 
 Choose one file. Both contain the same controls and both languages. If Pocket Worker is already paired, tap **Update**, open it once and use your existing agent link. When updating an English installation, the English APK remembers a later choice of Korean or System.
 
-The APKs are available to everyone on GitHub Releases. Open the release in your spare phone’s browser, expand **Assets** and tap the `.apk` you chose. The `-en.apk` file is the English edition. The release also includes `SHA256SUMS.txt` with a separate checksum for each APK. [Release files and checksums](https://github.com/Change03/pocket-worker/releases/tag/v0.1.0-beta.27)
+The APKs are available to everyone on GitHub Releases. Open the release in your spare phone’s browser, expand **Assets** and tap the `.apk` you chose. The `-en.apk` file is the English edition. The release also includes `SHA256SUMS.txt` with a separate checksum for each APK. [Release files and checksums](https://github.com/Change03/pocket-worker/releases/tag/v0.1.0-beta.28)
 
 [APK download or installation blocked](#install-help) · [Accessibility access denied](#access-help) · [Change the app language](#app-language) · [Connect a browser agent](#browser-agents) · [Send a long post](#long-post)
 
@@ -114,6 +114,7 @@ You can give the next task in the same chat. For example, ask the agent to open 
 On the spare Android phone, open **Pocket Worker → Settings → Owner confirmation**. This setting applies to direct control from every connected browser and agent. Only someone using the spare phone can change it.
 
 - **On by default.** Direct control stops at ordinary prompts such as **Confirm** and **Submit**. Viewing benefits and collecting free points can continue. A Naver Pay button such as `10원 적립 혜택보기` can be selected from the control list or tapped on the screen preview.
+- **Tapping a benefit in the preview.** If the benefit has no entry in the control list, open **View current phone screen** and select it in the picture. Separate balance and conditional offer labels no longer block their entire group. If a tap is refused because the amount is unclear, Pocket Worker sends no tap and leaves the session open. Read the new screen before choosing another action. The status includes the check stage (`PREVIEW` or `LIVE`), reason, view class and bounds. It omits the amount and the original text.
 - **Off.** Connected agents can respond to ordinary prompts and submit forms on your behalf. This choice persists across restarts. Turn it back on at any time.
 - **Always handled on the phone.** Complete sign-in, payments, transfers, spending points and permission changes yourself. A reward offer that requires a purchase or sign-in still stops. If the target changes or the phone cannot verify the screen, read the screen again.
 

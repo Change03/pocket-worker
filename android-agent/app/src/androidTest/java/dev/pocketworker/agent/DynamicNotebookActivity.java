@@ -115,6 +115,36 @@ public class DynamicNotebookActivity extends Activity {
         feed.addView(feedTarget("Create", android.graphics.Color.GREEN, false), new LinearLayout.LayoutParams(-1, 112));
     }
 
+    private void showBenefitFeed() {
+        page.removeAllViews();
+        LinearLayout feed = new LinearLayout(this);
+        feed.setOrientation(LinearLayout.VERTICAL);
+        feed.setAccessibilityPaneTitle("N Pay 혜택");
+        page.addView(feed, new FrameLayout.LayoutParams(-1, -1));
+        status = label("Benefits ready");
+        feed.addView(status);
+        LinearLayout group = new LinearLayout(this);
+        group.setOrientation(LinearLayout.VERTICAL);
+        group.setOnClickListener(v -> status.setText("Wrong parent"));
+        feed.addView(group, new LinearLayout.LayoutParams(-1, 0, 1));
+        group.addView(label("포인트 1,234원 · 머니 500원"));
+        TextView hidden = label("테스트 상점 - 마음을 전하는 연말선물은 혜택보기");
+        hidden.setImportantForAccessibility(android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        hidden.setBackgroundColor(android.graphics.Color.GREEN);
+        hidden.setOnClickListener(v -> status.setText("Benefit touches " + ++clicks));
+        group.addView(hidden, new LinearLayout.LayoutParams(-1, 160));
+        group.addView(label("클릭하고 15원 받기"));
+        group.addView(label("스토어 알림받고 100원 받기"));
+        Button purchase = new Button(this);
+        purchase.setText("구매하고 15원 받기");
+        purchase.setOnClickListener(v -> status.setText("Wrong purchase"));
+        group.addView(purchase);
+        Button amount = new Button(this);
+        amount.setText("상품 1,000원");
+        amount.setOnClickListener(v -> status.setText("Wrong amount"));
+        group.addView(amount);
+    }
+
     private void showEditorReadout(String value) {
         getSystemService(android.view.inputmethod.InputMethodManager.class).hideSoftInputFromWindow(content.getWindowToken(), 0);
         content.removeAllViews();
@@ -153,6 +183,7 @@ public class DynamicNotebookActivity extends Activity {
             popup.showAtLocation(page, android.view.Gravity.CENTER, 0, 0);
         }
         if ("pointer-feed".equals(change)) showPointerFeed();
+        if ("benefit-feed".equals(change)) showBenefitFeed();
         if ("replace-feed".equals(change)) {
             page.removeAllViews();
             TextView next = label("Account overview");
@@ -223,6 +254,7 @@ public class DynamicNotebookActivity extends Activity {
             reward.addView(label("+10원"));
             content.addView(reward, 4);
         }
+        if ("open-benefit".equals(change)) search.setText("혜택보기");
         if ("masked-payment".equals(change)) {
             search.setText("혜택보기");
             search.setContentDescription("포인트 사용");

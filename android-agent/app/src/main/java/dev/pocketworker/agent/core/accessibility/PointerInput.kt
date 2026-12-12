@@ -212,13 +212,14 @@ internal suspend fun AgentAccessibilityService.consumeTapPoint(source: Observati
     val point = Point(old.area.left + (x.toLong() * (old.area.width() - 1) / 9999).toInt(),
         old.area.top + (y.toLong() * (old.area.height() - 1) / 9999).toInt())
     val before = old.layout ?: throw ManualAction(R.string.pointer_frame_unavailable)
-    if (!old.windowBounds.contains(point.x, point.y) || !before.allows(point)) throw ManualAction(R.string.direct_local_step)
+    if (!old.windowBounds.contains(point.x, point.y)) changed()
+    before.requireAllowed(point, live = false)
     val fresh = capturePointer(source, old.token, PointerCapture.VERIFY_TAP) ?: throw ManualAction(R.string.pointer_frame_unavailable)
     val after = fresh.layout ?: throw ManualAction(R.string.pointer_frame_unavailable)
     if (pointerFrame !== old || SystemClock.elapsedRealtime() - old.takenAt > 90_000) expired()
     if (fresh.area != old.area || fresh.windowBounds != old.windowBounds || fresh.rotation != old.rotation ||
         fresh.panes != old.panes) changed()
-    if (!after.allows(point)) throw ManualAction(R.string.direct_local_step)
+    after.requireAllowed(point, live = true)
     if (!before.stillShows(after, point, old.area)) changed()
     val geometry = pointerGeometry(source) ?: changed()
     if (geometry.display != old.area || geometry.window != old.windowBounds || geometry.rotation != old.rotation) changed()

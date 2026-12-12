@@ -3,6 +3,9 @@ package dev.pocketworker.agent
 import dev.pocketworker.agent.core.accessibility.isRewardAction
 import dev.pocketworker.agent.core.accessibility.needsOwnerForButton
 import dev.pocketworker.agent.core.accessibility.protectedPane
+import dev.pocketworker.agent.core.accessibility.protectedResource
+import dev.pocketworker.agent.core.accessibility.buttonRisk
+import dev.pocketworker.agent.core.accessibility.ControlRisk
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -25,6 +28,25 @@ class OwnerConfirmationTest {
         for (label in listOf("확인", "신청하기", "제출", "등록", "OK", "YES", "Confirm", "Submit")) {
             assertTrue(label, needsOwnerForButton(label, confirm = true))
             assertFalse(label, needsOwnerForButton(label, confirm = false))
+        }
+    }
+
+    @Test fun benefitFeedsSeparateLabelsFromPricesAndOptIns() {
+        for (label in listOf("테스트 상점 - 마음을 전하는 연말선물은 혜택보기", "클릭하고 15원 받기", "클릭 시 10원 적립")) {
+            assertTrue(label, isRewardAction(label))
+            assertNull(buttonRisk(label, true))
+        }
+        for (label in listOf("포인트 1,234원 · 머니 500원", "N Pay 포인트 2,000원", "스토어 알림받고 100원 받기")) {
+            assertFalse(label, isRewardAction(label))
+            assertEquals(label, ControlRisk.READOUT, buttonRisk(label, false))
+        }
+        assertEquals(ControlRisk.AMOUNT, buttonRisk("상품 1,000원", false))
+        assertFalse(protectedResource("naver_pay_benefits"))
+        assertTrue(protectedResource("naver_pay_payment_confirm"))
+        assertTrue(protectedResource("btn_pay"))
+        for (label in listOf("약관 동의하고 혜택보기", "로그인 후 혜택보기", "유료 가입하고 혜택보기", "구매하고 15원 받기")) {
+            assertFalse(label, isRewardAction(label))
+            assertEquals(label, ControlRisk.PROTECTED, buttonRisk(label, false))
         }
     }
 

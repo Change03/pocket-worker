@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.graphics.Point
 import android.graphics.Rect
 import android.view.accessibility.AccessibilityNodeInfo
+import dev.pocketworker.agent.R
 import kotlin.math.abs
 
 private data class TapAnchor(val role: String, val resource: String?, val label: String?, val bounds: Rect, val interactive: Boolean) {
@@ -17,8 +18,21 @@ private data class TapAnchor(val role: String, val resource: String?, val label:
     }
 }
 
+private data class TapGuard(val bounds: Rect, val role: String, val risk: ControlRisk)
+
+internal class PointerBlocked(risk: ControlRisk, role: String, bounds: Rect, live: Boolean) :
+    ManualAction(when (risk) {
+        ControlRisk.READOUT -> R.string.pointer_readout
+        ControlRisk.AMOUNT -> R.string.pointer_amount
+        ControlRisk.INCOMPLETE -> R.string.pointer_frame_unavailable
+        ControlRisk.PROMPT, ControlRisk.PROTECTED -> R.string.direct_local_step
+    }) {
+    private val source = role.substringAfterLast('.').takeIf { it.matches(Regex("[a-zA-Z][a-zA-Z0-9_$]{0,35}")) } ?: "View"
+    val detail = "${if (live) "LIVE" else "PREVIEW"}/${risk.name} · $source ${bounds.toShortString()}"
+}
+
 internal class PointerLayout private constructor(
-    private val anchors: List<TapAnchor>, private val blocked: List<Rect>, private val colors: IntArray
+    private val anchors: List<TapAnchor>, private val blocked: List<TapGuard>, private val colors: IntArray
 ) {
     companion object {
         private const val columns = 18
@@ -26,7 +40,7 @@ internal class PointerLayout private constructor(
 
         fun read(root: AccessibilityNodeInfo, view: Observation, bitmap: Bitmap): PointerLayout? {
             val anchors = mutableListOf<TapAnchor>()
-            val blocked = mutableListOf<Rect>()
+            val blocked = mutableListOf<TapGuard>()
             var visited = 0
             val composer = view.allowsPublishConfirmation()
             val confirm = view.confirmPrompts()
@@ -38,19 +52,25 @@ internal class PointerLayout private constructor(
                 val startsButton = (node.isClickable || node.isCheckable) && !node.isScrollable
                 val button = if (startsButton) bounds else parentButton
                 val reward = if (startsButton) {
-                    view.nodes[path] == node && view.clickControl(path)?.label?.let(::isRewardAction) == true
+                    node.text?.toString()?.let(::isRewardAction) == true ||
+                        node.contentDescription?.toString()?.let(::isRewardAction) == true ||
+                        view.nodes[path] == node && view.clickControl(path)?.label?.let(::isRewardAction) == true
                 } else parentReward
                 val role = node.className?.toString().orEmpty()
                 val resource = node.viewIdResourceName?.substringAfterLast('/')
                 val label = (node.contentDescription ?: node.text ?: node.hintText)?.toString()?.trim()?.takeIf(String::isNotEmpty)
                 if (!bounds.isEmpty && (interactive || resource != null || label != null || node.isScrollable)) {
                     anchors.add(TapAnchor(role, resource, label, bounds, interactive))
-                    if (node.blocksControl(composer, confirm, reward)) blocked.add(button ?: bounds)
+                    val risk = node.controlRisk(composer, confirm, reward)
+                    if (risk != null) {
+                        val area = if (risk == ControlRisk.READOUT) bounds else button ?: bounds
+                        blocked.add(TapGuard(area, role, risk))
+                    }
                 }
                 for (i in 0 until node.childCount) {
                     val child = node.getChild(i)
                     if (child != null && !visit(child, "$path.$i", button, reward, depth + 1)) return false
-                    if (child == null && view.body.optBoolean("truncated")) blocked.add(bounds)
+                    if (child == null && view.body.optBoolean("truncated")) blocked.add(TapGuard(bounds, role, ControlRisk.INCOMPLETE))
                 }
                 return true
             }
@@ -63,7 +83,10 @@ internal class PointerLayout private constructor(
         }
     }
 
-    fun allows(point: Point) = blocked.none { it.contains(point.x, point.y) }
+    fun requireAllowed(point: Point, live: Boolean) {
+        val guard = blocked.filter { it.bounds.contains(point.x, point.y) }.maxByOrNull { it.risk } ?: return
+        throw PointerBlocked(guard.risk, guard.role, guard.bounds, live)
+    }
 
     fun stillShows(other: PointerLayout, point: Point, display: Rect): Boolean {
         val tolerance = maxOf(6, minOf(display.width(), display.height()) / 50)

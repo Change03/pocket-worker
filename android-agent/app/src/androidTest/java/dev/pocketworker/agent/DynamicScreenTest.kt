@@ -1362,6 +1362,92 @@ class DynamicScreenTest {
         service.perform(service.resolvePointer(view, raw), view)
     }
 
+    @Test fun passiveBalanceAndOfferAmountsDoNotCoverAnUnlistedBenefit() = fixture { service, show ->
+        service.selectPhoneApps(job, operator = true)
+        show("benefit-feed")
+        val view = awaitScreen(service, "benefits feed") { it.toString().contains("스토어 알림받고") }
+        assertTrue(view.ownerConfirmation)
+        assertFalse(view.body.toString().contains("연말선물"))
+        val token = UUID.randomUUID().toString()
+        val raw = feedPoint(requireNotNull(service.preview(view, token)), token, false)
+        service.perform(service.resolvePointer(view, raw), view)
+        val clicked = awaitScreen(service,"only selected benefit") { it.toString().contains("Benefit touches 1") }
+        val purchase = clicked.nodes.entries.single { it.value.text == "구매하고 15원 받기" }.key
+        val error = runCatching { tapControl(service, clicked, purchase) }.exceptionOrNull()
+        assertEquals(R.string.direct_local_step, (error as? ManualAction)?.resource)
+        assertTrue(service.observe().body.toString().contains("Benefit touches 1"))
+    }
+
+    @Test fun ambiguousAmountKeepsTheSessionWithoutSendingOrReplayingATap() = fixture { service, show ->
+        service.selectPhoneApps(job, operator = true)
+        show("benefit-feed")
+        val feed = awaitScreen(service, "amount") { it.toString().contains("상품 1,000원") }
+        val amount = feed.nodes.values.single { it.text == "상품 1,000원" }.screenBounds()
+        val command = JSONObject().put("type","COMMAND").put("commandId",job).put("goal","Test benefit")
+            .put("controlScope","phone").put("operator",true).put("directSession",true).put("supportsPointer",true)
+            .put("deadline",Instant.now().plusSeconds(70).toString())
+        lateinit var engine: AgentEngine
+        val turns = mutableSetOf<String>()
+        var final = ""
+        engine = AgentEngine(SecureStore(test.targetContext), command, { raw ->
+            val message = JSONObject(raw)
+            if (message.getString("type") == "POINTER_FRAME") {
+                val token = message.getString("requestId")
+                val area = requireNotNull(service.pointerFrame).area
+                val action = if (turns.size == 1) {
+                    JSONObject().put("type", "POINTER_TAP").put("previewId", token)
+                        .put("x", (amount.centerX()-area.left)*9999/(area.width()-1))
+                        .put("y", (amount.centerY()-area.top)*9999/(area.height()-1))
+                } else feedPoint(message.getString("jpeg"), token, false)
+                engine.receive(JSONObject().put("type","DIRECT_ACTION").put("turnId",message.getString("turnId")).put("action",action))
+            } else {
+                final = message.getString("state")
+                engine.receive(JSONObject().put("type","ACK").put("seq",message.getInt("seq")))
+                message.optJSONObject("directTurn")?.let { turn ->
+                    val id = turn.getString("turnId")
+                    assertTrue(turns.add(id))
+                    if (turns.size == 2) {
+                        val hint = message.getString("display_status")
+                        assertTrue(hint, hint.contains("PREVIEW/AMOUNT"))
+                        assertFalse(hint.contains("1,000"))
+                        assertTrue(service.observe().body.toString().contains("Benefits ready"))
+                    }
+                    if (turns.size <= 2) {
+                        engine.receive(JSONObject().put("type","PREVIEW_REQUEST").put("commandId",job)
+                            .put("turnId",id).put("requestId",UUID.randomUUID().toString()))
+                    } else {
+                        assertTrue(service.observe().body.toString().contains("Benefit touches 1"))
+                        engine.receive(JSONObject().put("type","DIRECT_ACTION").put("turnId",id)
+                            .put("action",JSONObject().put("type","DONE").put("result","Checked")))
+                    }
+                }
+            }
+            true
+        }, {}, { service })
+        withTimeout(45000) { engine.run() }
+        assertEquals("DONE",final)
+        assertEquals(3,turns.size)
+    }
+
+    @Test fun livePaymentLabelReplacesBenefitAndPreventsTap() = fixture { service, show ->
+        service.selectPhoneApps(job, operator = true)
+        show("open-benefit")
+        val offer = awaitScreen(service, "offer") { it.toString().contains("혜택보기") }
+        val target = offer.nodes.values.single { it.text == "혜택보기" }.screenBounds()
+        val token = UUID.randomUUID().toString()
+        assertNotNull(service.preview(offer, token))
+        val area = requireNotNull(service.pointerFrame).area
+        val action = service.resolvePointer(offer, JSONObject().put("type", "POINTER_TAP").put("previewId", token)
+            .put("x", (target.centerX()-area.left)*9999/(area.width()-1))
+            .put("y", (target.centerY()-area.top)*9999/(area.height()-1)))
+        show("masked-payment")
+        val live = awaitScreen(service, "payment") { it.toString().contains("포인트 사용") }
+        assertEquals(offer.window,live.window)
+        val blocked = runCatching { service.perform(action, offer) }.exceptionOrNull()
+        assertTrue(blocked.toString(), blocked is PointerBlocked && blocked.detail.contains("LIVE/PROTECTED"))
+        assertTrue(service.observe().body.toString().contains("Clicks 0"))
+    }
+
     @Test fun freeBenefitsWorkByButtonAndPictureWithConfirmationOn() = fixture { service, show ->
         service.selectPhoneApps(job, operator = true)
         show("benefits")

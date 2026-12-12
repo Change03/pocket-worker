@@ -87,16 +87,18 @@ internal fun Observation.allowsPublishConfirmation(chrome: List<String> = editor
 internal fun Observation.confirmPrompts(chrome: List<String> = editorChrome() + panes): Boolean =
     ownerConfirmation || body.optBoolean("truncated") || chrome.any { protectedPane(it) }
 
-internal fun AccessibilityNodeInfo.blocksControl(composer: Boolean, confirm: Boolean, rewardGroup: Boolean): Boolean {
+internal fun AccessibilityNodeInfo.controlRisk(composer: Boolean, confirm: Boolean, rewardGroup: Boolean): ControlRisk? {
     val field = isInputField()
     val captions = listOfNotNull(contentDescription, hintText, if (field) null else text)
         .map { it.toString().buttonCaption() }
-    val resource = viewIdResourceName?.substringAfterLast('/')?.replace('_', ' ').orEmpty()
-    return isPassword || (!isEnabled && (isClickable || field)) ||
-        protectedLabel(resource) || field && fieldRisk.containsMatchIn(resource) || captions.any {
-        field && fieldRisk.containsMatchIn(it) ||
-            needsOwnerForButton(it, confirm, rewardGroup, composer && publishLabel.matches(it))
-    }
+    val resource = viewIdResourceName?.substringAfterLast('/').orEmpty()
+    if (isPassword || (!isEnabled && (isClickable || field)) || protectedResource(resource) ||
+        field && (fieldRisk.containsMatchIn(resource) || captions.any(fieldRisk::containsMatchIn))) return ControlRisk.PROTECTED
+    val container = !isClickable && !isCheckable && !field && childCount > 0
+    return captions.mapNotNull {
+        if (container && isRewardHeading(it)) return@mapNotNull null
+        buttonRisk(it, confirm, rewardGroup, composer && publishLabel.matches(it))
+    }.maxOrNull()
 }
 
 private val cancelWriting = Regex("""(?:글\s*)?작성\s*취소|cancel (?:writing|post|editing)|discard (?:draft|post)""", RegexOption.IGNORE_CASE)
@@ -229,7 +231,7 @@ internal fun Observation.operatorNeedsOwner(action: JSONObject, label: String?):
             val composer = publishLabel.matches(caption) && allowsPublishConfirmation(chrome)
             if (needsOwnerForButton(caption, confirm, reward, composer)) return true
             nodes.any { (path, node) ->
-                (path == selected.id || path.startsWith("${selected.id}.")) && node.blocksControl(composer, confirm, reward)
+                (path == selected.id || path.startsWith("${selected.id}.")) && node.controlRisk(composer, confirm, reward) != null
             }
         }
         "BACK", "SCROLL" -> false
