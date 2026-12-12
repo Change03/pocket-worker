@@ -44,6 +44,7 @@ class AgentEngine(private val store: SecureStore, private val command: JSONObjec
     private val usesPhoneApps = phoneControl || automaticApps
     private val answers = ArrayDeque<String>()
     private var directRetryHint: String? = null
+    private var pictureTap = false
     private var lastBodyTurn: String? = null
     private var inspectBodyTurn: String? = null
 
@@ -140,6 +141,7 @@ class AgentEngine(private val store: SecureStore, private val command: JSONObjec
         service.ensureDisplayReady()
         check(until == null || android.os.SystemClock.elapsedRealtime() < until) { t(R.string.wait_expired) }
         val raw = choice.getJSONObject("action")
+        pictureTap = raw.optString("type") == "POINTER_TAP"
         lastBodyTurn = view.id.takeIf { raw.optString("type") in setOf("TYPE_BODY","TYPE_AT_POINT") }
         if (raw.optString("type")=="ENTER") {
             require(screen.optBoolean("enterKey"))
@@ -218,14 +220,17 @@ class AgentEngine(private val store: SecureStore, private val command: JSONObjec
     }
 
     private suspend fun handleManualAction(e: ManualAction): Boolean {
-        if (e is PointerBlocked && directSession) {
-            val message = t(e.resource) + " · " + e.detail
-            if (e.resource == R.string.direct_local_step) {
+        val stalePicture = pictureTap && e.resource in setOf(R.string.pointer_frame_expired,
+            R.string.pointer_frame_unavailable, R.string.pointer_changed)
+        if (directSession && (e is PointerBlocked || stalePicture)) {
+            val message = if (e is PointerBlocked) t(e.resource) + " · " + e.detail
+                else t(R.string.pointer_skipped, t(e.resource))
+            takingAction = false
+            if (e is PointerBlocked && e.stopSession) {
                 report("CANCELLED", message)
                 ledger("done")
                 return false
             }
-            takingAction = false
             ledger("observing")
             directRetryHint = message
             return true
@@ -303,6 +308,7 @@ class AgentEngine(private val store: SecureStore, private val command: JSONObjec
             device()?.prepareDisplay(id,end ?: Long.MAX_VALUE)
             while (persistentDirect || step < stepLimit || reuseStep) {
                 guard()
+                pictureTap = false
                 val service = device() ?: error(t(R.string.enable_service))
                 try {
                     service.ensureDisplayReady()
@@ -371,6 +377,7 @@ class AgentEngine(private val store: SecureStore, private val command: JSONObjec
                             var approval: ApprovalBinding? = null
                             if (summary != null) {
                                 if (directSession) {
+                                    if (type == "CLICK") fresh.recoverableClickBlock(live)?.let { throw it }
                                     report("CANCELLED",t(R.string.direct_local_step))
                                     ledger("done")
                                     return
@@ -441,6 +448,10 @@ class AgentEngine(private val store: SecureStore, private val command: JSONObjec
                     report("RUNNING",t(R.string.reauth_ok))
                 } catch (e: ManualAction) {
                     if (!handleManualAction(e)) return
+                    if (e is PointerBlocked || pictureTap) {
+                        previous = ""
+                        repeats = 0
+                    }
                 }
             }
             report("FAILED",t(R.string.step_limit,stepLimit))

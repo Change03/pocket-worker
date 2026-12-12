@@ -1376,7 +1376,124 @@ class DynamicScreenTest {
         val choice = JSONObject().put("type","POINTER_TAP").put("previewId",token)
             .put("x",(target.centerX()-area.left)*9999/(area.width()-1))
             .put("y",(target.centerY()-area.top)*9999/(area.height()-1))
+        if (variant == "ocr-icon-wide") {
+            choice.put("x",(target.right-60-area.left)*9999/(area.width()-1))
+                .put("y",(target.bottom-44-area.top)*9999/(area.height()-1))
+        }
         return view to service.resolvePointer(view, choice)
+    }
+
+    @Test fun dismissalControlsWorkAboveProtectedParentsButNeverOnThePurchaseItself() = fixture { service,show ->
+        service.selectPhoneApps(job,operator = true)
+        val variants = listOf("ocr-popup-close","ocr-popup-cancel","ocr-popup-hide","ocr-icon-parent",
+            "ocr-icon-nested","ocr-icon-wide","ocr-dont-show")
+        for ((index,variant) in variants.withIndex()) {
+            val (view,action) = rewardPicture(service,show,variant)
+            try { service.perform(action,view) }
+            catch (e: PointerBlocked) { throw AssertionError("$variant ${e.detail}",e) }
+            awaitScreen(service,variant) { it.toString().contains("Reward touches ${index+1}") }
+        }
+        val (view,action) = rewardPicture(service,show,"ocr-icon-payment")
+        val rejected = runCatching { service.perform(action,view) }.exceptionOrNull()
+        assertTrue(rejected is PointerBlocked && rejected.stopSession && "PROTECTED" in rejected.detail)
+        assertTrue(service.observe().body.toString().contains("ocr-icon-payment"))
+    }
+
+    @Test fun couponAndVisitRecheckDecorationsAndBlockNewAmountsAndInsurance() = fixture { service,show ->
+        service.selectPhoneApps(job,operator = true)
+        for ((index,variant) in listOf("ocr-coupon","ocr-visit").withIndex()) {
+            val (view,action) = rewardPicture(service,show,variant)
+            if (variant=="ocr-coupon") { show("ocr-accent"); service.settle() }
+            try { service.perform(action,view) }
+            catch (e: PointerBlocked) { throw AssertionError("$variant ${e.detail}",e) }
+            awaitScreen(service,variant) { it.toString().contains("Reward touches ${index+1}") }
+        }
+        val (original,action) = rewardPicture(service,show,"ocr-coupon")
+        show("ocr-new-amount")
+        service.settle()
+        val changed = runCatching { service.perform(action,original) }.exceptionOrNull()
+        assertTrue(changed is PointerBlocked && !changed.stopSession && "LIVE/AMOUNT" in changed.detail)
+        assertNull(service.pointerFrame)
+        val (insurance,attempt) = rewardPicture(service,show,"ocr-insurance")
+        assertTrue(runCatching { service.perform(attempt,insurance) }.exceptionOrNull() is PointerBlocked)
+        assertTrue(service.observe().body.toString().contains("ocr-insurance"))
+    }
+
+    @Test fun declinedPreviewLiveAndExpiredTapsLeaveTheSameSessionRunning() = fixture { service,show ->
+        service.selectPhoneApps(job,operator=true)
+        show("ocr-price")
+        val original = awaitScreen(service,"offer") { it.toString().contains("ocr-price") }
+        val tile = original.nodes.values.single { it.viewIdResourceName?.endsWith("/button1")==true }.screenBounds()
+        val command = JSONObject().put("type","COMMAND").put("commandId",job).put("goal","Try another card")
+            .put("controlScope","phone").put("operator",true).put("directSession",true).put("supportsPointer",true)
+            .put("language","en").put("stepLimit",50).put("deadline",Instant.now().plusSeconds(110).toString())
+        val turns = linkedSetOf<String>()
+        val states = mutableListOf<String>()
+        val reports = kotlinx.coroutines.channels.Channel<JSONObject>(8)
+        val engine = AgentEngine(SecureStore(test.targetContext),command,{ raw ->
+            reports.trySend(JSONObject(raw)).isSuccess
+        },{}, { service })
+        fun reply(turn: String, action: JSONObject) {
+            engine.receive(JSONObject().put("type","DIRECT_ACTION").put("turnId",turn).put("action",action))
+        }
+        suspend fun handle(frame: JSONObject) {
+            assertEquals(job,frame.getString("commandId"))
+            if (frame.getString("type")=="POINTER_FRAME") {
+                val area = requireNotNull(service.pointerFrame).area
+                if (turns.size == 2) {
+                    show("ocr-new-amount")
+                    awaitScreen(service,"new amount") { it.toString().contains("ocr-price-live") }
+                }
+                if (turns.size == 3) service.pointerFrame = null
+                reply(frame.getString("turnId"),JSONObject().put("type","POINTER_TAP")
+                    .put("previewId",frame.getString("requestId"))
+                    .put("x",(tile.centerX()-area.left)*9999/(area.width()-1))
+                    .put("y",(tile.centerY()-area.top)*9999/(area.height()-1)))
+            } else {
+                states.add(frame.getString("state"))
+                engine.receive(JSONObject().put("type","ACK").put("seq",frame.getInt("seq")))
+                frame.optJSONObject("directTurn")?.let { turn ->
+                    val id=turn.getString("turnId")
+                    assertTrue(turns.add(id))
+                    val hint=frame.getString("display_status")
+                    assertEquals("RUNNING",states.last())
+                    if (turns.size in 2..5) {
+                        val code=listOf("PREVIEW/AMOUNT/OCR","LIVE/AMOUNT","expired","LIVE/AMOUNT")[turns.size-2]
+                        assertTrue("Turn ${turns.size} expected $code, received $hint", "No tap sent" in hint && code in hint)
+                        assertNull(service.pointerFrame)
+                        assertTrue(service.observe().body.toString().contains("ocr-price"))
+                    }
+                    when (turns.size) {
+                        1,2,3 -> {
+                            if (turns.size==2) {
+                                show("ocr-redraw")
+                                awaitScreen(service,"coupon rendered") { it.toString().contains("ocr-price-preview") }
+                            }
+                            engine.receive(JSONObject().put("type","PREVIEW_REQUEST").put("commandId",job)
+                                .put("turnId",id).put("requestId",UUID.randomUUID().toString()))
+                        }
+                        4,5 -> {
+                            val controls=turn.getJSONArray("controls")
+                            val label=if (turns.size==4) "15원" else "클릭 15원 혜택보기"
+                            val selected=(0 until controls.length()).map(controls::getJSONObject).single { it.getString("label")==label }
+                            reply(id,JSONObject().put("type","CLICK").put("nodeId",selected.getString("id")))
+                        }
+                        6 -> {
+                            assertTrue(service.observe().body.toString().contains("Other touches 1"))
+                            reply(id,JSONObject().put("type","DONE").put("result","checked"))
+                        }
+                        else -> fail(hint)
+                    }
+                }
+            }
+        }
+        withTimeout(90_000) {
+            launch { try { engine.run() } finally { reports.close() } }
+            for (frame in reports) handle(frame)
+        }
+        assertEquals(6,turns.size)
+        assertEquals("DONE",states.last())
+        assertTrue(states.dropLast(1).all { it=="RUNNING" })
     }
 
     @Test fun clickPillReadsTwoLinesOrTheAccessibleRowButNeverAnAdjacentLine() = fixture { service, show ->

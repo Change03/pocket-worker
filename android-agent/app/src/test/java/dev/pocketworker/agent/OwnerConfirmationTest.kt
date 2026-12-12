@@ -12,6 +12,33 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class OwnerConfirmationTest {
+    @Test fun payBrandCannotClearAnOrdinaryPaymentButton() {
+        for (label in listOf("N Pay","Pay","N Pay 결제","N Pay 구매 쿠폰 15원","N Pay 보험 보러가기",
+            "N Pay 15원 송금","N Pay 쿠폰 15원 본인 인증","N Pay 쿠폰 15원 개인정보"))
+            assertEquals(label,ControlRisk.PROTECTED,buttonRisk(label,false))
+        assertEquals(ControlRisk.AMOUNT,buttonRisk("N Pay 쿠폰",true))
+        assertEquals(ControlRisk.AMOUNT,buttonRisk("N Pay 15원 보러가기",true))
+    }
+
+    @Test fun rewardsOnCouponAndVisitCardsNeedOneSmallCreditAndNoCommitment() {
+        for (label in listOf("쿠폰 15원", "N Pay 쿠폰 카드 15원", "코인 1원", "🪙 15 원", "15원\n보러가기", "보러 가기 100원")) {
+            assertTrue(label,verifiedRewardRow(label,emptyList(),benefits=true))
+            assertFalse(label,verifiedRewardRow(label,emptyList()))
+        }
+        assertTrue(verifiedRewardRow("15원",listOf("쿠폰"),benefits=true))
+        assertTrue(verifiedRewardRow("보러가기",listOf("15원"),benefits=true))
+        assertTrue(verifiedRewardRow("15원",listOf("N Pay 쿠폰 15원"),benefits=true))
+        assertEquals(ControlRisk.AMOUNT,buttonRisk("N Pay 쿠폰 15원",true))
+        for (label in listOf("쿠폰 0원","쿠폰 101원","쿠폰 1,015원","쿠폰 1.5원","쿠폰 -15원","15원","쿠폰 15원 30원",
+            "가입 후 쿠폰 15원","쿠폰 15원 결제","보험 15원 보러가기","무료 보험 쿠폰 15원","차량 구매 15원 보러가기",
+            "15원 할인 쿠폰","15원 보러가기 가격","동의 쿠폰 15원","개인정보 입력 15원 보러가기","쿠폰 15원 사용")) {
+            assertFalse(label,verifiedRewardRow(label,emptyList(),benefits=true))
+        }
+        for (other in listOf("보험","결제","포인트 사용","30원","구매","개인정보 수집","로그인","인증")) {
+            assertFalse(other,verifiedRewardRow("쿠폰 15원",listOf(other),benefits=true))
+        }
+    }
+
     @Test fun aClickPillMayPrecedeFollowOrSplitOneRewardLine() {
         for (row in listOf("클릭하고\n15원 받기\n클릭","클릭\n클릭하고 15원 받기",
             "클릭하고 클릭 15원 받기","15원 받기 클릭","클릭하고 100원 받기 클릭")) {
@@ -30,8 +57,12 @@ class OwnerConfirmationTest {
     }
 
     @Test fun navigationRequiresAnExactNameOrIdAndTabsBelongAtTheBottom() {
-        for (label in listOf("닫기","X","×","팝업 닫기 버튼","Close","취소","Cancel"))
+        for (label in listOf("닫기","X","×","팝업 닫기 버튼","Close","취소","Cancel","오늘 하루 보지 않기",
+            "다시 보지 않기","7일간 보지 않기","오늘은 그만 보기","Don't show again"))
             assertTrue(label,ordinaryNavigation(label,null,false))
+        assertFalse(ordinaryNavigation("구매 취소",null,false))
+        assertFalse(ordinaryNavigation("다시 보지 않기 및 가입",null,false))
+        assertFalse(ordinaryNavigation("로그인 취소",null,false))
         assertTrue(ordinaryNavigation(null,"btn_close",false))
         assertTrue(ordinaryNavigation("혜택 탭",null,true))
         assertFalse(ordinaryNavigation("혜택 탭",null,false))

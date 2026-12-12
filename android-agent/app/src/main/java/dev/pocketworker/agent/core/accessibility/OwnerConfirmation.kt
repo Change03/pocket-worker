@@ -25,6 +25,8 @@ private val wonAmount = Regex("""\d[\d,.]*원""")
 private val clickBadge = Regex("""(?:[nⓃ])?클릭(?:하고|시|하면)?(?:클릭)?[+＋]?[1-9]\d{0,2}원(?:혜택보기|포인트받기|적립(?:하기)?|받기)?(?:클릭)?$""")
 private val rewardPill = Regex("""(?:클릭하고|클릭시|클릭하면)?[+＋]?[1-9]\d{0,2}원(?:받기|적립(?:하기)?)클릭""")
 private val rewardCue = Regex("""혜택보기|포인트(?:받기|적립|모으기)|원적립""")
+private val benefitCue = Regex("""쿠폰|코인|보러가기|동전|[Ⓝ🪙]""", RegexOption.IGNORE_CASE)
+private val paidOffer = Regex("""보험|대출|구매|가격|상품가|할인|판매|결제|수강료|이용료|원부터|개인정보|insurance|premium|loan|price|discount""")
 private val rewardConflict = Regex("""지불|지급하기|청약|보내기|충전|포인트쓰기|사용|전환|차감|교환|수수료|상품가격|판매가|장바구니|기부|정기|납부|찜하기|알림|구독|카드|결재|subscription|signup|register|consent|purchase|checkout|[-−₩$€£]\d""")
 private val transactionTitle = Regex("""(?:$brand)?(?:주문결제|결제|송금|이체|포인트사용|포인트전환|충전)(?:확인|하기|진행|내역)?""")
 internal fun isTransactionTitle(text: String) = text.length < 48 && transactionTitle.matches(text.compact())
@@ -38,11 +40,12 @@ internal fun clearRewardContext(label: String): Boolean {
     val plain = payBrand.replace(label, "NPay")
     val compact = plain.compact()
     return !protectedOperation.containsMatchIn(plain) && !protectedOperation.containsMatchIn(compact) &&
-        !conditions.containsMatchIn(compact) && !rewardConflict.containsMatchIn(compact) &&
+        !conditions.containsMatchIn(compact) && !paidOffer.containsMatchIn(compact) &&
+        !rewardConflict.containsMatchIn(compact.replace("쿠폰카드","쿠폰")) &&
         smallWonAmounts(compact).all { it in 1..MAX_OCR_CREDIT_WON }
 }
 
-internal fun verifiedRewardRow(visible: String, labels: List<String>): Boolean {
+internal fun verifiedRewardRow(visible: String, labels: List<String>, benefits: Boolean = false): Boolean {
     if (!clearRewardContext(visible) || !labels.all(::clearRewardContext)) return false
     val pixels = visible.compact()
     val joined = labels.joinToString(" ")
@@ -51,6 +54,11 @@ internal fun verifiedRewardRow(visible: String, labels: List<String>): Boolean {
     val amounts = smallWonAmounts(pixels)
     val readable = smallWonAmounts(hints).distinct()
     if (amounts.size > 1 || readable.size > 1) return false
+    val card = benefits && (benefitCue.containsMatchIn(pixels) || benefitCue.containsMatchIn(hints))
+    if (card && (amounts + readable).distinct().size == 1) {
+        if (amounts.isEmpty() && pixels.any(Char::isDigit)) return false
+        return true
+    }
     fun reward(text: String) = clickBadge.containsMatchIn(text) || rewardPill.matches(text) ||
         rewardCue.containsMatchIn(text) || clickReward.matches(text)
     if (amounts.isEmpty()) {
@@ -63,8 +71,11 @@ internal fun verifiedRewardRow(visible: String, labels: List<String>): Boolean {
     return reward(pixels) || rewardAmount.matches(pixels) && reward(hints)
 }
 
-private val dismissCaption = Regex("""(?:팝업|광고|안내)?닫기|취소|[x×✕✖]|close(?:popup|dialog|ad)?|dismiss|cancel""")
+private val dismissCaption = Regex("""(?:팝업|광고|안내|창|이창)?닫기|취소|[x×✕✖]|close(?:popup|dialog|ad)?|dismiss|cancel""")
+private val hideCaption = Regex("""(?:(?:오늘(?:은|하루(?:동안)?)?|[1-9]\d?일(?:간|동안)?)?(?:다시)?(?:보지않기|안보기|그만보기|표시하지않기|열지않기)|don['’]?tshow(?:this)?again|donotshow(?:this)?again)""")
 private val dismissId = Regex("""(?:(?:btn|button|ic|icon|popup|dialog|ad)_?)*(?:close|dismiss|cancel)(?:_?(?:button|btn|icon))?""")
+internal fun hidePopup(label: String) = hideCaption.matches(label.compact())
+internal fun dismissPopup(label: String) = dismissCaption.matches(label.compact()) || hidePopup(label)
 private val tabCaption = Regex("""(?:홈|메인|혜택|포인트|쇼핑|내역|자산|전체|더보기|메뉴|마이|home|benefits|points|shop|history|more|menu|my)(?:탭|tab)?""")
 private val tabId = Regex("""(?:bottom_?nav(?:igation)?|nav|tab)_?(?:home|benefits|points|shop|history|more|menu|my)""")
 
@@ -72,7 +83,7 @@ internal fun ordinaryNavigation(label: String?, resource: String?, bottom: Boole
     val caption = label?.compact().orEmpty()
     val id = resource?.lowercase().orEmpty()
     if (protectedResource(id)) return false
-    if (caption.isNotEmpty()) return dismissCaption.matches(caption) || bottom && tabCaption.matches(caption)
+    if (caption.isNotEmpty()) return dismissPopup(caption) || bottom && tabCaption.matches(caption)
     return dismissId.matches(id) || bottom && tabId.matches(id)
 }
 
@@ -89,7 +100,7 @@ private val protectedOperation = Regex(listOf(
     """결제|송금|이체|출금|입금""",
     """결제수단|카드\s*(?:번호|등록)|계좌|금액|구매|주문\s*(?:하기|확정|내역)|예약\s*결제|정기\s*(?:결제|구독)|구독\s*(?:신청|하기)|청구""",
     """(?:포인트|머니|적립금|캐시)\s*(?:를\s*)?(?:사용|쓰기|쓸게요|차감|전환|교환|보내|선물|인출|충전|환전|환급|기부|결제)|(?:사용|차감)\s*포인트""",
-    """탈퇴|삭제|초기화|연결\s*(?:허용|승인)|권한|접근\s*허용|본인\s*확인|인증|로그인|비밀\s*번호|복구\s*(?:코드|키)|보안\s*(?:설정|키)""",
+    """탈퇴|삭제|초기화|연결\s*(?:허용|승인)|권한|접근\s*허용|본인\s*확인|인증|로그인|비밀\s*번호|복구\s*(?:코드|키)|보안\s*(?:설정|키)|개인\s*정보|보험""",
     """\b(?:pay|paying|payment|checkout|buy|purchase|transfer|withdraw|subscribe|subscription|recipient|delete|erase|reset|permission|authorize|authorise|authentication|consent|approve|password|passkey|sign[ -]?in|log[ -]?in|otp|mfa|2fa)\b""",
     """bank account|credit card|billing|account recovery|verification|security key|place order|factory reset|pair device|access token|api key""",
     """(?:spend|use|redeem|donate|send|convert|exchange)\s+(?:your\s+)?points?"""
@@ -115,7 +126,14 @@ internal fun buttonRisk(
     if (isRewardAction(text) || rewardGroup && rewardAmount.matches(text.compact())) return null
     val short = text.takeIf { it.length <= 120 }?.compact()
     if (short != null && (balance.matches(short) || conditionalOffer.matches(short))) return ControlRisk.READOUT
-    if (protectedOperation.containsMatchIn(text) || explicitConsent.matches(text)) return ControlRisk.PROTECTED
+    if (explicitConsent.matches(text)) return ControlRisk.PROTECTED
+    if (protectedOperation.containsMatchIn(text)) {
+        if (short != null && payBrand.containsMatchIn(text) &&
+            (wonAmount.containsMatchIn(short) || benefitCue.containsMatchIn(short)) && clearRewardContext(text)) {
+            return ControlRisk.AMOUNT
+        }
+        return ControlRisk.PROTECTED
+    }
     if (short != null && short.endsWith("혜택보기") && (conditions.containsMatchIn(short) || protectedOperation.containsMatchIn(short))) return ControlRisk.PROTECTED
     if (price.containsMatchIn(text)) return ControlRisk.AMOUNT
     if (confirm && ordinaryPrompt.matches(text) && !publishing) return ControlRisk.PROMPT

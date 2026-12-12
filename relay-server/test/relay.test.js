@@ -765,9 +765,26 @@ test("local Wrangler relay", { timeout: 150000 }, async t => {
     await result(req(path+"/actions",grant.token,tap),202);
     assert.deepEqual((await take("DIRECT_ACTION")).action,tap.action);
     await result(req(path+"/actions",grant.token,tap),202);
+    await t.test("a declined reward tap keeps its session and accepts a different action exactly once",async ()=>{
+      const next=randomUUID(), hint="No tap sent. Check the screen. · PREVIEW/AMOUNT/OCR · View [98,1562][981,1733]";
+      w.send(JSON.stringify({type:"REPORT",commandId:job.commandId,seq:2,step:2,state:"RUNNING",
+        summary:"Feed",display_status:hint,directTurn:{turnId:next,currentApp:"Feed",inApp:true,pointer:true,
+          controls:[{id:"r.2",kind:"tap",label:"닫기"}],text:[]}}));
+      assert.equal((await take("ACK")).state,"RUNNING");
+      const active=await result(req(path,grant.token));
+      assert.equal(active.commandId,job.commandId);
+      assert.equal(active.state,"RUNNING");
+      assert.equal(active.display_status,hint);
+      assert.equal(active.directTurn.turnId,next);
+      assert.equal((await req(path+"/actions",grant.token,{...tap,turnId:next})).status,409);
+      const close={turnId:next,action:{type:"CLICK",nodeId:"r.2"}};
+      await result(req(path+"/actions",grant.token,close),202);
+      assert.deepEqual((await take("DIRECT_ACTION")).action,close.action);
+      await result(req(path+"/actions",grant.token,close),202);
+    });
     await result(webAdmin("/delegates/"+grant.id,"DELETE"));
     assert.equal((await take("CANCEL")).commandId,job.commandId);
-    w.send(JSON.stringify({type:"REPORT",commandId:job.commandId,seq:2,step:1,state:"CANCELLED",summary:"Stopped"}));
+    w.send(JSON.stringify({type:"REPORT",commandId:job.commandId,seq:3,step:2,state:"CANCELLED",summary:"Stopped"}));
     await take("ACK");await frames.return();
   });
 

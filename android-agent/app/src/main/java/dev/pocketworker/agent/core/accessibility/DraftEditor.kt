@@ -92,13 +92,14 @@ internal fun AccessibilityNodeInfo.controlRisk(composer: Boolean, confirm: Boole
     val captions = listOfNotNull(contentDescription, hintText, if (field) null else text)
         .map { it.toString().buttonCaption() }
     val resource = viewIdResourceName?.substringAfterLast('/').orEmpty()
-    if (isPassword || (!isEnabled && (isClickable || field)) || protectedResource(resource) ||
+    if (isPassword || protectedResource(resource) ||
         field && (fieldRisk.containsMatchIn(resource) || captions.any(fieldRisk::containsMatchIn))) return ControlRisk.PROTECTED
     val container = !isClickable && !isCheckable && !field && childCount > 0
-    return captions.mapNotNull {
+    val risk = captions.mapNotNull {
         if (container && isRewardHeading(it)) return@mapNotNull null
         buttonRisk(it, confirm, rewardGroup, composer && publishLabel.matches(it))
     }.maxOrNull()
+    return if (!isEnabled && (isClickable || field)) maxOf(ControlRisk.INCOMPLETE, risk ?: ControlRisk.INCOMPLETE) else risk
 }
 
 private val cancelWriting = Regex("""(?:글\s*)?작성\s*취소|cancel (?:writing|post|editing)|discard (?:draft|post)""", RegexOption.IGNORE_CASE)
@@ -204,6 +205,27 @@ internal fun namedBodyEditor(hint: CharSequence?, name: String?) =
 internal fun bodyEditorInfo(hint: CharSequence?, name: String?): Boolean =
     listOf(hint,name).none { value -> value != null && (fieldRisk.containsMatchIn(value) || titleMark.matches(editorKey(value))) }
 
+private fun Observation.buttonGuard(selected: ClickControl, chrome: List<String>): ControlRisk? {
+    val caption = selected.label.buttonCaption()
+    val reward = isRewardAction(caption)
+    val confirm = confirmPrompts(chrome)
+    val composer = publishLabel.matches(caption) && allowsPublishConfirmation(chrome)
+    val branch = nodes.filterKeys { it == selected.id || it.startsWith(selected.id + ".") }.values
+    return (branch.mapNotNull { it.controlRisk(composer, confirm, reward) } +
+        listOfNotNull(buttonRisk(caption, confirm, reward, composer))).maxOrNull()
+}
+
+internal fun Observation.recoverableClickBlock(action: JSONObject): PointerBlocked? {
+    val chrome = editorChrome() + panes
+    if (chrome.any(guardedContext::containsMatchIn) || panes.any(::protectedPane) ||
+        chrome.any(::isTransactionTitle)) return null
+    val selected = intendedNodeId(action, this)?.let(::clickControl) ?: return null
+    val node = nodes[selected.id] ?: return null
+    val risk = buttonGuard(selected, chrome) ?: return null
+    if (risk == ControlRisk.PROTECTED) return null
+    return PointerBlocked(risk, node.className?.toString().orEmpty(), node.screenBounds(), live = true)
+}
+
 internal fun Observation.operatorNeedsOwner(action: JSONObject, label: String?): Boolean {
     if (pkg.isEmpty()) return true
     val chrome = editorChrome() + panes
@@ -226,13 +248,9 @@ internal fun Observation.operatorNeedsOwner(action: JSONObject, label: String?):
             val selected = id?.let(::clickControl)
             if (caption.isBlank() || selected == null || selected.label != label) return true
             val reward = isRewardAction(caption)
-            if (body.optBoolean("truncated") && !navigationLabel.matches(caption) && !isDraftLabel(caption) && !reward) return true
-            val confirm = confirmPrompts(chrome)
-            val composer = publishLabel.matches(caption) && allowsPublishConfirmation(chrome)
-            if (needsOwnerForButton(caption, confirm, reward, composer)) return true
-            nodes.any { (path, node) ->
-                (path == selected.id || path.startsWith("${selected.id}.")) && node.controlRisk(composer, confirm, reward) != null
-            }
+            if (body.optBoolean("truncated") && !navigationLabel.matches(caption) && !dismissPopup(caption) &&
+                !isDraftLabel(caption) && !reward) return true
+            buttonGuard(selected, chrome) != null
         }
         "BACK", "SCROLL" -> false
         else -> true

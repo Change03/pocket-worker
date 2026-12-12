@@ -147,6 +147,7 @@ public class DynamicNotebookActivity extends Activity {
 
     private String rewardArtwork;
     private android.view.View rewardTile;
+    private boolean rewardAccent;
 
     private void showRewardControls(String variant) {
         page.removeAllViews();
@@ -161,8 +162,11 @@ public class DynamicNotebookActivity extends Activity {
         boolean glyph = variant.startsWith("ocr-icon");
         FrameLayout strip = new FrameLayout(this);
         strip.setImportantForAccessibility(android.view.View.IMPORTANT_FOR_ACCESSIBILITY_YES);
-        if (!row && !glyph) {
-            strip.setContentDescription("15원");
+        if (variant.equals("ocr-icon-parent")) {
+            strip.setOnClickListener(v -> status.setText("Wrong area"));
+            strip.addView(label("포인트 사용"),new FrameLayout.LayoutParams(240,90));
+        } else if (!row && (!glyph || variant.equals("ocr-icon-nested"))) {
+            strip.setContentDescription(variant.startsWith("ocr-popup") || glyph ? "포인트 사용" : "15원");
             strip.setOnClickListener(v -> status.setText("Wrong area"));
         }
         FrameLayout.LayoutParams band = new FrameLayout.LayoutParams(-1, tab ? 110 : 200,
@@ -194,6 +198,10 @@ public class DynamicNotebookActivity extends Activity {
                     p.setTextAlign(android.graphics.Paint.Align.CENTER);
                     canvas.drawText("클릭",x,y+13,p);
                 } else if (glyph) {
+                    if (variant.equals("ocr-icon-wide")) {
+                        x = getWidth() - 60;
+                        y = getHeight() - 44;
+                    }
                     p.setColor(android.graphics.Color.BLACK);
                     p.setStrokeWidth(4);
                     if (variant.equals("ocr-icon-plus")) {
@@ -206,16 +214,19 @@ public class DynamicNotebookActivity extends Activity {
                 }
             }
         };
+        boolean hide = variant.equals("ocr-popup-hide");
+        if (hide) rewardTile = new android.widget.CheckBox(this);
         rewardTile.setId(android.R.id.button1);
-        rewardTile.setContentDescription(row || glyph ? "15원" :
-            tab ? "혜택 탭" : variant.equals("ocr-cancel") ? "취소" : "닫기");
+        rewardTile.setContentDescription(variant.equals("ocr-icon-payment") ? "구매하기" :
+            variant.equals("ocr-icon-parent") || variant.equals("ocr-icon-nested") ? null : row || glyph ? "15원" :
+            tab ? "혜택 탭" : hide ? "오늘 하루 보지 않기" : variant.endsWith("cancel") ? "취소" : "닫기");
         rewardTile.setOnClickListener(v -> status.setText("Reward touches " + ++clicks));
-        strip.addView(rewardTile, new FrameLayout.LayoutParams(glyph ? 174 : 160, glyph ? 192 : 80,
+        strip.addView(rewardTile, new FrameLayout.LayoutParams(variant.equals("ocr-icon-wide") ? -1 : glyph ? 174 : hide ? 372 : 160, glyph ? 192 : 80,
             android.view.Gravity.END | android.view.Gravity.CENTER_VERTICAL));
     }
 
     private void showRewardArtwork(String variant) {
-        if (variant.startsWith("ocr-line") || variant.startsWith("ocr-icon") ||
+        if (variant.startsWith("ocr-line") || variant.startsWith("ocr-icon") || variant.startsWith("ocr-popup") ||
             variant.equals("ocr-nav") || variant.equals("ocr-cancel") || variant.equals("ocr-close")) {
             showRewardControls(variant);
             return;
@@ -231,6 +242,11 @@ public class DynamicNotebookActivity extends Activity {
         feed.addView(label("ocr-spending".equals(variant) ? "결제 확인" : "포인트 1,234원 · 머니 500원"),
             new LinearLayout.LayoutParams(-1, 100));
         rewardArtwork = "N 클릭 15원   혜택보기";
+        rewardAccent = false;
+        if ("ocr-coupon".equals(variant)) rewardArtwork = "쿠폰    15원";
+        if ("ocr-visit".equals(variant)) rewardArtwork = "15원     보러가기";
+        if ("ocr-insurance".equals(variant)) rewardArtwork = "보험 15원 보러가기";
+        if ("ocr-dont-show".equals(variant)) rewardArtwork = "다시 보지 않기";
         if ("ocr-price".equals(variant)) rewardArtwork = "15원";
         if ("ocr-debit".equals(variant) || "ocr-blank-debit".equals(variant)) rewardArtwork = "클릭 15원 결제";
         if ("ocr-small".equals(variant)) rewardArtwork = "혜택보기";
@@ -255,13 +271,20 @@ public class DynamicNotebookActivity extends Activity {
                 paint.setTextAlign(android.graphics.Paint.Align.CENTER);
                 canvas.drawColor(android.graphics.Color.WHITE);
                 canvas.drawText(rewardArtwork, getWidth() / 2f, 102, paint);
+                if (rewardAccent) {
+                    paint.setColor(0xffffbb33);
+                    canvas.drawCircle(44,86,21,paint);
+                }
             }
         };
         rewardTile.setId(android.R.id.button1);
         if (!variant.startsWith("ocr-blank")) rewardTile.setContentDescription("ocr-mismatch".equals(variant) ? "30원" : "15원");
+        if ("ocr-coupon".equals(variant)) rewardTile.setContentDescription("N Pay 쿠폰 15원");
         rewardTile.setOnClickListener(v -> status.setText("Reward touches " + ++clicks));
         line.addView(rewardTile, new LinearLayout.LayoutParams(0, -1, 1));
-        feed.addView(label("클릭 15원 혜택보기"), new LinearLayout.LayoutParams(-1, 140));
+        TextView other = label("클릭 15원 혜택보기");
+        other.setOnClickListener(v -> status.setText("Other touches " + ++clicks));
+        feed.addView(other, new LinearLayout.LayoutParams(-1, 140));
         page.getViewTreeObserver().registerFrameCommitCallback(() -> status.setText(variant));
     }
 
@@ -304,7 +327,17 @@ public class DynamicNotebookActivity extends Activity {
         }
         if ("pointer-feed".equals(change)) showPointerFeed();
         if ("benefit-feed".equals(change)) showBenefitFeed();
-        if ("ocr-replace".equals(change)) {
+        if ("ocr-accent".equals(change)) {
+            rewardAccent = true;
+            rewardTile.invalidate();
+        } else if ("ocr-new-amount".equals(change) || "ocr-redraw".equals(change)) {
+            rewardArtwork = "ocr-redraw".equals(change) ? "쿠폰 15원" : "쿠폰 30원";
+            if (status.getText().toString().startsWith("ocr-price")) {
+                String marker = "ocr-redraw".equals(change) ? "ocr-price-preview" : "ocr-price-live";
+                rewardTile.getViewTreeObserver().registerFrameCommitCallback(() -> status.setText(marker));
+            }
+            rewardTile.invalidate();
+        } else if ("ocr-replace".equals(change)) {
             rewardArtwork = "15원 결제";
             rewardTile.invalidate();
         } else if (change != null && change.startsWith("ocr-")) showRewardArtwork(change);

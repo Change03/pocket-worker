@@ -215,19 +215,35 @@ internal suspend fun AgentAccessibilityService.consumeTapPoint(source: Observati
         old.area.top + (y.toLong() * (old.area.height() - 1) / 9999).toInt())
     val before = old.layout ?: throw ManualAction(R.string.pointer_frame_unavailable)
     if (!old.windowBounds.contains(point.x, point.y)) changed()
-    val reward = before.checkPreview(point)
-    if (pointerFrame !== old || SystemClock.elapsedRealtime() - old.takenAt > 90_000) expired()
-    val fresh = capturePointer(source, old.token, PointerCapture.VERIFY_TAP) ?: throw ManualAction(R.string.pointer_frame_unavailable)
-    val after = fresh.layout ?: throw ManualAction(R.string.pointer_frame_unavailable)
-    if (pointerFrame !== old || SystemClock.elapsedRealtime() - old.takenAt > 90_000) expired()
-    if (fresh.area != old.area || fresh.windowBounds != old.windowBounds || fresh.rotation != old.rotation ||
-        fresh.panes != old.panes) changed()
-    after.checkLive(point, reward)
-    if (!before.stillShows(after, point, old.area)) changed()
-    val geometry = pointerGeometry(source) ?: changed()
-    if (geometry.display != old.area || geometry.window != old.windowBounds || geometry.rotation != old.rotation) changed()
-    requireBodyPointVisible(source.window, point)
-    unlocked()
-    pointerFrame = null
-    return point
+    fun requireCurrent() {
+        if (pointerFrame !== old || SystemClock.elapsedRealtime() - old.takenAt > 90_000) expired()
+    }
+    suspend fun currentLayout(): PointerLayout {
+        requireCurrent()
+        val fresh = capturePointer(source, old.token, PointerCapture.VERIFY_TAP)
+            ?: throw ManualAction(R.string.pointer_frame_unavailable)
+        requireCurrent()
+        if (fresh.area != old.area || fresh.windowBounds != old.windowBounds || fresh.rotation != old.rotation ||
+            fresh.panes != old.panes) changed()
+        return fresh.layout ?: throw ManualAction(R.string.pointer_frame_unavailable)
+    }
+    try {
+        val verified = before.checkPreview(point)
+        val after = currentLayout()
+        val reread = after.checkLive(point, verified)
+        if (!before.stillShows(after, point, old.area)) changed()
+        if (reread != null) {
+            val final = currentLayout()
+            final.checkLive(point, reread, allowReread = false)
+            if (!before.stillShows(final,point,old.area)) changed()
+        }
+        requireCurrent()
+        val geometry = pointerGeometry(source) ?: changed()
+        if (geometry.display != old.area || geometry.window != old.windowBounds || geometry.rotation != old.rotation) changed()
+        requireBodyPointVisible(source.window, point)
+        unlocked()
+        return point
+    } finally {
+        if (pointerFrame === old) pointerFrame = null
+    }
 }

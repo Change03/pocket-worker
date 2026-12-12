@@ -100,6 +100,8 @@ Beta 18 negotiates `supportsPointer` for a paired phone operator. A running dire
 
 The controller sends `POINTER_TAP` with `previewId`, `x` and `y`. Coordinates from 0 to 9999 cover the displayed full-screen image. On beta 24 the phone dispatches one Android touch at that point, including surfaces absent from the advertised controls. It checks the foreground app and window, display rotation, bounds, protected targets and visibility. Layout landmarks and a coarse on-device image comparison tolerate animation. A different destination, covering window or expired receipt requires a fresh picture. Each picture is scoped to its originating turn and expires after 90 seconds. Selected-position typing (`TYPE_BODY` or `TYPE_AT_POINT`) separately verifies the intended editor. The Relay forwards the image transiently.
 
+In beta 32 a rejected preview amount, a failed live amount check or an expired picture leaves the direct session in `RUNNING` while its budget remains. Read the next `directTurn` and its `display_status` on the same command. Select another control or request a fresh picture. Never replay the old `previewId`. The phone checks matching reward text locally and may reread changed artwork once before a final frame comparison. Protected actions and private screens can still end the session.
+
 When `supportsBodyInspection` is offered, the worker can report `inspectBodyTurnId` for the preceding in-flight body submission if Android could not confirm the insertion. The relay sets `check_last_action` and offers a new screen in the same session. The controller clears the submitted text. This turn cannot also carry `retryBodyTurnId`.
 
 ### Direct session reconnection

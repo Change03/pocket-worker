@@ -18,14 +18,26 @@ private data class TapAnchor(val role: String, val resource: String?, val label:
     }
 }
 
-private data class TapGuard(val bounds: Rect, val role: String, val risk: ControlRisk, val row: Rect? = null)
+private class TapGuard(
+    val bounds: Rect, val role: String, val risk: ControlRisk, val path: String,
+    val row: Rect? = null, val source: Rect = bounds, val container: Boolean = false
+) {
+    val childButtons = mutableListOf<Rect>()
+    fun inheritedAt(point: Point) = container || !source.contains(point.x, point.y) ||
+        childButtons.any { it.contains(point.x,point.y) }
+}
 
-internal class PointerBlocked(risk: ControlRisk, role: String, bounds: Rect, live: Boolean, ocr: Boolean = false) :
+private data class Navigation(val bounds: Rect, val path: String, val dismiss: Boolean)
+
+internal class VerifiedTap(val bounds: Rect, val risk: ControlRisk, val row: RewardRow, val evidence: String)
+
+internal class PointerBlocked(risk: ControlRisk, role: String, bounds: Rect, live: Boolean, ocr: Boolean = false,
+                              val stopSession: Boolean = risk == ControlRisk.PROTECTED) :
     ManualAction(when (risk) {
         ControlRisk.READOUT -> R.string.pointer_readout
         ControlRisk.AMOUNT -> if (ocr) R.string.pointer_ocr_uncertain else R.string.pointer_amount
         ControlRisk.INCOMPLETE -> R.string.pointer_frame_unavailable
-        ControlRisk.PROMPT, ControlRisk.PROTECTED -> R.string.direct_local_step
+        ControlRisk.PROMPT, ControlRisk.PROTECTED -> if (stopSession) R.string.direct_local_step else R.string.pointer_held
     }) {
     private val source = role.substringAfterLast('.').takeIf { it.matches(Regex("[a-zA-Z][a-zA-Z0-9_$]{0,35}")) } ?: "View"
     val detail = "${if (live) "LIVE" else "PREVIEW"}/${risk.name}${if (ocr) "/OCR" else ""} · $source ${bounds.toShortString()}"
@@ -33,7 +45,8 @@ internal class PointerBlocked(risk: ControlRisk, role: String, bounds: Rect, liv
 
 internal class PointerLayout private constructor(
     private val anchors: List<TapAnchor>, private val blocked: List<TapGuard>, private val colors: IntArray,
-    private val crops: Map<Rect, RewardRow>, private val navigation: List<Rect>, private val benefitWindow: Rect?
+    private val crops: Map<Rect, RewardRow>, private val navigation: List<Navigation>,
+    private val window: Rect, private val benefits: Boolean, private val transaction: Boolean
 ) {
     companion object {
         private const val columns = 18
@@ -43,7 +56,7 @@ internal class PointerLayout private constructor(
             val anchors = mutableListOf<TapAnchor>()
             val blocked = mutableListOf<TapGuard>()
             val anonymous = mutableListOf<TapGuard>()
-            val navigation = mutableListOf<Rect>()
+            val navigation = mutableListOf<Navigation>()
             val captions = mutableListOf<Pair<Rect, String>>()
             val window = capture.window
             fun isRow(bounds: Rect) = bounds.width() >= 32 && bounds.height() in 24..(window.height() / 4) &&
@@ -77,23 +90,30 @@ internal class PointerLayout private constructor(
                     }
                     val risk = node.controlRisk(composer, confirm, reward)
                     val bottom = bounds.centerY() >= window.top + window.height() * 4 / 5
-                    val ordinary = startsButton && risk == null && node.isEnabled && !node.isCheckable && !node.isInputField() &&
-                        bounds.width() <= window.width() * 2 / 5 && bounds.height() <= window.height() / 6 &&
-                        ordinaryNavigation(label ?: view.clickControl(path)?.label, resource, bottom)
-                    if (ordinary) navigation.add(bounds)
+                    val name = label ?: if (startsButton) view.clickControl(path)?.label else null
+                    val dismiss = ordinaryNavigation(name, resource, bottom = false)
+                    val ordinary = startsButton && risk == null && node.isEnabled && !node.isInputField() &&
+                        (!node.isCheckable || hidePopup(name.orEmpty())) && bounds.height() <= window.height() / 6 &&
+                        (dismiss || bounds.width() <= window.width() * 2 / 5 && ordinaryNavigation(name, resource, bottom))
+                    if (ordinary) navigation.add(Navigation(bounds, path, dismiss))
+                    if (startsButton && risk == null && name == null && node.isEnabled && !node.isCheckable &&
+                        !node.isInputField() && parentButton != null && parentButton != bounds && parentButton.contains(bounds)) {
+                        blocked.lastOrNull { it.risk == ControlRisk.PROTECTED && it.bounds == parentButton &&
+                            path.startsWith(it.path + ".") }?.childButtons?.add(bounds)
+                    }
                     if (risk != null) {
                         val area = if (risk == ControlRisk.READOUT) bounds else button ?: bounds
-                        blocked.add(TapGuard(area, role, risk, row))
+                        blocked.add(TapGuard(area, role, risk, path, row, bounds, !interactive && node.childCount > 0))
                     } else if (startsButton && !ordinary && !reward && label == null && !node.isInputField() && !node.isCheckable &&
                         isRow(bounds) && bounds.width() >= window.width() / 5 && bounds.width() >= bounds.height() &&
                         view.clickControl(path) == null) {
-                        anonymous.add(TapGuard(bounds, role, ControlRisk.AMOUNT, row))
+                        anonymous.add(TapGuard(bounds, role, ControlRisk.AMOUNT, path, row))
                     }
                 }
                 for (i in 0 until node.childCount) {
                     val child = node.getChild(i)
                     if (child != null && !visit(child, "$path.$i", button, reward, depth + 1, row)) return false
-                    if (child == null && view.body.optBoolean("truncated")) blocked.add(TapGuard(bounds, role, ControlRisk.INCOMPLETE))
+                    if (child == null && view.body.optBoolean("truncated")) blocked.add(TapGuard(bounds, role, ControlRisk.INCOMPLETE, path))
                 }
                 return true
             }
@@ -112,7 +132,9 @@ internal class PointerLayout private constructor(
             }
             if (!transaction) for (guard in blocked) {
                 val target = guard.bounds
-                if (guard.risk != ControlRisk.AMOUNT || !isRow(target) || target in crops) continue
+                val popup = benefits && guard.risk == ControlRisk.PROTECTED &&
+                    (guard.container || guard.source != target || guard.childButtons.isNotEmpty())
+                if (guard.risk != ControlRisk.AMOUNT && !popup || !isRow(target) || target in crops) continue
                 val row = guard.row?.takeIf { it.contains(target) && it.height() <= target.height() * 3 }
                 val band = Rect(window.left, row?.top ?: target.top, window.right, row?.bottom ?: target.bottom)
                 val sibling = anchors.any { it.interactive && Rect.intersects(band, it.bounds) &&
@@ -123,7 +145,7 @@ internal class PointerLayout private constructor(
                     target.width() < target.height() -> target
                     else -> band
                 }
-                if (blocked.any { it.risk != ControlRisk.AMOUNT && Rect.intersects(area, it.bounds) }) continue
+                if (blocked.any { it !== guard && it.risk != ControlRisk.AMOUNT && Rect.intersects(area, it.bounds) }) continue
                 val hints = captions.filter { (box, _) -> area.contains(box.centerX(), box.centerY()) &&
                     box.height() <= area.height() }.map { it.second }.distinct()
                 capture.crop(area, hints)?.let { crops[target] = it }
@@ -133,34 +155,58 @@ internal class PointerLayout private constructor(
             try { thumbnail.getPixels(pixels, 0, columns, 0, 0, columns, rows) }
             finally { if (thumbnail !== bitmap) thumbnail.recycle() }
             return PointerLayout(anchors, blocked, pixels, crops, if (transaction) emptyList() else navigation,
-                window.takeIf { benefits && !transaction })
+                window, benefits, transaction)
         }
     }
 
     private fun guardAt(point: Point): TapGuard? {
         val hits = blocked.filter { it.bounds.contains(point.x, point.y) }
-        val control = navigation.singleOrNull { it.contains(point.x, point.y) }
+        val control = navigation.singleOrNull { it.bounds.contains(point.x, point.y) }
         return hits.filterNot { guard ->
-            guard.risk == ControlRisk.AMOUNT && control != null && guard.bounds != control && guard.bounds.contains(control)
+            control != null && guard.bounds != control.bounds && guard.bounds.contains(control.bounds) &&
+                (control.path.startsWith(guard.path + ".") || !Rect.intersects(guard.source, control.bounds)) &&
+                (guard.risk == ControlRisk.AMOUNT || control.dismiss && guard.risk in
+                    setOf(ControlRisk.READOUT, ControlRisk.PROMPT, ControlRisk.PROTECTED))
         }.maxByOrNull { it.risk }
     }
 
-    suspend fun checkPreview(point: Point): RewardRow? {
+    private fun blockedAt(guard: TapGuard, point: Point, live: Boolean, ocr: Boolean = false) =
+        PointerBlocked(guard.risk, guard.role, guard.bounds, live, ocr,
+            guard.risk == ControlRisk.PROTECTED && (transaction || !guard.inheritedAt(point)))
+
+    private fun closeIcon(row: RewardRow, guard: TapGuard, point: Point) =
+        !transaction && (guard.risk == ControlRisk.AMOUNT ||
+            benefits && guard.risk == ControlRisk.PROTECTED && guard.inheritedAt(point)) &&
+            row.closeAt(point, guard.childButtons.firstOrNull { it.contains(point.x,point.y) } ?: guard.bounds, window)
+
+    suspend fun checkPreview(point: Point): VerifiedTap? {
         val guard = guardAt(point) ?: return null
-        val row = crops[guard.bounds]?.takeIf { guard.risk == ControlRisk.AMOUNT }
-        if (row != null && (benefitWindow != null && row.closeAt(point, guard.bounds, benefitWindow) || row.verified())) return row
-        throw PointerBlocked(guard.risk, guard.role, guard.bounds, live = false, ocr = row != null)
+        val row = crops[guard.bounds]
+        if (row != null) {
+            if (closeIcon(row, guard, point)) return VerifiedTap(guard.bounds,guard.risk,row,"close")
+            if (guard.risk == ControlRisk.AMOUNT) row.evidence(point,benefits)?.let {
+                return VerifiedTap(guard.bounds,guard.risk,row,it)
+            }
+        }
+        throw blockedAt(guard,point,live=false,ocr=row!=null && guard.risk==ControlRisk.AMOUNT)
     }
 
-    fun checkLive(point: Point, verified: RewardRow?) {
+    suspend fun checkLive(point: Point, verified: VerifiedTap?, allowReread: Boolean = true): VerifiedTap? {
         val guard = guardAt(point)
-        if (guard == null && verified == null) return
+        if (guard == null && verified == null) return null
         if (guard == null) throw ScreenChanged()
-        if (guard.risk == ControlRisk.AMOUNT && verified != null) {
+        if (verified != null && verified.bounds == guard.bounds && verified.risk == guard.risk) {
             val current = crops[guard.bounds]
-            if (current != null && verified.unchanged(current)) return
+            if (current != null && verified.row.sameRow(current)) {
+                if (verified.evidence == "close") {
+                    if (closeIcon(current,guard,point)) return null
+                } else if (verified.row.unchanged(current)) return null
+                else if (allowReread && current.evidence(point,benefits) == verified.evidence) {
+                    return VerifiedTap(guard.bounds,guard.risk,current,verified.evidence)
+                }
+            }
         }
-        throw PointerBlocked(guard.risk, guard.role, guard.bounds, live = true)
+        throw blockedAt(guard,point,live=true)
     }
 
     fun stillShows(other: PointerLayout, point: Point, display: Rect): Boolean {
