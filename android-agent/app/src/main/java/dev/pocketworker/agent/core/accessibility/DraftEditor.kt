@@ -66,22 +66,12 @@ private fun Observation.editorChrome(): List<String> {
         node.contentDescription?.toString()?.takeUnless { it == node.text?.toString() },node.viewIdResourceName?.substringAfterLast('/')) } }
 }
 
-private fun String.publishCaption() = trim().replace(Regex("""\s+(?:버튼|button)$""",RegexOption.IGNORE_CASE),"")
-internal fun isPublishLabel(value: String) = publishLabel.matches(value.publishCaption())
+internal fun isPublishLabel(value: String) = publishLabel.matches(value.buttonCaption())
 private fun Observation.hasComposerControls() = nodes.any { (id,n) ->
-    n.isClickable && !n.isEditable && clickControl(id)?.label?.let { isDraftLabel(it) || publishLabel.matches(it.publishCaption()) } == true
+    n.isClickable && !n.isEditable && clickControl(id)?.label?.let { isDraftLabel(it) || publishLabel.matches(it.buttonCaption()) } == true
 }
 
-private val protectedOperation = Regex(listOf(
-    """결제|송금|이체|출금|입금""",
-    """결제수단|카드\s*(?:번호|등록)|계좌|금액|구매|주문\s*(?:하기|확정|내역)|예약\s*결제|정기\s*(?:결제|구독)|구독\s*(?:신청|하기)|청구""",
-    """탈퇴|삭제|초기화|연결\s*(?:허용|승인)|권한|접근\s*허용|본인\s*확인|인증|로그인|비밀\s*번호|복구\s*(?:코드|키)|보안\s*(?:설정|키)""",
-    """(?:\b(?:pay|paying|payment|checkout|buy|purchase|transfer|withdraw|subscribe|subscription|recipient|delete|erase|reset|permission|authorize|authorise|authentication|consent|approve|password|passkey|sign[ -]?in|log[ -]?in|otp|mfa|2fa)\b)""",
-    """bank account|credit card|billing|account recovery|verification|security key|place order|factory reset|pair device|access token|api key""",
-    """(?:\d[\d,.]*\s*원|[₩$€£]\s*\d)"""
-).joinToString("|"), RegexOption.IGNORE_CASE)
 private val navigationLabel = Regex("""(?:검색(?:창|하기)?|메뉴|전체\s*메뉴|홈|프로필|내\s*(?:블로그|글)|블로그(?:씨\s*질문)?|글\s*(?:쓰기|작성)|새\s*(?:글|메모)|작성|뒤로|닫기|건너뛰기|search|menu|home|profile|my (?:blog|posts)|write|compose|new (?:post|note)|back|close|skip)""",RegexOption.IGNORE_CASE)
-private val genericConsent = Regex("""(?:확인|동의|허용|승인|제출|등록|신청)(?:하기)?|(?:ok|yes|confirm|allow|accept|agree|submit|register)(?: now)?""",RegexOption.IGNORE_CASE)
 
 internal fun Observation.isDraftInput(node: AccessibilityNodeInfo): Boolean =
     isWritingField(node) && hasComposerControls() && editorChrome().none(guardedContext::containsMatchIn)
@@ -94,13 +84,18 @@ internal fun Observation.safeEditorChrome() = (editorChrome() + panes).none(guar
 internal fun Observation.allowsPublishConfirmation(chrome: List<String> = editorChrome() + panes) = nodes.values.any(::isWritingField) ||
     composerSettings.count { marker -> chrome.any(marker::containsMatchIn) } >= 2
 
-internal fun AccessibilityNodeInfo.blocksPointer(composer: Boolean): Boolean {
+internal fun Observation.confirmPrompts(chrome: List<String> = editorChrome() + panes): Boolean =
+    ownerConfirmation || body.optBoolean("truncated") || chrome.any { protectedPane(it) }
+
+internal fun AccessibilityNodeInfo.blocksControl(composer: Boolean, confirm: Boolean, rewardGroup: Boolean): Boolean {
     val field = isInputField()
-    val captions = listOfNotNull(contentDescription, hintText, if (field) null else text, viewIdResourceName?.substringAfterLast('/'))
-        .map { it.toString().publishCaption() }
-    return isPassword || (!isEnabled && (isClickable || field)) || captions.any {
-        protectedOperation.containsMatchIn(it) || field && fieldRisk.containsMatchIn(it) ||
-            genericConsent.matches(it) && !(composer && publishLabel.matches(it))
+    val captions = listOfNotNull(contentDescription, hintText, if (field) null else text)
+        .map { it.toString().buttonCaption() }
+    val resource = viewIdResourceName?.substringAfterLast('/')?.replace('_', ' ').orEmpty()
+    return isPassword || (!isEnabled && (isClickable || field)) ||
+        protectedLabel(resource) || field && fieldRisk.containsMatchIn(resource) || captions.any {
+        field && fieldRisk.containsMatchIn(it) ||
+            needsOwnerForButton(it, confirm, rewardGroup, composer && publishLabel.matches(it))
     }
 }
 
@@ -121,7 +116,7 @@ internal fun Observation.findCursorBody(): CursorBody? {
     if (pkg != "com.nhn.android.blog" && !qualifiedTitle.matches(editorKey(title.viewIdResourceName).lowercase(Locale.ROOT))) return null
     val chrome = nodes.values.firstOrNull { node -> node.isEnabled && !node.isInputField() &&
         listOf(node.text, node.contentDescription).any { value ->
-            val label = value?.toString()?.publishCaption().orEmpty()
+            val label = value?.toString()?.buttonCaption().orEmpty()
             cancelWriting.matches(label) || isPublishLabel(label) || isDraftLabel(label)
         }
     } ?: title.takeIf { pkg == "com.nhn.android.blog" && editorKey(it.viewIdResourceName).equals("documenttitle", ignoreCase = true) }
@@ -210,7 +205,7 @@ internal fun bodyEditorInfo(hint: CharSequence?, name: String?): Boolean =
 internal fun Observation.operatorNeedsOwner(action: JSONObject, label: String?): Boolean {
     if (pkg.isEmpty()) return true
     val chrome = editorChrome() + panes
-    if (chrome.any(guardedContext::containsMatchIn) || panes.any(protectedOperation::containsMatchIn)) return true
+    if (chrome.any(guardedContext::containsMatchIn) || panes.any(::protectedPane)) return true
     val id = intendedNodeId(action, this)
     return when (action.getString("type")) {
         "POINTER_TAP" -> !bodyImeAllowed || body.optBoolean("truncated") && !body.optBoolean("previewChecked")
@@ -221,17 +216,21 @@ internal fun Observation.operatorNeedsOwner(action: JSONObject, label: String?):
             if (id == bodyAnchor?.id) return false
             val hints = listOfNotNull(field.hintText, field.contentDescription?.takeUnless { it == field.text }, field.viewIdResourceName?.substringAfterLast('/'))
             !field.isInputField() || !field.isEnabled || field.isPassword || !field.supportsSetText() ||
-                hints.any { fieldRisk.containsMatchIn(it) || protectedOperation.containsMatchIn(it) } ||
+                hints.any { fieldRisk.containsMatchIn(it) || protectedLabel(it) } ||
                 (body.optBoolean("truncated") && !isDraftInput(field) && hints.none { navigationLabel.matches(it) })
         }
         "CLICK" -> {
-            val caption = label?.publishCaption().orEmpty()
+            val caption = label?.buttonCaption().orEmpty()
             val selected = id?.let(::clickControl)
-            if (caption.isBlank() || selected == null || protectedOperation.containsMatchIn(caption)) return true
-            if (nodes[selected.id]?.viewIdResourceName?.substringAfterLast('/')?.let(protectedOperation::containsMatchIn)==true) return true
-            if (body.optBoolean("truncated") && !navigationLabel.matches(caption) && !isDraftLabel(caption)) return true
-            genericConsent.matches(caption) && !(publishLabel.matches(caption) &&
-                allowsPublishConfirmation(chrome))
+            if (caption.isBlank() || selected == null || selected.label != label) return true
+            val reward = isRewardAction(caption)
+            if (body.optBoolean("truncated") && !navigationLabel.matches(caption) && !isDraftLabel(caption) && !reward) return true
+            val confirm = confirmPrompts(chrome)
+            val composer = publishLabel.matches(caption) && allowsPublishConfirmation(chrome)
+            if (needsOwnerForButton(caption, confirm, reward, composer)) return true
+            nodes.any { (path, node) ->
+                (path == selected.id || path.startsWith("${selected.id}.")) && node.blocksControl(composer, confirm, reward)
+            }
         }
         "BACK", "SCROLL" -> false
         else -> true

@@ -14,11 +14,13 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import dev.pocketworker.agent.AppLanguage
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.res.painterResource
 import androidx.compose.foundation.Image
 import androidx.compose.ui.text.font.FontWeight
@@ -97,6 +99,22 @@ class MainActivity : ComponentActivity() {
                                 FilterChip(selected=languageChoice==lang,onClick={changeLanguage(lang)},label={Text(tr(label))})
                             }
                         }
+                        var confirm by remember { mutableStateOf(store.ownerConfirmation) }
+                        Row(
+                            Modifier.fillMaxWidth().toggleable(confirm, role = Role.Switch) {
+                                store.ownerConfirmation = it
+                                confirm = it
+                            }.padding(vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(tr(R.string.owner_confirmation), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                            Switch(checked = confirm, onCheckedChange = null)
+                        }
+                        Text(tr(if (confirm) R.string.owner_confirmation_on else R.string.owner_confirmation_off),
+                            style = MaterialTheme.typography.bodyMedium)
+                        Text(tr(R.string.owner_confirmation_limits), style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        HorizontalDivider()
                         InviteScanner(api,!worker) {origin=api.base;settings=false;navigation++}
                         Field(tr(R.string.relay_address),base,{base=it;message=""})
                         var testing by remember { mutableStateOf(false) }

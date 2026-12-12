@@ -207,6 +207,10 @@
     <string name="brand_coupang">쿠팡</string>
     <string name="brand_kakao">카카오톡</string>
     <string name="app_settings">설정</string>
+    <string name="owner_confirmation">소유자 확인</string>
+    <string name="owner_confirmation_on">직접 제어 중 일반 확인·제출 버튼에서 멈춰요. 혜택 보기와 무료 포인트 적립은 그대로 진행해요.</string>
+    <string name="owner_confirmation_off">연결된 모든 에이전트가 일반 확인·제출 버튼을 직접 누를 수 있어요. 신뢰하는 에이전트에만 연결을 공유하세요.</string>
+    <string name="owner_confirmation_limits">결제, 송금, 포인트 사용, 로그인, 권한 변경은 설정과 관계없이 공기계에서 직접 처리해 주세요.</string>
     <string name="close_panel">닫기</string>
     <string name="session_live">세션 실행 중</string>
     <string name="session_stopped">세션 꺼짐</string>

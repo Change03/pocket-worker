@@ -212,6 +212,23 @@ public class DynamicNotebookActivity extends Activity {
         if ("account".equals(change)) content.addView(label("Recovery codes"), 0);
         if ("agent-link-en".equals(change)) search.setText("Copy agent link");
         if ("agent-link-ko".equals(change)) search.setText("AI 연결 링크 복사");
+        if ("benefits".equals(change)) {
+            content.setAccessibilityPaneTitle("N Pay 혜택");
+            search.setText("10원 적립 혜택보기");
+            LinearLayout reward = new LinearLayout(this);
+            reward.setId(android.R.id.button2);
+            reward.setOrientation(LinearLayout.VERTICAL);
+            reward.setOnClickListener(v -> status.setText("Reward opened"));
+            reward.addView(label("포인트 적립"));
+            reward.addView(label("+10원"));
+            content.addView(reward, 4);
+        }
+        if ("masked-payment".equals(change)) {
+            search.setText("혜택보기");
+            search.setContentDescription("포인트 사용");
+        }
+        if ("ordinary-confirm".equals(change)) search.setText("확인");
+        if ("payment-confirm".equals(change)) status.setText("총 결제 금액");
         if ("editor-risk".equals(change)) content.addView(label("받는 사람 · 송금 금액"));
         if ("rename-publish".equals(change)) publishLabel.setText("삭제");
         if ("shift".equals(change)) content.addView(label("Weather"), 0);

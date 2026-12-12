@@ -56,6 +56,8 @@ internal fun Observation.clickControl(id: String): ClickControl? {
     }
     val first = labels.firstOrNull() ?: return null
     if (labels.all { labelKey(it) == labelKey(first) }) return ClickControl(hostId, first)
+    val combined = labels.joinToString(" ")
+    if (isRewardAction(combined)) return ClickControl(hostId, combined)
     val draft = labels.firstOrNull(::isDraftLabel) ?: return null
     if (!labels.all { isDraftLabel(it) || labelKey(it) in setOf("저장", "save") }) return null
     return ClickControl(hostId, draft)

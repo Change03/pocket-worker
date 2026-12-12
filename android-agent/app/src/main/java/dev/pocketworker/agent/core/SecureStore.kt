@@ -12,6 +12,11 @@ import javax.crypto.spec.GCMParameterSpec
 
 class SecureStore(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences("pocket-worker", Context.MODE_PRIVATE)
+
+    var ownerConfirmation: Boolean
+        get() = prefs.getBoolean("direct.ownerConfirmation", true)
+        set(value) { prefs.edit().putBoolean("direct.ownerConfirmation", value).apply() }
+
     private fun key(): SecretKey = synchronized(SecureStore::class.java) {
         val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         store.getKey("pocket-worker-v1", null) as? SecretKey ?: KeyGenerator.getInstance("AES", "AndroidKeyStore").run {

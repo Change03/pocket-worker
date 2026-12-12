@@ -29,27 +29,32 @@ internal class PointerLayout private constructor(
             val blocked = mutableListOf<Rect>()
             var visited = 0
             val composer = view.allowsPublishConfirmation()
-            fun visit(node: AccessibilityNodeInfo, parentButton: Rect?, depth: Int): Boolean {
+            val confirm = view.confirmPrompts()
+            fun visit(node: AccessibilityNodeInfo, path: String, parentButton: Rect?, parentReward: Boolean, depth: Int): Boolean {
                 if (++visited > 2400 || depth > 52 || node.packageName?.toString() != view.pkg) return false
                 if (!node.isVisibleToUser) return true
                 val bounds = node.screenBounds()
                 val interactive = node.isClickable || node.isCheckable || node.isInputField() || node.isPlaybackSurface()
-                val button = if ((node.isClickable || node.isCheckable) && !node.isScrollable) bounds else parentButton
+                val startsButton = (node.isClickable || node.isCheckable) && !node.isScrollable
+                val button = if (startsButton) bounds else parentButton
+                val reward = if (startsButton) {
+                    view.nodes[path] == node && view.clickControl(path)?.label?.let(::isRewardAction) == true
+                } else parentReward
                 val role = node.className?.toString().orEmpty()
                 val resource = node.viewIdResourceName?.substringAfterLast('/')
                 val label = (node.contentDescription ?: node.text ?: node.hintText)?.toString()?.trim()?.takeIf(String::isNotEmpty)
                 if (!bounds.isEmpty && (interactive || resource != null || label != null || node.isScrollable)) {
                     anchors.add(TapAnchor(role, resource, label, bounds, interactive))
-                    if (node.blocksPointer(composer)) blocked.add(button ?: bounds)
+                    if (node.blocksControl(composer, confirm, reward)) blocked.add(button ?: bounds)
                 }
                 for (i in 0 until node.childCount) {
                     val child = node.getChild(i)
-                    if (child != null && !visit(child, button, depth + 1)) return false
+                    if (child != null && !visit(child, "$path.$i", button, reward, depth + 1)) return false
                     if (child == null && view.body.optBoolean("truncated")) blocked.add(bounds)
                 }
                 return true
             }
-            if (root.windowId != view.window || !visit(root, null, 0)) return null
+            if (root.windowId != view.window || !visit(root, "r", null, false, 0)) return null
             val thumbnail = Bitmap.createScaledBitmap(bitmap, columns, rows, true)
             val pixels = IntArray(columns * rows)
             try { thumbnail.getPixels(pixels, 0, columns, 0, 0, columns, rows) }

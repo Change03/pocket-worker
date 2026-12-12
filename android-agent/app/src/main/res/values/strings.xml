@@ -207,6 +207,10 @@
     <string name="brand_coupang">Coupang</string>
     <string name="brand_kakao">KakaoTalk</string>
     <string name="app_settings">Settings</string>
+    <string name="owner_confirmation">Owner confirmation</string>
+    <string name="owner_confirmation_on">Direct control stops at general prompts such as Confirm or Submit. Viewing benefits and collecting free points can continue.</string>
+    <string name="owner_confirmation_off">All connected agents can confirm ordinary prompts and submit forms on this phone. Only share control with agents you trust.</string>
+    <string name="owner_confirmation_limits">Payments, transfers, spending points, sign-in and permission changes still require you to act on the phone.</string>
     <string name="close_panel">Close</string>
     <string name="session_live">Session active</string>
     <string name="session_stopped">Session off</string>

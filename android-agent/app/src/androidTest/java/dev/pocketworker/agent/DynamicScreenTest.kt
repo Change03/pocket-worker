@@ -1351,6 +1351,73 @@ class DynamicScreenTest {
         }
     }
 
+    private suspend fun tapControl(service: AgentAccessibilityService, view: Observation, id: String) {
+        val bounds = view.nodes.getValue(id).screenBounds()
+        val token = UUID.randomUUID().toString()
+        assertNotNull(service.preview(view, token))
+        val area = requireNotNull(service.pointerFrame).area
+        val raw = JSONObject().put("type", "POINTER_TAP").put("previewId", token)
+            .put("x", (bounds.centerX() - area.left) * 9999 / (area.width() - 1))
+            .put("y", (bounds.centerY() - area.top) * 9999 / (area.height() - 1))
+        service.perform(service.resolvePointer(view, raw), view)
+    }
+
+    @Test fun freeBenefitsWorkByButtonAndPictureWithConfirmationOn() = fixture { service, show ->
+        service.selectPhoneApps(job, operator = true)
+        show("benefits")
+        val view = awaitScreen(service, "benefit") { it.toString().contains("10원 적립 혜택보기") && it.toString().contains("+10원") }
+        assertTrue(view.ownerConfirmation)
+        fun id(screen: Observation, resource: String) = screen.nodes.entries.single {
+            it.value.viewIdResourceName?.endsWith("/$resource") == true
+        }.key
+        val open = JSONObject().put("type","CLICK").put("nodeId",id(view,"button1"))
+        assertNull(service.approvalSummary(open, view))
+        val truncated = view.copy(body = JSONObject(view.body.toString()).put("truncated", true))
+        assertNull(service.approvalSummary(open, truncated))
+        service.perform(open, view)
+        val next = awaitScreen(service, "opened") { it.toString().contains("Clicks 1") }
+        val group = id(next,"button2")
+        val claim = JSONObject().put("type","CLICK").put("nodeId",group)
+        assertNotNull(next.clickControl(group))
+        assertNull(service.approvalSummary(claim, next))
+        tapControl(service, next, group)
+        awaitScreen(service, "claimed") { it.toString().contains("Reward opened") }
+    }
+
+    @Test fun confirmationSettingIsLocalAndRecheckedBeforeActing() = fixture { service, show ->
+        val store = SecureStore(test.targetContext)
+        val previous = store.ownerConfirmation
+        try {
+            service.selectPhoneApps(job, operator = true)
+            show("ordinary-confirm")
+            val before = awaitScreen(service, "ordinary prompt") { it.toString().contains("확인") }
+            val id = before.nodes.entries.single { it.value.text == "확인" }.key
+            val confirm = JSONObject().put("type","CLICK").put("nodeId",id)
+            assertNotNull(service.approvalSummary(confirm, before))
+            store.ownerConfirmation = false
+            assertFalse(SecureStore(test.targetContext).ownerConfirmation)
+            val relaxed = service.observe()
+            assertNull(service.approvalSummary(confirm, relaxed))
+            store.ownerConfirmation = true
+            assertTrue(runCatching { service.perform(confirm, relaxed) }.exceptionOrNull() is ScreenChanged)
+            store.ownerConfirmation = false
+            tapControl(service, service.observe(), id)
+            awaitScreen(service, "ordinary prompt handled") { it.toString().contains("Clicks 1") }
+            show("payment-confirm")
+            val checkout = awaitScreen(service, "payment") { it.toString().contains("총 결제 금액") }
+            assertNotNull(service.approvalSummary(confirm, checkout))
+            show("")
+            show("masked-payment")
+            val masked = awaitScreen(service, "mixed label") { it.toString().contains("포인트 사용") }
+            val maskedId = masked.nodes.entries.single { it.value.text == "혜택보기" }.key
+            assertNotNull(service.approvalSummary(confirm.put("nodeId", maskedId), masked))
+            val failure = runCatching { tapControl(service, masked, maskedId) }.exceptionOrNull()
+            assertEquals(R.string.direct_local_step, (failure as? ManualAction)?.resource)
+        } finally {
+            store.ownerConfirmation = previous
+        }
+    }
+
     @Test fun operatorCanSearchBesideAnAdButCannotPurchaseWithoutOwnerReview() = fixture { service, show ->
         service.selectPhoneApps(job, operator = true)
         show("catalog")

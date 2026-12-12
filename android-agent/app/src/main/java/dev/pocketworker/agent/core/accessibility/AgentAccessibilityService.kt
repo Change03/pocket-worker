@@ -43,7 +43,8 @@ class Locked(val reason: Int = R.string.locked) : Exception(tr(reason))
 fun hash(text: String) = MessageDigest.getInstance("SHA-256").digest(text.toByteArray()).joinToString("") { "%02x".format(it) }
 data class Observation(val id: String, val pkg: String, val window: Int, val body: JSONObject, val fingerprint: String, val nodes: Map<String, AccessibilityNodeInfo>,
                        val rows: Map<String, String> = emptyMap(), val panes: List<String> = emptyList(),
-                       val drawingOrder: Map<String,Int> = emptyMap(), val bodyImeAllowed: Boolean = false) {
+                       val drawingOrder: Map<String,Int> = emptyMap(), val bodyImeAllowed: Boolean = false,
+                       val ownerConfirmation: Boolean = true) {
     internal val bodyAnchor by lazy { findBodyAnchor() }
     internal var previousCursorBody: CursorBody? = null
     internal val cursorBody by lazy { findCursorBody() }
@@ -72,6 +73,7 @@ interface AgentDevice {
 class AgentAccessibilityService : AccessibilityService(), AgentDevice {
     companion object { @Volatile var current: AgentAccessibilityService? = null; private set }
     internal val workerDisplay by lazy { WorkerDisplay(this) }
+    private val store by lazy { dev.pocketworker.agent.core.SecureStore(this) }
     override suspend fun prepareDisplay(commandId: String, deadline: Long) = workerDisplay.prepare(commandId,deadline)
     @Volatile private var targets: Map<String, String> = emptyMap()
     private var phoneScope = false
@@ -275,7 +277,8 @@ class AgentAccessibilityService : AccessibilityService(), AgentDevice {
             .put("screenBounds", JSONArray(listOf(screen.left, screen.top, screen.right, screen.bottom)))
         if (directPhone && truncated && Build.VERSION.SDK_INT>=33 && safePreviewWindow(root,pkg)) body.put("previewChecked",true)
         val fingerprint = hash(pkg + "|" + root.windowId + "|" + screen.flattenToString() + "|" + panes + "|" + nodes + "|" + order)
-        return Observation(observationId, pkg, root.windowId, body, fingerprint, byId, rows, panes, order,directPhone).also { observed ->
+        return Observation(observationId, pkg, root.windowId, body, fingerprint, byId, rows, panes, order, directPhone,
+            ownerConfirmation = !directPhone || store.ownerConfirmation).also { observed ->
             if (directPhone) {
                 observed.previousCursorBody = previousBody?.takeIf { it.title.windowId == root.windowId && it.title.packageName?.toString() == pkg }
                 lastCursorBody = observed.cursorBody
