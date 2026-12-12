@@ -90,6 +90,7 @@ internal class RelayClient(private val api: RelayApi, private val role: String =
 
     private fun request(url: String, token: String) = Request.Builder().url(url).apply {
         if (role == "worker") {
+            header("X-Pocket-Direct-Steps", "50")
             for (feature in listOf("Direct", "Phone-Control", "Operator", "Resume", "Persistent", "Editor")) {
                 header("X-Pocket-" + feature, "1")
             }

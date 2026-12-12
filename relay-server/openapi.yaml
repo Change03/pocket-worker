@@ -414,7 +414,11 @@ components:
         step:
           type: integer
           minimum: 0
-          description: Model jobs have up to 20 steps. A persistent direct session counts until stopped.
+          description: Model jobs have up to 20 steps. Compatible direct sessions have up to 50 steps. A persistent direct session counts until stopped.
+        stepLimit:
+          type: integer
+          enum: [20, 50]
+          description: Negotiated step budget for a time-limited job.
         summary:
           type: string
           maxLength: 1000

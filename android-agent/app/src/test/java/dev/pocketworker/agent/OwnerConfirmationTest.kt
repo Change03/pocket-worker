@@ -7,10 +7,40 @@ import dev.pocketworker.agent.core.accessibility.protectedResource
 import dev.pocketworker.agent.core.accessibility.buttonRisk
 import dev.pocketworker.agent.core.accessibility.ControlRisk
 import dev.pocketworker.agent.core.accessibility.verifiedRewardRow
+import dev.pocketworker.agent.core.accessibility.ordinaryNavigation
 import org.junit.Assert.*
 import org.junit.Test
 
 class OwnerConfirmationTest {
+    @Test fun aClickPillMayPrecedeFollowOrSplitOneRewardLine() {
+        for (row in listOf("클릭하고\n15원 받기\n클릭","클릭\n클릭하고 15원 받기",
+            "클릭하고 클릭 15원 받기","15원 받기 클릭","클릭하고 100원 받기 클릭")) {
+            assertTrue(row, verifiedRewardRow(row, emptyList()))
+        }
+        assertTrue(verifiedRewardRow("클릭",listOf("클릭하고","15원 받기","클릭")))
+        assertTrue(verifiedRewardRow("",listOf("클릭하고 15원 받기")))
+        for (row in listOf("클릭하고 101원 받기 클릭","클릭하고 15원 받기 클릭 10원",
+            "구매하고 15원 받기 클릭","클릭하고 15원 받기 클릭 알림받기","포인트 사용 15원 받기 클릭")) {
+            assertFalse(row,verifiedRewardRow(row,emptyList()))
+        }
+        assertFalse(verifiedRewardRow("클릭",listOf("상품 15원")))
+        assertFalse(verifiedRewardRow("결제",listOf("클릭하고 15원 받기")))
+        assertFalse(verifiedRewardRow("클릭 30",listOf("클릭하고 15원 받기")))
+        assertFalse(verifiedRewardRow("클릭하고 15원 받기 클릭",listOf("클릭하고 30원 받기")))
+    }
+
+    @Test fun navigationRequiresAnExactNameOrIdAndTabsBelongAtTheBottom() {
+        for (label in listOf("닫기","X","×","팝업 닫기 버튼","Close","취소","Cancel"))
+            assertTrue(label,ordinaryNavigation(label,null,false))
+        assertTrue(ordinaryNavigation(null,"btn_close",false))
+        assertTrue(ordinaryNavigation("혜택 탭",null,true))
+        assertFalse(ordinaryNavigation("혜택 탭",null,false))
+        assertFalse(ordinaryNavigation("주문 취소",null,true))
+        assertFalse(ordinaryNavigation("결제하기","btn_close",true))
+        assertFalse(ordinaryNavigation("취소","btn_payment",true))
+        assertFalse(ordinaryNavigation("클릭",null,true))
+    }
+
     @Test fun onlyRecognizedRewardCaptionsExemptAmounts() {
         for (label in listOf("혜택보기", "혜택 보기 버튼", "포인트 적립", "네이버페이 포인트 적립하기",
             "N Pay 10원 적립 혜택보기", "10P 적립", "10원 적립", "포인트 10원 적립", "혜택보기\n+10원",

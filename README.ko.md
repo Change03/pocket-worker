@@ -12,16 +12,16 @@ iPhone, Android, PC의 브라우저에서 **Android 공기계**에 설치된 앱
 
 ## 공기계용 APK 다운로드
 
-현재 공기계 버전은 **0.1.0-beta.30**입니다.
+현재 공기계 버전은 **0.1.0-beta.31**입니다.
 
 | 어떻게 시작할까요? | 다운로드 |
 | --- | --- |
-| 공기계 언어에 맞춰 시작합니다. 한국어 폰은 한국어로, 영어 폰은 영어로 열립니다. | [기본 APK](https://github.com/Change03/pocket-worker/releases/download/v0.1.0-beta.30/pocket-worker-v0.1.0-beta.30.apk) |
-| 한국어 폰에서도 처음부터 영어로 열립니다. | [영어판 APK](https://github.com/Change03/pocket-worker/releases/download/v0.1.0-beta.30/pocket-worker-v0.1.0-beta.30-en.apk) |
+| 공기계 언어에 맞춰 시작합니다. 한국어 폰은 한국어로, 영어 폰은 영어로 열립니다. | [기본 APK](https://github.com/Change03/pocket-worker/releases/download/v0.1.0-beta.31/pocket-worker-v0.1.0-beta.31.apk) |
+| 한국어 폰에서도 처음부터 영어로 열립니다. | [영어판 APK](https://github.com/Change03/pocket-worker/releases/download/v0.1.0-beta.31/pocket-worker-v0.1.0-beta.31-en.apk) |
 
 두 파일 중 하나를 고르세요. 기능은 같고 두 파일 모두 영어와 한국어를 지원합니다. 이미 페어링했다면 기존 앱 위에 **업데이트**한 뒤 한 번 여세요. 기존 AI 연결 링크로 계속 조작할 수 있습니다. 영어판에서 한국어나 시스템 언어로 바꾼 뒤 영어판을 업데이트해도 그 선택이 유지됩니다.
 
-누구나 GitHub Releases에서 APK를 받을 수 있습니다. 공기계의 브라우저에서 아래 릴리스를 열고 **Assets**를 펼친 뒤 선택한 `.apk` 파일을 누르세요. 파일명이 `-en.apk`로 끝나면 영어판입니다. 같은 곳의 `SHA256SUMS.txt`에서 각 파일의 검증값을 확인할 수 있습니다. [릴리스 파일과 검증값](https://github.com/Change03/pocket-worker/releases/tag/v0.1.0-beta.30)
+누구나 GitHub Releases에서 APK를 받을 수 있습니다. 공기계의 브라우저에서 아래 릴리스를 열고 **Assets**를 펼친 뒤 선택한 `.apk` 파일을 누르세요. 파일명이 `-en.apk`로 끝나면 영어판입니다. 같은 곳의 `SHA256SUMS.txt`에서 각 파일의 검증값을 확인할 수 있습니다. [릴리스 파일과 검증값](https://github.com/Change03/pocket-worker/releases/tag/v0.1.0-beta.31)
 
 [APK 다운로드·설치 차단](#install-help) · [접근성 액세스 거부](#access-help) · [앱 언어 바꾸기](#app-language) · [브라우저 에이전트 연결](#browser-agents) · [긴 본문 보내기](#long-post)
 
@@ -122,7 +122,8 @@ Cloudflare에서 GitHub 저장소를 직접 가져오는 경우 `Change03/pocket
 
 버튼이 목록에 없거나 금액만 나오면 **현재 공기계 화면 보기**를 열고 혜택 카드를 눌러 주세요. 소유자 확인은 켜 둬도 됩니다. `N 클릭 15원 혜택보기`처럼 클릭 적립을 나타내는 이름을 인식합니다. 접근성 정보가 부족하면 공기계가 선택한 영역의 글자를 읽어 확인합니다.
 
-- 화면 글자 인식(OCR)으로 진행하려면 같은 줄에서 **1~100원 금액 한 건**과 적립을 뜻하는 문구가 확인돼야 합니다. 금액만 있거나 서로 다른 금액, 결제·송금, 가입 조건이 함께 나오면 진행하지 않습니다.
+- **클릭하고 15원 받기** 행에서는 초록색 **클릭** 버튼을 누르세요. 글자가 두 줄로 나뉘어도 같은 행에 속하면 화면 글자(OCR)와 접근성 라벨을 함께 확인합니다. **1~100원**의 무료 적립 금액 하나가 명확해야 합니다. 가격만 있거나 서로 다른 금액, 결제·송금, 가입 조건이 함께 나오면 진행하지 않습니다.
+- 작은 닫기·취소 버튼과 구분되는 하단 탭은 바깥 카드에 적힌 금액과 별도로 판단합니다. 혜택 화면 오른쪽의 라벨 없는 X는 가운데를 정확히 누르세요. 실제 터치 직전에도 화면을 다시 확인합니다.
 - `PREVIEW/AMOUNT/OCR`은 무료 적립을 확인하지 못했다는 뜻입니다. `LIVE/AMOUNT`는 터치 직전 재검사에서 통과하지 못한 경우입니다. 실제로 누르지 않고 세션을 유지하니, 이전 좌표를 반복하지 말고 새 화면을 확인하세요.
 - 공기계가 미리보기와 함께 후보 영역을 메모리에 잠시 보관하고 앱에 포함된 [Google ML Kit 한국어 모델](https://developers.google.com/ml-kit/vision/text-recognition/v2/android?hl=ko)로 처리합니다. 요청한 미리보기는 기존처럼 중계 서버를 거쳐 전달됩니다. OCR용으로 자른 이미지나 인식한 문구는 따로 전송하지 않습니다. Google은 SDK 이용·성능 통계를 수집합니다. [ML Kit 데이터 수집 안내](https://developers.google.com/ml-kit/android-data-disclosure?hl=ko)
 
@@ -203,7 +204,7 @@ flowchart LR
   Phone -->|선택한 모델 호출| LLM["OpenAI / Gemini"]
 ```
 
-공기계 모델 작업과 기간제 공유는 최대 20단계·15분입니다. 재사용 공기계 링크로 시작한 직접 제어는 시간·단계·대기 제한 없이 이어집니다. 좌표 선택의 유효 시간은 90초이며 같은 작업에서 새 그림을 받아 다시 선택할 수 있습니다. 공기계 모델 작업에서 승인이 필요한 경우 관찰한 동작에만 유효하고 180초 후에 만료됩니다. Relay의 `/status`는 사용량 추정치와 GPT 호출 수를 반환합니다. 일일 카운터는 한국 시간 오전 9시(UTC 00:00)에 바뀌고 종료 작업은 24시간 후 정리됩니다. WebSocket 자동 응답을 사용하며 SQLite에는 제한된 요약만 저장합니다. [프로토콜 및 자체 배포](relay-server/protocol.md) · [Cloudflare 사용 한도](https://developers.cloudflare.com/durable-objects/platform/pricing/)
+beta 31과 업데이트된 중계 서버로 새로 연 기간제 직접 제어는 **최대 50단계**입니다. 공기계 모델 작업이나 이전 버전은 20단계이고, 두 경우 모두 15분 제한이 있습니다. 재사용 공기계 링크로 시작한 직접 제어는 시간·단계·대기 제한 없이 이어집니다. 좌표 선택의 유효 시간은 90초이며 같은 작업에서 새 그림을 받아 다시 선택할 수 있습니다. 공기계 모델 작업에서 승인이 필요한 경우 관찰한 동작에만 유효하고 180초 후에 만료됩니다. Relay의 `/status`는 사용량 추정치와 GPT 호출 수를 반환합니다. 일일 카운터는 한국 시간 오전 9시(UTC 00:00)에 바뀌고 종료 작업은 24시간 후 정리됩니다. WebSocket 자동 응답을 사용하며 SQLite에는 제한된 요약만 저장합니다. [프로토콜 및 자체 배포](relay-server/protocol.md) · [Cloudflare 사용 한도](https://developers.cloudflare.com/durable-objects/platform/pricing/)
 
 | 구성 요소 | 해당 폴더에서 빌드·검증 |
 | --- | --- |

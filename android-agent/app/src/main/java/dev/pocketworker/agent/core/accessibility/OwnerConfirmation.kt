@@ -22,7 +22,8 @@ private fun String.compact() = buttonCaption().lowercase().replace(spacing, "")
 
 internal const val MAX_OCR_CREDIT_WON = 100
 private val wonAmount = Regex("""\d[\d,.]*원""")
-private val clickBadge = Regex("""(?:[nⓃ])?클릭(?:하고|시|하면)?[1-9]\d{0,2}원(?:혜택보기|포인트받기|적립(?:하기)?|받기)?$""")
+private val clickBadge = Regex("""(?:[nⓃ])?클릭(?:하고|시|하면)?(?:클릭)?[+＋]?[1-9]\d{0,2}원(?:혜택보기|포인트받기|적립(?:하기)?|받기)?(?:클릭)?$""")
+private val rewardPill = Regex("""(?:클릭하고|클릭시|클릭하면)?[+＋]?[1-9]\d{0,2}원(?:받기|적립(?:하기)?)클릭""")
 private val rewardCue = Regex("""혜택보기|포인트(?:받기|적립|모으기)|원적립""")
 private val rewardConflict = Regex("""지불|지급하기|청약|보내기|충전|포인트쓰기|사용|전환|차감|교환|수수료|상품가격|판매가|장바구니|기부|정기|납부|찜하기|알림|구독|카드|결재|subscription|signup|register|consent|purchase|checkout|[-−₩$€£]\d""")
 private val transactionTitle = Regex("""(?:$brand)?(?:주문결제|결제|송금|이체|포인트사용|포인트전환|충전)(?:확인|하기|진행|내역)?""")
@@ -44,11 +45,35 @@ internal fun clearRewardContext(label: String): Boolean {
 internal fun verifiedRewardRow(visible: String, labels: List<String>): Boolean {
     if (!clearRewardContext(visible) || !labels.all(::clearRewardContext)) return false
     val pixels = visible.compact()
-    val amount = smallWonAmounts(pixels).singleOrNull() ?: return false
-    val hints = labels.joinToString(" ").compact()
-    if (smallWonAmounts(hints).any { it != amount }) return false
-    return clickBadge.containsMatchIn(pixels) || rewardCue.containsMatchIn(pixels) ||
-        rewardAmount.matches(pixels) && (clickBadge.containsMatchIn(hints) || rewardCue.containsMatchIn(hints))
+    val joined = labels.joinToString(" ")
+    if (!clearRewardContext(joined)) return false
+    val hints = joined.compact()
+    val amounts = smallWonAmounts(pixels)
+    val readable = smallWonAmounts(hints).distinct()
+    if (amounts.size > 1 || readable.size > 1) return false
+    fun reward(text: String) = clickBadge.containsMatchIn(text) || rewardPill.matches(text) ||
+        rewardCue.containsMatchIn(text) || clickReward.matches(text)
+    if (amounts.isEmpty()) {
+        if (readable.size != 1 || pixels.any(Char::isDigit)) return false
+        fun creditWithAction(s: String) = clickBadge.containsMatchIn(s) || rewardPill.matches(s) || clickReward.matches(s)
+        return (creditWithAction(hints) || labels.any { creditWithAction(it.compact()) }) &&
+            (pixels.isEmpty() || pixels in setOf("클릭","클릭하고","클릭하고클릭","받기","클릭하고받기","혜택보기"))
+    }
+    if (readable.any { it != amounts.single() }) return false
+    return reward(pixels) || rewardAmount.matches(pixels) && reward(hints)
+}
+
+private val dismissCaption = Regex("""(?:팝업|광고|안내)?닫기|취소|[x×✕✖]|close(?:popup|dialog|ad)?|dismiss|cancel""")
+private val dismissId = Regex("""(?:(?:btn|button|ic|icon|popup|dialog|ad)_?)*(?:close|dismiss|cancel)(?:_?(?:button|btn|icon))?""")
+private val tabCaption = Regex("""(?:홈|메인|혜택|포인트|쇼핑|내역|자산|전체|더보기|메뉴|마이|home|benefits|points|shop|history|more|menu|my)(?:탭|tab)?""")
+private val tabId = Regex("""(?:bottom_?nav(?:igation)?|nav|tab)_?(?:home|benefits|points|shop|history|more|menu|my)""")
+
+internal fun ordinaryNavigation(label: String?, resource: String?, bottom: Boolean): Boolean {
+    val caption = label?.compact().orEmpty()
+    val id = resource?.lowercase().orEmpty()
+    if (protectedResource(id)) return false
+    if (caption.isNotEmpty()) return dismissCaption.matches(caption) || bottom && tabCaption.matches(caption)
+    return dismissId.matches(id) || bottom && tabId.matches(id)
 }
 
 internal fun isRewardAction(label: String): Boolean {

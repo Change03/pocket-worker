@@ -141,7 +141,8 @@ function draw(){
   el("device").value=selected;el("device").disabled=busy || !!active() || devices.length<=1;
   el("device-state").textContent=(selectedDevice()?.connection||"offline").toUpperCase();
   el("job-id").textContent=job?.commandId||"—";el("job-state").textContent=job?.state==="CANCELLED"?"CANCELED":job?.state||"IDLE";
-  el("progress").textContent=(job?.step||0)+(job?.persistentDirect?" · ":" / 20 · ")+Math.floor((job?.elapsed_ms||0)/1000)+"s";
+  const budget=job && !job.persistentDirect ? " / "+(job.stepLimit||20) : "";
+  el("progress").textContent=(job?.step||0)+budget+" · "+Math.floor((job?.elapsed_ms||0)/1000)+"s";
   el("action").textContent=job?.display_status||"—";el("result").textContent=job?.result||(job && terminal.has(job.state)?job.display_status:"")||"—";
   el("history").replaceChildren(...(job?.history||[]).map(h=>{const item=document.createElement("li");item.textContent=h.display_status;return item;}));
   el("start").hidden=!connected || !selected || !job || !!active() || closing;el("start").disabled=busy || selectedDevice()?.connection==="offline";

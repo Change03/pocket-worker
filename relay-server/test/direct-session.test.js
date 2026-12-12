@@ -92,19 +92,23 @@ test("device-code login replaces the old identity and opens only direct phone co
   assert.equal((await post(endpoint,open,{...controller,Origin:"https://unrelated.invalid"})).status,403);
   assert.equal((await post(endpoint,{...open,goal:"Use another executor"},controller)).status,400);
   const ws=new WebSocket(base.replace("http:","ws:")+"/v1/worker/socket",{headers:{...auth(b.access_token),
-    "X-Pocket-Direct":"1","X-Pocket-Phone-Control":"1","X-Pocket-Operator":"1"}});
+    "X-Pocket-Direct":"1","X-Pocket-Phone-Control":"1","X-Pocket-Operator":"1","X-Pocket-Direct-Steps":"50"}});
   const frames=on(ws,"message",{signal:AbortSignal.timeout(22000)});
   t.after(()=>ws.terminate());await once(ws,"open");
   async function take(type){const frame=JSON.parse((await frames.next()).value[0]);assert.equal(frame.type,type,frame.code);return frame;}
   function report(commandId,state,seq,extra={}){ws.send(JSON.stringify({type:"REPORT",commandId,state,seq,step:seq,summary:state,...extra}));}
   const prior=await data(post("/v1/commands",{...open,requestId:randomUUID(),goal:"An older task",executor:"worker"},admin),202);
-  await take("COMMAND");
+  assert.equal((await take("COMMAND")).stepLimit,undefined);
+  report(prior.commandId,"RUNNING",1,{step:21});
+  assert.equal((await take("ERROR")).code,"INVALID_PROGRESS");
   report(prior.commandId,"PENDING_INPUT",1,{pending:{questionId:randomUUID(),prompt:"Continue?"}});await take("ACK");
   assert.ok((await data(post(endpoint,open,controller),202)).closing);
   assert.equal((await take("CANCEL")).commandId,prior.commandId);
   report(prior.commandId,"CANCELLED",2);await take("ACK");
   const job=await data(post(endpoint,open,controller),201), path=endpoint+"/"+job.commandId;
   const command=await take("COMMAND");
+  assert.equal(command.stepLimit,50);
+  assert.equal(job.stepLimit,50);
   assert.equal(command.directSession,true);assert.equal(command.controlScope,"phone");assert.equal(command.operator,true);assert.equal(command.supportsBodyRetry,true);assert.equal(command.supportsBodyInspection,true);
   assert.equal((await data(post(endpoint,open,controller))).commandId,job.commandId);
   assert.equal((await data(post(endpoint,{...open,requestId:randomUUID()},controller))).commandId,job.commandId);
@@ -178,7 +182,13 @@ test("device-code login replaces the old identity and opens only direct phone co
   const verifyAsk=await take("PREVIEW_REQUEST");
   ws.send(JSON.stringify({type:"POINTER_FRAME",commandId:job.commandId,turnId:inspect.turnId,requestId:verifyAsk.requestId,jpeg:"/9j/4AAQ"}));
   assert.equal((await data(verifyPicture)).previewId,verifyAsk.requestId);
-  report(job.commandId,"DONE",5,{result:"Registered"});await take("ACK");
+  for(let seq=5;seq<=100;seq++) {
+    report(job.commandId,"RUNNING",seq,{step:Math.max(4,Math.ceil(seq/2))});
+    await take("ACK");
+  }
+  report(job.commandId,"RUNNING",101,{step:51});
+  assert.equal((await take("ERROR")).code,"INVALID_PROGRESS");
+  report(job.commandId,"DONE",101,{step:50,result:"Registered"});await take("ACK");
   assert.equal((await data(get(path,controller))).result,"Registered");
 
   const limited=await data(post("/delegates",{duration:"1h",deviceIds:[b.deviceId]},admin),201);

@@ -12,16 +12,16 @@ Control apps on a spare Android phone from a browser on your iPhone, Android pho
 
 ## Download Pocket Worker for your spare Android
 
-The current Android release is **0.1.0-beta.30**.
+The current Android release is **0.1.0-beta.31**.
 
 | Which APK should I install? | Download |
 | --- | --- |
-| Follow the phone language. Korean phones open in Korean and English phones open in English. | [Standard APK](https://github.com/Change03/pocket-worker/releases/download/v0.1.0-beta.30/pocket-worker-v0.1.0-beta.30.apk) |
-| Open in English on the first launch, even on a Korean phone. | [English APK](https://github.com/Change03/pocket-worker/releases/download/v0.1.0-beta.30/pocket-worker-v0.1.0-beta.30-en.apk) |
+| Follow the phone language. Korean phones open in Korean and English phones open in English. | [Standard APK](https://github.com/Change03/pocket-worker/releases/download/v0.1.0-beta.31/pocket-worker-v0.1.0-beta.31.apk) |
+| Open in English on the first launch, even on a Korean phone. | [English APK](https://github.com/Change03/pocket-worker/releases/download/v0.1.0-beta.31/pocket-worker-v0.1.0-beta.31-en.apk) |
 
 Choose one file. Both contain the same controls and both languages. If Pocket Worker is already paired, tap **Update**, open it once and use your existing agent link. When updating an English installation, the English APK remembers a later choice of Korean or System.
 
-The APKs are available to everyone on GitHub Releases. Open the release in your spare phone’s browser, expand **Assets** and tap the `.apk` you chose. The `-en.apk` file is the English edition. The release also includes `SHA256SUMS.txt` with a separate checksum for each APK. [Release files and checksums](https://github.com/Change03/pocket-worker/releases/tag/v0.1.0-beta.30)
+The APKs are available to everyone on GitHub Releases. Open the release in your spare phone’s browser, expand **Assets** and tap the `.apk` you chose. The `-en.apk` file is the English edition. The release also includes `SHA256SUMS.txt` with a separate checksum for each APK. [Release files and checksums](https://github.com/Change03/pocket-worker/releases/tag/v0.1.0-beta.31)
 
 [APK download or installation blocked](#install-help) · [Accessibility access denied](#access-help) · [Change the app language](#app-language) · [Connect a browser agent](#browser-agents) · [Send a long post](#long-post)
 
@@ -122,7 +122,8 @@ On the spare Android phone, open **Pocket Worker → Settings → Owner confirma
 
 If a button is missing or only the amount appears, select **View current phone screen** and tap the reward card. Keep owner confirmation on. For example, a label such as `N 클릭 15원 혜택보기` identifies a click reward. When accessibility information is insufficient, the phone can read the selected area using Korean optical character recognition (OCR).
 
-- This fallback requires one amount from **1 to 100 won**, a matching reward cue in the same row and an unchanged target. An amount on its own, conflicting values, payment or transfer language and conditional sign-ups do not qualify.
+- Select the green **클릭** button in the row marked **클릭하고 15원 받기**. The phone checks both lines of a grouped row and its accessibility labels. It requires a single consistent **1–100 won** reward. A price alone, conflicting amounts, spending, transfers and sign-up offers do not qualify.
+- Small Close or Cancel controls and recognized bottom tabs are evaluated separately from amounts on their parent card. On a benefits screen the phone can also recognize an isolated X on the right. Aim at its center. A fresh screen check still runs before a tap.
 - `PREVIEW/AMOUNT/OCR` means the phone could not confirm a free reward. `LIVE/AMOUNT` means the last check before tapping failed. No tap is sent. Ask the agent to inspect the new screen instead of replaying the old coordinates.
 - The Android app briefly keeps candidate rows in memory with the preview. It runs the bundled [Google ML Kit Korean recognizer](https://developers.google.com/ml-kit/vision/text-recognition/v2/android) on the device. The relay receives the usual requested preview. No separate crop or OCR text is uploaded. Google receives SDK usage and performance metrics as described in the [ML Kit data disclosure](https://developers.google.com/ml-kit/android-data-disclosure).
 
@@ -203,7 +204,7 @@ flowchart LR
   Phone -->|Optional model calls| LLM["OpenAI / Gemini"]
 ```
 
-Model jobs and time-limited shares have a 20-step or 15-minute limit. Direct control through a reusable whole-phone operator link has no job, step or idle time limit. Coordinates expire after 90 seconds and can be selected again in the same session. Model-job approvals bind to the observed action and expire after 180 seconds. The relay reports estimated usage and GPT calls through `/status`, rolls over its counters at UTC midnight and removes terminal jobs after 24 hours. It keeps bounded summaries and uses WebSocket auto-response for keepalives. Raw screenshots and full UI trees stay out of SQLite. [Protocol](relay-server/protocol.md) · [Cloudflare quotas](https://developers.cloudflare.com/durable-objects/platform/pricing/)
+New time-limited direct sessions support **50 steps** with beta 31 and an updated relay. Model jobs and older clients retain 20 steps. Both have a 15-minute limit. Direct control through a reusable whole-phone operator link has no job, step or idle time limit. Coordinates expire after 90 seconds and can be selected again in the same session. Model-job approvals bind to the observed action and expire after 180 seconds. The relay reports estimated usage and GPT calls through `/status`, rolls over its counters at UTC midnight and removes terminal jobs after 24 hours. It keeps bounded summaries and uses WebSocket auto-response for keepalives. Raw screenshots and full UI trees stay out of SQLite. [Protocol](relay-server/protocol.md) · [Cloudflare quotas](https://developers.cloudflare.com/durable-objects/platform/pricing/)
 
 | Component | Build or test from its directory |
 | --- | --- |

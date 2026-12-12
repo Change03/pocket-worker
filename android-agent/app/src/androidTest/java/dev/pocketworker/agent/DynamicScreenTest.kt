@@ -1379,6 +1379,58 @@ class DynamicScreenTest {
         return view to service.resolvePointer(view, choice)
     }
 
+    @Test fun clickPillReadsTwoLinesOrTheAccessibleRowButNeverAnAdjacentLine() = fixture { service, show ->
+        service.selectPhoneApps(job, operator = true)
+        for ((index, variant) in listOf("ocr-line","ocr-line-label").withIndex()) {
+            val (view, action) = rewardPicture(service, show, variant)
+            service.perform(action,view)
+            awaitScreen(service,variant) { it.toString().contains("Reward touches ${index+1}") }
+        }
+        val (view, action) = rewardPicture(service, show, "ocr-line-adjacent")
+        val error = runCatching { service.perform(action,view) }.exceptionOrNull()
+        assertTrue(error is PointerBlocked && error.detail.contains("PREVIEW/AMOUNT/OCR"))
+        assertTrue(service.observe().body.toString().contains("ocr-line-adjacent"))
+    }
+
+    @Test fun closeCancelAndBottomTabAreIndependentOfParentAmounts() = fixture { service, show ->
+        service.selectPhoneApps(job, operator = true)
+        for ((index,variant) in listOf("ocr-close","ocr-cancel","ocr-nav","ocr-icon-x").withIndex()) {
+            val (view, action) = rewardPicture(service,show,variant)
+            service.perform(action,view)
+            awaitScreen(service,variant) { it.toString().contains("Reward touches ${index+1}") }
+        }
+        val (view, action) = rewardPicture(service,show,"ocr-icon-plus")
+        val error = runCatching { service.perform(action,view) }.exceptionOrNull()
+        assertTrue(error is PointerBlocked && error.detail.contains("PREVIEW/AMOUNT/OCR"))
+        assertTrue(service.observe().body.toString().contains("ocr-icon-plus"))
+    }
+
+    @Test fun directWorkerReachesFiftyAndReportsTheConfiguredLimit() = fixture { service, show ->
+        service.selectPhoneApps(job, operator = true)
+        show("benefit-feed")
+        awaitScreen(service, "benefit list") { it.toString().contains("Benefits ready") }
+        val command = JSONObject().put("type","RESUME_DIRECT").put("commandId",job).put("goal","Check budget")
+            .put("controlScope","phone").put("operator",true).put("directSession",true).put("language","en")
+            .put("stepLimit",50).put("step",49).put("seq",99).put("deadline",Instant.now().plusSeconds(60).toString())
+        lateinit var engine: AgentEngine
+        val turns = mutableListOf<Int>()
+        var last = JSONObject()
+        engine = AgentEngine(SecureStore(test.targetContext),command,{ raw ->
+            last = JSONObject(raw)
+            engine.receive(JSONObject().put("type","ACK").put("seq",last.getInt("seq")))
+            last.optJSONObject("directTurn")?.let { turn ->
+                turns.add(last.getInt("step"))
+                engine.receive(JSONObject().put("type","DIRECT_ACTION").put("turnId",turn.getString("turnId"))
+                    .put("action",JSONObject().put("type","REFRESH")))
+            }
+            true
+        },{}, {service})
+        withTimeout(12000) { engine.run() }
+        assertEquals(listOf(50),turns)
+        assertEquals("FAILED",last.getString("state"))
+        assertEquals("Reached the 50-step limit.",last.getString("display_status"))
+    }
+
     @Test fun onDeviceOcrReadsBlankPartialAndNarrowBenefitTiles() = fixture { service, show ->
         service.selectPhoneApps(job, operator = true)
         for ((index,variant) in listOf("ocr-amount","ocr-blank","ocr-small").withIndex()) {

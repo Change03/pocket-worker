@@ -74,6 +74,7 @@ class RelayConnectionTest {
         val next = server.takeRequest()
         assertEquals("Bearer new-access",next.getHeader("Authorization"))
         assertEquals("1",next.getHeader("X-Pocket-Persistent"))
+        assertEquals("50",next.getHeader("X-Pocket-Direct-Steps"))
         assertEquals("new-access", api.access("worker",rejectedToken="old-access"))
         assertEquals("test-device",api.pairedDeviceId())
         assertEquals(1, states.count { it.first })

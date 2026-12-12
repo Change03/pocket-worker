@@ -154,7 +154,7 @@
     <string name="approval_changed">Approval expired or the screen or button changed. The job was cancelled.</string>
     <string name="unlocked">Worker unlocked.</string>
     <string name="manual">Check this on the worker.</string>
-    <string name="step_limit">Reached the 20-step limit.</string>
+    <string name="step_limit">Reached the %1$d-step limit.</string>
     <string name="stopped">Stopped by the owner.</string>
     <string name="wait_expired">Timed out waiting for a reply.</string>
     <string name="model_limit">The model or relay usage limit was reached.</string>
@@ -208,7 +208,6 @@
     <string name="state_outcome_unknown">Check the outcome on the worker</string>
     <string name="last_update">Last update · %1$s</string>
     <string name="refresh">Refresh</string>
-    <string name="step_count">%1$d / 20</string>
     <string name="setup_details">Connection settings</string>
     <string name="apps_more">More installed apps</string>
     <string name="target_text">Text to enter · %1$s</string>

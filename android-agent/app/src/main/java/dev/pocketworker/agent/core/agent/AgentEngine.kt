@@ -35,6 +35,7 @@ class AgentEngine(private val store: SecureStore, private val command: JSONObjec
     private val phoneControl = command.optString("controlScope") == "phone"
     private val phoneOperator = phoneControl && command.optBoolean("operator")
     private val isDirect = phoneControl || directApp != null
+    private val stepLimit = if (isDirect && command.optInt("stepLimit") == 50) 50 else 20
     private val directSession = isDirect && command.optBoolean("directSession")
     val persistentDirect = directSession && phoneOperator && command.optBoolean("persistentDirect")
     private val end: Long? = if (persistentDirect && command.has("deadline") && command.isNull("deadline")) null
@@ -233,7 +234,7 @@ class AgentEngine(private val store: SecureStore, private val command: JSONObjec
             log("[$step] ${e.diagnostic}")
             android.util.Log.i("PocketWorkerBody", e.diagnostic)
         }
-        if (e.resource == R.string.body_unverified && lastBodyTurn != null && (persistentDirect || step < 20) &&
+        if (e.resource == R.string.body_unverified && lastBodyTurn != null && (persistentDirect || step < stepLimit) &&
             directSession && phoneOperator && command.optBoolean("supportsBodyInspection") && command.optBoolean("supportsPointer")) {
             inspectBodyTurn = lastBodyTurn
             lastBodyTurn = null
@@ -300,7 +301,7 @@ class AgentEngine(private val store: SecureStore, private val command: JSONObjec
             guard()
             if (!resuming) report("RUNNING",t(R.string.agent_received))
             device()?.prepareDisplay(id,end ?: Long.MAX_VALUE)
-            while (persistentDirect || step < 20 || reuseStep) {
+            while (persistentDirect || step < stepLimit || reuseStep) {
                 guard()
                 val service = device() ?: error(t(R.string.enable_service))
                 try {
@@ -442,7 +443,7 @@ class AgentEngine(private val store: SecureStore, private val command: JSONObjec
                     if (!handleManualAction(e)) return
                 }
             }
-            report("FAILED",t(R.string.step_limit))
+            report("FAILED",t(R.string.step_limit,stepLimit))
         } catch (e: StaleApproval) { report("CANCELLED",t(R.string.approval_changed),ack=false) }
         catch (e: Stopped) { report("CANCELLED",t(R.string.stopped),ack=false) }
         catch (e: kotlinx.coroutines.TimeoutCancellationException) { report(if (takingAction) "OUTCOME_UNKNOWN" else "FAILED",t(R.string.wait_expired),ack=false) }

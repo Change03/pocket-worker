@@ -30,6 +30,7 @@ function status(job, now) {
   if (job.state === "PENDING_APPROVAL") result.pendingApproval = job.pending;
   if (job.state === "PENDING_INPUT") result.pendingQuestion = job.pending;
   if (job.controlScope==="phone") result.controlScope="phone";
+  if (job.stepLimit && job.deadline!==null) result.stepLimit=job.stepLimit;
   if (job.operator) result.operator=true;
   if (job.recovery && job.state==="RUNNING") result.reconnecting=true;
   if (job.reviewer === "delegate") result.reviewer = "delegate";
@@ -156,6 +157,7 @@ export class OwnerRelay extends DurableObject {
       if (job.controlScope==="phone") message.controlScope="phone";
       if (job.operator) {message.operator=true;message.supportsBodyRetry=true;message.supportsPointer=true;message.supportsBodyInspection=true;}
       if (job.directSession) message.directSession=true;
+      if (job.stepLimit && job.deadline!==null) message.stepLimit=job.stepLimit;
       if (job.operator && ws.deserializeAttachment()?.editorTools) message.supportsEditorTools=true;
       if (!job.delegateId && !isDirect(job) && ws.deserializeAttachment()?.phoneControl) message.appSelection="automatic";
     }
@@ -192,12 +194,12 @@ export class OwnerRelay extends DurableObject {
     await this.save(job);
   }
 
-  async attach(device, generation, exp, direct, phoneControl, operator, resumeDirect, persistent, editorTools) {
+  async attach(device, generation, exp, direct, phoneControl, operator, resumeDirect, persistent, editorTools, extendedSteps) {
     check(this.one("SELECT id FROM devices WHERE id=? AND generation=?", device, generation), 403, "DEVICE_REVOKED");
     const previous = this.ctx.getWebSockets(device);
     const [client, server] = Object.values(new WebSocketPair());
     this.ctx.acceptWebSocket(server, [device]);
-    server.serializeAttachment({device,generation,exp,direct,phoneControl:direct && phoneControl,operator:direct && phoneControl && operator,
+    server.serializeAttachment({device,generation,exp,direct,extendedSteps:direct && extendedSteps,phoneControl:direct && phoneControl,operator:direct && phoneControl && operator,
       resumeDirect:direct && resumeDirect,persistentDirect:direct && phoneControl && operator && resumeDirect && persistent,editorTools,lastActive:Date.now()});
     for (const old of previous) old.close(4001, "session replaced");
     const now=Date.now();
@@ -320,6 +322,7 @@ export class OwnerRelay extends DurableObject {
     if (delegate?.phone_scope===1 || personalDirect) job.controlScope="phone";
     if (delegate?.phone_operator===1 || personalDirect) job.operator=true;
     if (directSession || job.operator) job.directSession=true;
+    if (isDirect(job) && !persistentDirect && worker.deserializeAttachment()?.extendedSteps) job.stepLimit=50;
     if (job.directSession && worker.deserializeAttachment()?.resumeDirect) job.canResume=true;
     if (personalDirect) job.personalDirect=true;
     if (fromController && delegate) job.controllerDispatch=true;
@@ -422,7 +425,7 @@ export class OwnerRelay extends DurableObject {
           return json({ ok: true });
         }
         if (path === "/v1/controller/mirror" || path === "/v1/worker/mirror") return await attachMirror(this,request,path === "/v1/worker/mirror" ? "worker" : "viewer");
-        if (path === "/v1/worker/socket") return await this.attach(request.headers.get("X-Device"), request.headers.get("X-Generation"), Number(request.headers.get("X-Expires")),request.headers.get("X-Pocket-Direct")==="1",request.headers.get("X-Pocket-Phone-Control")==="1",request.headers.get("X-Pocket-Operator")==="1",request.headers.get("X-Pocket-Resume")==="1",request.headers.get("X-Pocket-Persistent")==="1",request.headers.get("X-Pocket-Editor")==="1");
+        if (path === "/v1/worker/socket") return await this.attach(request.headers.get("X-Device"), request.headers.get("X-Generation"), Number(request.headers.get("X-Expires")),request.headers.get("X-Pocket-Direct")==="1",request.headers.get("X-Pocket-Phone-Control")==="1",request.headers.get("X-Pocket-Operator")==="1",request.headers.get("X-Pocket-Resume")==="1",request.headers.get("X-Pocket-Persistent")==="1",request.headers.get("X-Pocket-Editor")==="1", request.headers.get("X-Pocket-Direct-Steps")==="50");
         if (path === "/status") {
           const worker = request.headers.get("X-Device");
           const device = worker || scoped;
@@ -536,9 +539,10 @@ export class OwnerRelay extends DurableObject {
         check(e.type === "REPORT", 400, "UNKNOWN_FRAME");
         const job = this.expire(this.one("SELECT * FROM jobs WHERE id=?", id(e.commandId)), now);
         check(job?.deviceId === peer.device, 404, "NOT_FOUND");
-        check(Number.isSafeInteger(e.seq) && e.seq >= 1 && (job.deadline===null || e.seq <= 64), 400, "INVALID_SEQUENCE");
+        const stepLimit=isDirect(job) && job.stepLimit===50 ? 50 : 20;
+        check(Number.isSafeInteger(e.seq) && e.seq >= 1 && (job.deadline===null || e.seq <= 3*stepLimit+4), 400, "INVALID_SEQUENCE");
         if (e.seq === job.seq + 1 && !TERMINAL.has(job.state)) {
-          check(REPORT_STATES.includes(e.state) && Number.isSafeInteger(e.step) && e.step >= job.step && e.step <= (job.deadline===null ? job.step+1 : 20), 400, "INVALID_PROGRESS");
+          check(REPORT_STATES.includes(e.state) && Number.isSafeInteger(e.step) && e.step >= job.step && e.step <= (job.deadline===null ? job.step+1 : stepLimit), 400, "INVALID_PROGRESS");
           const blocked = ["PENDING_APPROVAL", "PENDING_INPUT", "CANCEL_REQUESTED"].includes(job.state);
           check(!blocked || ["FAILED", "CANCELLED", "OUTCOME_UNKNOWN"].includes(e.state), 409, "HUMAN_RESPONSE_REQUIRED");
           const summary = string(e.summary, 1000);

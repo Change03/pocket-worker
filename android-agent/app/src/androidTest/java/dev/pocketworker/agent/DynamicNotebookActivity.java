@@ -148,7 +148,78 @@ public class DynamicNotebookActivity extends Activity {
     private String rewardArtwork;
     private android.view.View rewardTile;
 
+    private void showRewardControls(String variant) {
+        page.removeAllViews();
+        FrameLayout feed = new FrameLayout(this);
+        feed.setAccessibilityPaneTitle("N Pay 혜택");
+        feed.setBackgroundColor(android.graphics.Color.WHITE);
+        page.addView(feed, new FrameLayout.LayoutParams(-1, -1));
+        status = label(variant);
+        feed.addView(status, new FrameLayout.LayoutParams(-1, 110));
+        boolean row = variant.startsWith("ocr-line");
+        boolean tab = variant.equals("ocr-nav");
+        boolean glyph = variant.startsWith("ocr-icon");
+        FrameLayout strip = new FrameLayout(this);
+        strip.setImportantForAccessibility(android.view.View.IMPORTANT_FOR_ACCESSIBILITY_YES);
+        if (!row && !glyph) {
+            strip.setContentDescription("15원");
+            strip.setOnClickListener(v -> status.setText("Wrong area"));
+        }
+        FrameLayout.LayoutParams band = new FrameLayout.LayoutParams(-1, tab ? 110 : 200,
+            tab ? android.view.Gravity.BOTTOM : android.view.Gravity.CENTER);
+        band.setMargins(30,0,30,0);
+        feed.addView(strip,band);
+        if (row) {
+            TextView caption = label("클릭하고\n15원 받기");
+            caption.setTextColor(android.graphics.Color.BLACK);
+            caption.setGravity(android.view.Gravity.CENTER);
+            caption.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,42);
+            if (variant.equals("ocr-line-label")) caption.setTextColor(android.graphics.Color.WHITE);
+            else caption.setImportantForAccessibility(android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            if (variant.equals("ocr-line-adjacent")) {
+                FrameLayout.LayoutParams other = new FrameLayout.LayoutParams(350, 150, android.view.Gravity.CENTER);
+                other.topMargin = 210;
+                feed.addView(caption,other);
+            } else strip.addView(caption, new FrameLayout.LayoutParams(350, 200));
+        }
+        rewardTile = new android.view.View(this) {
+            @Override protected void onDraw(android.graphics.Canvas canvas) {
+                android.graphics.Paint p = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+                float x = getWidth()/2f, y = getHeight()/2f;
+                if (row) {
+                    p.setColor(0xff007e47);
+                    canvas.drawRoundRect(0,0,getWidth(),getHeight(),y,y,p);
+                    p.setColor(android.graphics.Color.WHITE);
+                    p.setTextSize(38);
+                    p.setTextAlign(android.graphics.Paint.Align.CENTER);
+                    canvas.drawText("클릭",x,y+13,p);
+                } else if (glyph) {
+                    p.setColor(android.graphics.Color.BLACK);
+                    p.setStrokeWidth(4);
+                    if (variant.equals("ocr-icon-plus")) {
+                        canvas.drawLine(x-14,y,x+14,y,p);
+                        canvas.drawLine(x,y-14,x,y+14,p);
+                    } else {
+                        canvas.drawLine(x-12,y-12,x+12,y+12,p);
+                        canvas.drawLine(x+12,y-12,x-12,y+12,p);
+                    }
+                }
+            }
+        };
+        rewardTile.setId(android.R.id.button1);
+        rewardTile.setContentDescription(row || glyph ? "15원" :
+            tab ? "혜택 탭" : variant.equals("ocr-cancel") ? "취소" : "닫기");
+        rewardTile.setOnClickListener(v -> status.setText("Reward touches " + ++clicks));
+        strip.addView(rewardTile, new FrameLayout.LayoutParams(glyph ? 174 : 160, glyph ? 192 : 80,
+            android.view.Gravity.END | android.view.Gravity.CENTER_VERTICAL));
+    }
+
     private void showRewardArtwork(String variant) {
+        if (variant.startsWith("ocr-line") || variant.startsWith("ocr-icon") ||
+            variant.equals("ocr-nav") || variant.equals("ocr-cancel") || variant.equals("ocr-close")) {
+            showRewardControls(variant);
+            return;
+        }
         page.removeAllViews();
         LinearLayout feed = new LinearLayout(this);
         feed.setOrientation(LinearLayout.VERTICAL);
