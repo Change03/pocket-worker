@@ -12,16 +12,16 @@ iPhone, Android, PC의 브라우저에서 **Android 공기계**에 설치된 앱
 
 ## 공기계용 APK 다운로드
 
-현재 공기계 버전은 **0.1.0-beta.29**입니다.
+현재 공기계 버전은 **0.1.0-beta.30**입니다.
 
 | 어떻게 시작할까요? | 다운로드 |
 | --- | --- |
-| 공기계 언어에 맞춰 시작합니다. 한국어 폰은 한국어로, 영어 폰은 영어로 열립니다. | [기본 APK](https://github.com/Change03/pocket-worker/releases/download/v0.1.0-beta.29/pocket-worker-v0.1.0-beta.29.apk) |
-| 한국어 폰에서도 처음부터 영어로 열립니다. | [영어판 APK](https://github.com/Change03/pocket-worker/releases/download/v0.1.0-beta.29/pocket-worker-v0.1.0-beta.29-en.apk) |
+| 공기계 언어에 맞춰 시작합니다. 한국어 폰은 한국어로, 영어 폰은 영어로 열립니다. | [기본 APK](https://github.com/Change03/pocket-worker/releases/download/v0.1.0-beta.30/pocket-worker-v0.1.0-beta.30.apk) |
+| 한국어 폰에서도 처음부터 영어로 열립니다. | [영어판 APK](https://github.com/Change03/pocket-worker/releases/download/v0.1.0-beta.30/pocket-worker-v0.1.0-beta.30-en.apk) |
 
 두 파일 중 하나를 고르세요. 기능은 같고 두 파일 모두 영어와 한국어를 지원합니다. 이미 페어링했다면 기존 앱 위에 **업데이트**한 뒤 한 번 여세요. 기존 AI 연결 링크로 계속 조작할 수 있습니다. 영어판에서 한국어나 시스템 언어로 바꾼 뒤 영어판을 업데이트해도 그 선택이 유지됩니다.
 
-누구나 GitHub Releases에서 APK를 받을 수 있습니다. 공기계의 브라우저에서 아래 릴리스를 열고 **Assets**를 펼친 뒤 선택한 `.apk` 파일을 누르세요. 파일명이 `-en.apk`로 끝나면 영어판입니다. 같은 곳의 `SHA256SUMS.txt`에서 각 파일의 검증값을 확인할 수 있습니다. [릴리스 파일과 검증값](https://github.com/Change03/pocket-worker/releases/tag/v0.1.0-beta.29)
+누구나 GitHub Releases에서 APK를 받을 수 있습니다. 공기계의 브라우저에서 아래 릴리스를 열고 **Assets**를 펼친 뒤 선택한 `.apk` 파일을 누르세요. 파일명이 `-en.apk`로 끝나면 영어판입니다. 같은 곳의 `SHA256SUMS.txt`에서 각 파일의 검증값을 확인할 수 있습니다. [릴리스 파일과 검증값](https://github.com/Change03/pocket-worker/releases/tag/v0.1.0-beta.30)
 
 [APK 다운로드·설치 차단](#install-help) · [접근성 액세스 거부](#access-help) · [앱 언어 바꾸기](#app-language) · [브라우저 에이전트 연결](#browser-agents) · [긴 본문 보내기](#long-post)
 
@@ -172,7 +172,22 @@ Cloudflare에서 GitHub 저장소를 직접 가져오는 경우 `Change03/pocket
 | --- | --- |
 | Cloudflare 오류 10034 또는 접속 주소가 없음 | 배포 계정의 이메일을 인증하고 다시 시도하세요. Workers & Pages의 **Your subdomain**에서 주소를 만든 뒤 Worker의 **Settings → Domains & Routes**에서 경로를 켜세요. [workers.dev 설정](https://developers.cloudflare.com/workers/configuration/routing/workers-dev/) |
 | 접근성 스위치가 회색이거나 ‘앱의 액세스가 거부됨’이 뜸 | 앱 정보에서 허용한 뒤 접근성 서비스 스위치를 다시 켜는 순서까지 확인하세요. [접근성 설정 안내](#access-help) |
-| 코드가 만료됐거나 공기계가 오프라인 | 공기계에서 새 코드를 받으세요. 두 기기의 Relay 주소가 같은지 확인하고 **연결 테스트**와 Wi-Fi를 확인하세요. 원격 조작을 직접 멈췄다면 **원격 조작 재개**를 누르세요. |
+| 기기 코드가 만료됨 | 공기계에서 새 코드를 받아 같은 중계 서버의 웹 컨트롤러에 입력하세요. |
+| 페어링은 됐는데 컨트롤러에 `OFFLINE`이 표시됨 | 공기계 상단의 연결 안내를 읽어 보세요. 직접 멈췄다면 **원격 조작 재개**를 누르세요. 그 외에는 **개발자 로그 보기**를 열고 아래 표를 확인하세요. |
+
+### 공기계가 계속 재연결을 시도할 때
+
+페어링은 HTTPS로 기기를 등록하는 단계입니다. 이후 WebSocket 연결이 열리면 웹에서 온라인으로 표시됩니다. 기존 앱 위에 업데이트를 설치하면 페어링을 유지할 수 있습니다.
+
+| 로그에 보이는 문구 | 대처 방법 |
+| --- | --- |
+| `HANDSHAKE` 오류 후 다음 시도에서 `HTTP 101` | 실시간 연결이 복구됐습니다. 컨트롤러를 한 번 새로고침하세요. |
+| `AUTH`에서 `HTTP 401` 또는 `close=1008 reason=device revoked` | 공기계의 웹 컨트롤러 연결 단계를 열어 새 기기 코드로 다시 연결하세요. |
+| `HANDSHAKE`에서 `HTTP 401` 또는 `403` | 앱이 기기 인증을 한 번 갱신합니다. 다시 거절되면 공기계 안내를 확인하세요. 403이 계속되면 중계 서버 접근 설정과 네트워크를 확인하세요. |
+| `close=4001 reason=session replaced` | 같은 기기로 다른 연결이 열렸습니다. 다른 세션을 종료한 뒤 이 공기계에서 다시 시도하세요. |
+| `UnknownHostException`, `SocketTimeoutException` 또는 `SOCKET`에서 끊김 | 주소를 확인하고 Wi-Fi와 모바일 데이터에서 비교해 보세요. 5G도 `CELLULAR`로 표시됩니다. 서버가 대기 시간을 지정하지 않았다면 망을 바꿀 때 바로 다시 시도합니다. |
+
+오류를 제보할 때는 실패 원인과 재시도 시간이 나온 줄만 선택해 주세요. 개인 서버 주소는 가려도 됩니다. 토큰, 페어링 코드, 로그인 링크는 공유하지 마세요.
 
 <details>
 <summary><strong>개발자용 구조·한도·빌드</strong></summary>

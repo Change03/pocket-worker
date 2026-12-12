@@ -188,8 +188,11 @@ test("local Wrangler relay", { timeout: 150000 }, async t => {
     viewer.ws.close(1000,"done");
     assert.equal(await closed,1000);
   });
-  await t.test("text ping auto-response bypasses message handler and SQLite writes", async () => {
+  await t.test("protocol and text pings do not increment message or SQLite counters", async () => {
     const before = await result(req("/v1/usage",token));
+    const pong = once(socket,"pong",{signal:AbortSignal.timeout(5000)});
+    socket.ping();
+    await pong;
     for (let i=0; i<20; i++) { socket.send("ping"); assert.equal(await next(),"pong"); }
     const after = await result(req("/v1/usage",token));
     assert.deepEqual(after,before);
@@ -823,5 +826,30 @@ test("local Wrangler relay", { timeout: 150000 }, async t => {
     assert.equal((await req("/status",otherPhone.token)).status,200);
     assert.equal((await copy()).status,404);
     for(const grant of [otherPhone,temporary,legacy])await result(webAdmin("/delegates/"+grant.id,"DELETE"));
+  });
+  await t.test("a refreshed worker replaces one socket and revoked credentials cannot restore it",async t=>{
+    const connect=async access=>{
+      const ws=new WebSocket(base.replace("http:","ws:")+"/v1/worker/socket",
+        {headers:{Authorization:"Bearer "+access},handshakeTimeout:5000});
+      t.after(()=>ws.terminate());
+      await once(ws,"open");
+      return ws;
+    };
+    const receiveClose=ws=>once(ws,"close",{signal:AbortSignal.timeout(38000)});
+    const old=await connect(peer.access_token);
+    const renewed=await result(req("/device/token",peer.refresh_token,{}));
+    const replaced=receiveClose(old);
+    const current=await connect(renewed.access_token);
+    const [code,reason]=await replaced;
+    assert.equal(code,4001);
+    assert.equal(String(reason),"session replaced");
+    const devices=await result(req("/v1/devices",token));
+    assert.equal(devices.devices.find(d=>d.deviceId===peer.deviceId).online,true);
+    const revoked=receiveClose(current);
+    await result(webAdmin("/v1/devices/"+peer.deviceId,"DELETE"));
+    const [revokedCode,revokedReason]=await revoked;
+    assert.equal(revokedCode,1008);
+    assert.equal(String(revokedReason),"device revoked");
+    assert.equal((await req("/device/token",renewed.refresh_token,{})).status,401);
   });
 });

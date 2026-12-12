@@ -8,6 +8,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
+import android.net.ConnectivityManager
 import android.os.IBinder
 import android.os.PowerManager
 import dev.pocketworker.agent.core.SecureStore
@@ -29,6 +30,7 @@ class WorkerForegroundService : Service() {
         val timeline = MutableStateFlow<List<JSONObject>>(emptyList())
         val activeStep = MutableStateFlow<Int?>(null)
         val connected = MutableStateFlow(false)
+        internal val connectionIssue = MutableStateFlow<RelayIssue?>(null)
         private const val channel = "worker-session"
         private const val notificationId = 80
     }
@@ -68,7 +70,8 @@ class WorkerForegroundService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == "STOP") {
             val store = SecureStore(this)
-            store.put("worker.pausedFor", RelayApi(store).pairedDeviceId())
+            store.putAll(mapOf("worker.pausedFor" to RelayApi(store).pairedDeviceId(), "worker.pauseReason" to ""))
+            connectionIssue.value = null
             val engine = currentEngine
             if (engine != null) engine.stopFromWorker() else {
                 val lastId = JSONObject(store.get("relay.ledger","{}")).optString("id")
@@ -85,10 +88,18 @@ class WorkerForegroundService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
+        connectionIssue.value = null
         running.value = true
         connection = scope.launch {
+            val networks = runCatching { RelayNetworks(getSystemService(ConnectivityManager::class.java)) }
+                .onFailure { log("NetworkCallback " + RelayDiagnostics.describe(it)) }.getOrNull()
             try {
-                RelayClient(RelayApi(store)).run({ line -> connected.value = line == tr(R.string.relay_connected);log(line) }) { ws, frames ->
+                RelayClient(RelayApi(store)).run(::log, state = { online, issue ->
+                    if (isActive) {
+                        connected.value = online
+                        connectionIssue.value = issue
+                    }
+                }, network = networks?.current, transport = { networks?.transport() ?: "UNKNOWN" }) { ws, frames ->
                     runWorkerCommands(frames, { msg -> AgentEngine(store, msg, ws::send, ::log, progress = ::progress) }) { engine ->
                         currentEngine = engine
                         val lock = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"PocketWorker:job")
@@ -105,8 +116,18 @@ class WorkerForegroundService : Service() {
                     }
                 }
             } catch (e: CancellationException) { throw e }
-            catch (e: Exception) { log(e.message?.take(160) ?: tr(R.string.session_end)) }
-            finally { stopSelf() }
+            catch (e: RelayStopped) {
+                if (isActive && device == RelayApi(store).pairedDeviceId()) {
+                    store.putAll(mapOf("worker.pausedFor" to device, "worker.pauseReason" to e.issue.name))
+                    connectionIssue.value = e.issue
+                    log(tr(e.issue.description))
+                }
+            }
+            catch (e: Exception) { log(tr(R.string.session_end) + " · " + RelayDiagnostics.describe(e)) }
+            finally {
+                runCatching { networks?.close() }
+                if (isActive) stopSelf()
+            }
         }
         return START_STICKY
     }

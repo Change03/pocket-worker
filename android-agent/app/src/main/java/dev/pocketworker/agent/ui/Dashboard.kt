@@ -63,7 +63,9 @@ internal fun stateColor(state: String) = when(state) {
 @Composable internal fun DebugLogs(text: String) {
     var open by remember { mutableStateOf(false) }
     TextButton(onClick={open=!open}) {Text(tr(R.string.developer_logs))}
-    if(open)Text(text,style=MaterialTheme.typography.bodySmall)
+    if(open) androidx.compose.foundation.text.selection.SelectionContainer {
+        Text(text,style=MaterialTheme.typography.bodySmall)
+    }
 }
 @Composable internal fun RelayDashboard(api: RelayApi,role: String,visible: Boolean) {
     var value by remember(api.base,role) { mutableStateOf<JSONObject?>(null) }

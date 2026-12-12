@@ -12,7 +12,7 @@ import okhttp3.FormBody
 import org.json.JSONObject
 import java.util.UUID
 
-class RelayApi(val store: SecureStore) {
+class RelayApi(val store: SecureStore, internal val http: okhttp3.OkHttpClient = Transport.http) {
     companion object {
         private val refreshLock = Mutex()
         private val pairLock = Mutex()
@@ -60,12 +60,20 @@ class RelayApi(val store: SecureStore) {
         worker.put("origin",invite.origin).put("expires_at",System.currentTimeMillis()+worker.getLong("expires_in")*1000)
         val records=if(previous!=invite.origin) resetForOrigin(invite.origin) else mutableMapOf()
         records.putAll(mapOf("relay.worker" to worker.toString(),"relay.enroll" to "","relay.pair" to "","relay.ledger" to ""))
-        store.putAll(records)
+        refreshLock.withLock {
+            check(base == previous)
+            store.putAll(records + workerResume())
+        }
     }
-    private fun save(role: String, origin: String, value: JSONObject) {
+    private fun workerResume(): Map<String,String> =
+        if (store.get("worker.pauseReason").isNotBlank()) mapOf("worker.pausedFor" to "", "worker.pauseReason" to "")
+        else emptyMap()
+
+    private fun save(role: String, origin: String, value: JSONObject, paired: Boolean = false) {
         check(origin == base)
         value.put("origin",origin).put("expires_at",System.currentTimeMillis() + value.getLong("expires_in") * 1000)
-        store.put("relay." + role,value.toString())
+        val session = mapOf("relay." + role to value.toString())
+        store.putAll(if (paired) session + workerResume() else session)
     }
     suspend fun controllerLogin(context: Context, awaitReturn: suspend () -> Unit) {
         val origin = base
@@ -78,7 +86,7 @@ class RelayApi(val store: SecureStore) {
             loginStep(LoginStage.TOKEN_EXCHANGE) { save("controller",origin,Transport.json(origin + "/oauth/token",body=form)) }
         }
     }
-    suspend fun access(role: String, origin: String = base, personalViewer: Boolean = false): String = refreshLock.withLock {
+    suspend fun access(role: String, origin: String = base, personalViewer: Boolean = false, rejectedToken: String? = null): String = refreshLock.withLock {
         val p = JSONObject(store.get("relay." + role,"{}"))
         require(p.optString("origin") == origin && p.has("access_token")) { tr(R.string.need_login) }
         val currentToken=p.getString("access_token")
@@ -86,11 +94,17 @@ class RelayApi(val store: SecureStore) {
             val payload=android.util.Base64.decode(currentToken.substringBefore('.'),android.util.Base64.URL_SAFE)
             JSONObject(payload.decodeToString()).optString("client")=="pocket-worker-android"
         }.getOrDefault(false)
-        if (canView && p.getLong("expires_at") > System.currentTimeMillis() + 60_000) return@withLock currentToken
-        val next = if (role == "worker") Transport.json(origin + "/device/token",p.getString("refresh_token"),Transport.jsonBody(JSONObject()))
+        if (canView && currentToken != rejectedToken && p.getLong("expires_at") > System.currentTimeMillis() + 60_000) return@withLock currentToken
+        val next = if (role == "worker") {
+            val request = Request.Builder().url(origin + "/device/token")
+                .header("Authorization","Bearer " + p.getString("refresh_token")).post(Transport.jsonBody(JSONObject())).build()
+            Transport.read(request,http) { JSONObject(it.body!!.string()) }.also {
+                require(it.getString("access_token").isNotBlank() && it.getString("refresh_token").isNotBlank() && it.getLong("expires_in") > 60)
+            }
+        }
         else Transport.json(origin + "/oauth/token",body=FormBody.Builder().add("client_id","pocket-worker-android")
             .add("grant_type","refresh_token").add("refresh_token",p.getString("refresh_token")).build())
-        if (p.has("deviceId")) next.put("deviceId",p.getString("deviceId"))
+        for (key in listOf("deviceId","generation","owner")) if (p.has(key)) next.put(key,p.getString(key))
         save(role,origin,next)
         next.getString("access_token")
     }
@@ -199,7 +213,7 @@ class RelayApi(val store: SecureStore) {
                 when {
                     e.message == "PAIRING_CONFIRMED" -> {
                         val peer = requestPairStatus(origin,saved,true)
-                        save("worker",origin,peer)
+                        refreshLock.withLock { save("worker",origin,peer,paired=true) }
                         createPair(origin,true)
                     }
                     e.message in setOf("PAIRING_UNAVAILABLE","PAIRING_REPLACED") -> createPair(origin,keepDevice)
@@ -234,7 +248,7 @@ class RelayApi(val store: SecureStore) {
             check(origin == base && isCurrentPair(pair) && pendingPair()?.optBoolean("refreshPending") != true) { tr(R.string.expired_code) }
             val result = requestPairStatus(origin,pair,true)
             check(origin == base && isCurrentPair(pair))
-            save("worker",origin,result)
+            refreshLock.withLock { save("worker",origin,result,paired=true) }
             forgetPair(pair)
             result
         }

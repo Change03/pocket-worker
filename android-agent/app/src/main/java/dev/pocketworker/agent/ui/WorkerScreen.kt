@@ -48,11 +48,16 @@ private enum class WorkerPanel { ACCESS, POWER, PAIR, USAGE }
     var connectAttempt by remember { mutableIntStateOf(0) }
     val running by WorkerForegroundService.running.collectAsState()
     val connected by WorkerForegroundService.connected.collectAsState()
+    val connectionIssue by WorkerForegroundService.connectionIssue.collectAsState()
     val timeline by WorkerForegroundService.timeline.collectAsState()
     val logs by WorkerForegroundService.logs.collectAsState()
     val step by WorkerForegroundService.activeStep.collectAsState()
     val paired = device.isNotBlank()
     val paused = remember(device, running, visible, connectAttempt) { paired && store.get("worker.pausedFor") == device }
+    val pauseReason = remember(paused, connectAttempt, device) {
+        if (paused) store.get("worker.pauseReason").let { name -> RelayIssue.entries.find { it.name == name } } else null
+    }
+    val issue = if (running) connectionIssue else pauseReason
     var startedAt by remember(device) { mutableLongStateOf(0L) }
     var waiting by remember(device) { mutableStateOf(true) }
     var startError by remember(device) { mutableStateOf(false) }
@@ -136,9 +141,9 @@ private enum class WorkerPanel { ACCESS, POWER, PAIR, USAGE }
             delay(minOf(1_000L,until-clock))
         }
     }
-    LaunchedEffect(visible,running,step,panel,standby) {
-        if(visible && running && step==null && panel==null && !standby) { delay(60_000); standby=true }
-        if(step!=null) standby=false
+    LaunchedEffect(visible,running,connected,issue,step,panel,standby) {
+        if(visible && connected && step==null && panel==null && !standby) { delay(60_000); standby=true }
+        if(step!=null || !connected && issue != null) standby=false
     }
     if(standby) { Standby(activity,connected,visible){standby=false}; return }
 
@@ -147,6 +152,7 @@ private enum class WorkerPanel { ACCESS, POWER, PAIR, USAGE }
         !paired -> R.string.hero_pair
         step != null -> R.string.hero_working
         connected -> R.string.hero_online
+        pauseReason != null -> R.string.relay_stopped
         paused -> R.string.remote_paused
         startError || !waiting && !running -> R.string.remote_waiting
         else -> R.string.hero_connecting
@@ -155,6 +161,12 @@ private enum class WorkerPanel { ACCESS, POWER, PAIR, USAGE }
         Column(Modifier.padding(20.dp), verticalArrangement=Arrangement.spacedBy(10.dp)) {
             DeviceLinkArt(paired)
             Text(tr(headline), style=MaterialTheme.typography.headlineSmall, fontWeight=FontWeight.Bold)
+            if (enabled && paired && !connected && issue != null) {
+                Text(tr(issue.description), style=MaterialTheme.typography.bodyMedium)
+                if (!running && issue == RelayIssue.REPAIR) {
+                    Button(onClick=::pairPanel) { Text(tr(R.string.pair_phone)) }
+                }
+            }
             when {
                 !enabled -> Button(onClick={open(WorkerPanel.ACCESS)}) { Text(tr(R.string.setup_access)) }
                 !paired -> Button(onClick=::pairPanel) { Text(tr(if(currentPair!=null) R.string.show_code else R.string.pair_phone)) }
@@ -162,8 +174,8 @@ private enum class WorkerPanel { ACCESS, POWER, PAIR, USAGE }
                     activity.startService(Intent(activity, WorkerForegroundService::class.java).setAction("STOP"))
                 }, colors=ButtonDefaults.textButtonColors(contentColor=Mint)) { Text(tr(R.string.pause_remote)) }
                 paused || startError || !waiting -> TextButton(onClick={
-                    store.put("worker.pausedFor", ""); connectAttempt++
-                }, colors=ButtonDefaults.textButtonColors(contentColor=Mint)) { Text(tr(if(paused) R.string.resume_remote else R.string.retry_connection)) }
+                    store.putAll(mapOf("worker.pausedFor" to "", "worker.pauseReason" to "")); connectAttempt++
+                }, colors=ButtonDefaults.textButtonColors(contentColor=Mint)) { Text(tr(if(paused && pauseReason==null) R.string.resume_remote else R.string.retry_connection)) }
             }
         }
     }
@@ -242,6 +254,7 @@ private enum class WorkerPanel { ACCESS, POWER, PAIR, USAGE }
                         scope.action({info=it}) {
                             try {
                                 device=api.pairStatus(true,currentPair).getString("deviceId"); pair=null;claimed=null;panel=null;info=tr(R.string.pair_done)
+                                connectAttempt++
                             } finally {busy=false}
                         }
                     }) {Text(tr(R.string.confirm_pair))}

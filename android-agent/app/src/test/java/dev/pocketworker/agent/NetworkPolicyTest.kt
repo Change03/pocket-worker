@@ -1,11 +1,25 @@
 package dev.pocketworker.agent
 
 import dev.pocketworker.agent.core.network.NetworkPolicy
+import dev.pocketworker.agent.core.network.RelayDiagnostics
+import dev.pocketworker.agent.core.network.SocketClosed
+import java.net.SocketTimeoutException
 import org.junit.Assert.*
 import org.junit.Test
 import kotlin.random.Random
 
 class NetworkPolicyTest {
+    @Test fun relayDiagnosticsKeepTheCauseButRemoveCredentialsAndLineBreaks() {
+        val error = SocketClosed(1011, "transport error\nhttps://user:pass@example.org/x?secret=abc 123456")
+        error.initCause(SocketTimeoutException("timeout (oldtoken) Authorization: Bearer private"))
+        val text = RelayDiagnostics.describe(error,"oldtoken")
+        assertTrue(text.contains("close=1011 reason=transport error"))
+        assertTrue(text.contains("SocketTimeoutException timeout"))
+        for (secret in listOf("oldtoken","private","123456","pass","abc","\n")) assertFalse(text.contains(secret))
+        assertFalse(RelayDiagnostics.clean("refresh_token=short").contains("short"))
+        assertFalse(RelayDiagnostics.clean("bad abcdefg12345678901234567890.signature").contains("abcdefg"))
+        assertTrue(RelayDiagnostics.clean("x ".repeat(1000)).length <= 180)
+    }
     @Test fun pollingSlowsAndRespectsServerHints() {
         assertEquals(15_000L,NetworkPolicy.poll(0,1))
         assertEquals(30_000L,NetworkPolicy.poll(1,15))

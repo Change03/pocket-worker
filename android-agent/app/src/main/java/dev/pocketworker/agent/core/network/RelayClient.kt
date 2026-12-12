@@ -4,13 +4,17 @@ import dev.pocketworker.agent.R
 import dev.pocketworker.agent.tr
 import android.os.SystemClock
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -18,6 +22,8 @@ import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import java.io.IOException
+import java.net.SocketTimeoutException
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.TimeUnit
 import kotlin.random.Random
 
@@ -31,54 +37,177 @@ object NetworkPolicy {
 
 private class CredentialRenewed : IOException()
 
-class RelayClient(private val api: RelayApi, private val role: String = "worker") {
-    private val http = OkHttpClient.Builder().retryOnConnectionFailure(false).pingInterval(120,TimeUnit.SECONDS).build()
-    suspend fun run(log: (String) -> Unit, receive: suspend (WebSocket, ReceiveChannel<String>) -> Unit) {
-        var attempt = 0
+private class SocketEvents : WebSocketListener() {
+    val opened = CompletableDeferred<Int>()
+    val messages = Channel<String>(32)
+    val renewing = AtomicBoolean(false)
+    @Volatile private var closing: SocketClosed? = null
+
+    fun end(error: IOException) {
+        opened.completeExceptionally(error)
+        messages.close(error)
+    }
+
+    override fun onOpen(webSocket: WebSocket, response: Response) { opened.complete(response.code) }
+
+    override fun onMessage(webSocket: WebSocket, text: String) {
+        if (text != "pong" && (text.length > 24576 || messages.trySend(text).isFailure)) {
+            end(IOException(tr(R.string.buffer_full)))
+            webSocket.cancel()
+        }
+    }
+
+    override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+        closing = SocketClosed(code, reason)
+        webSocket.close(1000, null)
+    }
+
+    override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+        end(if (code == 1000 && renewing.get()) CredentialRenewed() else SocketClosed(code, reason))
+    }
+
+    override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+        val error = when {
+            response != null -> {
+                val ray = response.header("CF-Ray")?.takeIf { it.matches(Regex("[0-9a-fA-F]{12,20}-[A-Z]{3}")) }
+                HttpFailure(response.code, Transport.retryDelay(response.header("Retry-After")),
+                    response.message + (ray?.let { " CF-Ray=$it" } ?: "")).apply { initCause(t) }
+            }
+            closing != null -> checkNotNull(closing).apply { initCause(t) }
+            t is IOException -> t
+            else -> IOException("WebSocket failure", t)
+        }
+        end(error)
+    }
+}
+
+internal class RelayClient(private val api: RelayApi, private val role: String = "worker") {
+    private val http: OkHttpClient = api.http.newBuilder()
+        .retryOnConnectionFailure(true).followRedirects(false).followSslRedirects(false)
+        .callTimeout(0, TimeUnit.SECONDS).connectTimeout(20, TimeUnit.SECONDS)
+        .readTimeout(30, TimeUnit.SECONDS).writeTimeout(20, TimeUnit.SECONDS)
+        .pingInterval(30, TimeUnit.SECONDS).build()
+
+    private fun request(url: String, token: String) = Request.Builder().url(url).apply {
+        if (role == "worker") {
+            for (feature in listOf("Direct", "Phone-Control", "Operator", "Resume", "Persistent", "Editor")) {
+                header("X-Pocket-" + feature, "1")
+            }
+        }
+    }.header("Authorization", "Bearer " + token).build()
+
+    suspend fun run(
+        log: (String) -> Unit,
+        state: (Boolean, RelayIssue?) -> Unit = { _, _ -> },
+        network: StateFlow<Long?>? = null,
+        transport: () -> String = { "UNKNOWN" },
+        receive: suspend (WebSocket, ReceiveChannel<String>) -> Unit
+    ) {
         val origin = api.base
+        val url = origin.replaceFirst("https://", "wss://") + "/v1/$role/socket"
+        val refreshUrl = origin + if (role == "worker") "/device/token" else "/oauth/token"
+        var attempt = 0
+        var sequence = 0
+        var rejected: String? = null
+        var recovered = false
         while (currentCoroutineContext().isActive && api.base == origin) {
+            if (network != null && network.value == null) {
+                state(false, RelayIssue.OFFLINE)
+                log(tr(R.string.relay_offline))
+                network.first { it != null }
+            }
+            val path = network?.value
+            val start = SystemClock.elapsedRealtime()
+            val tag = "#${++sequence} ${transport()}"
             var openedAt = 0L
-            val renewing = java.util.concurrent.atomic.AtomicBoolean(false)
+            var token = ""
+            var stage = "AUTH"
+            state(false, if (rejected != null) RelayIssue.REFRESH else null)
+            log("$tag WS $url")
             val backoff = try {
-                val token = api.access(role,origin)
-                val messages = Channel<String>(32)
-                val ws = http.newWebSocket(Request.Builder().url(origin.replaceFirst("https://","wss://") + "/v1/" + role + "/socket")
-                    .apply { if (role=="worker") { header("X-Pocket-Direct","1"); header("X-Pocket-Phone-Control","1"); header("X-Pocket-Operator","1"); header("X-Pocket-Resume","1"); header("X-Pocket-Persistent","1"); header("X-Pocket-Editor","1") } }
-                    .header("Authorization","Bearer " + token).build(), object : WebSocketListener() {
-                    override fun onOpen(webSocket: WebSocket, response: Response) { openedAt = SystemClock.elapsedRealtime(); log(tr(R.string.relay_connected)) }
-                    override fun onMessage(webSocket: WebSocket, text: String) {
-                        if (text != "pong" && (text.length > 24576 || messages.trySend(text).isFailure)) { messages.close(IOException(tr(R.string.buffer_full))); webSocket.cancel() }
+                token = api.access(role, origin, rejectedToken = rejected)
+                rejected = null
+                val expiry = JSONObject(api.store.get("relay." + role)).getLong("expires_at")
+                stage = "HANDSHAKE"
+                val events = SocketEvents()
+                val ws = http.newWebSocket(request(url, token), events)
+                try {
+                    coroutineScope {
+                        val watch = network?.let {
+                            launch {
+                                it.first { handle -> handle != path }
+                                events.end(IOException("Default network changed"))
+                                ws.cancel()
+                            }
+                        }
+                        val renewal = launch {
+                            delay((expiry - System.currentTimeMillis() - 15_000).coerceAtLeast(1_000))
+                            events.renewing.set(true)
+                            ws.close(1000, "renew session")
+                        }
+                        try {
+                            val code = withTimeoutOrNull(45_000) { events.opened.await() }
+                                ?: throw SocketTimeoutException("WebSocket upgrade timed out after 45s")
+                            openedAt = SystemClock.elapsedRealtime()
+                            stage = "SOCKET"
+                            state(true, null)
+                            log("$tag HTTP $code ${openedAt - start}ms")
+                            log(tr(R.string.relay_connected))
+                            receive(ws, events.messages)
+                        } finally {
+                            watch?.cancel()
+                            renewal.cancel()
+                            state(false, null)
+                        }
                     }
-                    override fun onClosing(webSocket: WebSocket, code: Int, reason: String) { webSocket.close(code, null) }
-                    override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-                        messages.close(when {
-                            code == 4001 -> HttpFailure(403)
-                            code == 1000 && renewing.get() -> CredentialRenewed()
-                            else -> IOException(tr(R.string.connection_end))
-                        })
-                    }
-                    override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                        messages.close(if (response != null) HttpFailure(response.code,Transport.retryDelay(response.header("Retry-After"))) else IOException(tr(R.string.connection_failed),t))
-                    }
-                })
-                try { coroutineScope {
-                    val renewal = launch {
-                        val expiry = JSONObject(api.store.get("relay."+role)).getLong("expires_at")
-                        delay((expiry-System.currentTimeMillis()-15_000).coerceAtLeast(1000))
-                        renewing.set(true)
-                        ws.close(1000,"renew session")
-                    }
-                    try { receive(ws,messages) } finally { renewal.cancel() }
-                } } finally { ws.cancel(); messages.cancel() }
+                } finally {
+                    ws.cancel()
+                    events.messages.cancel()
+                }
                 0L
-            } catch (e: CancellationException) { throw e } catch (_: CredentialRenewed) { attempt = 0; continue } catch (e: HttpFailure) {
-                if (e.status in listOf(400,401,403,404)) throw e
-                e.retryAfter
-            } catch (_: IOException) { 0L }
-            if (openedAt != 0L && SystemClock.elapsedRealtime() - openedAt >= 60_000) attempt = 0
-            val wait = maxOf(backoff,NetworkPolicy.reconnect(attempt++))
-            log(tr(R.string.retry_in,wait / 1000))
-            delay(wait)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: CredentialRenewed) {
+                log("$tag SOCKET close=1000 renew session")
+                attempt = 0
+                recovered = false
+                continue
+            } catch (e: IOException) {
+                val now = SystemClock.elapsedRealtime()
+                val endpoint = if (stage == "AUTH") refreshUrl else url
+                val status = (e as? HttpFailure)?.status
+                val retryAfter = (e as? HttpFailure)?.retryAfter ?: 0L
+                val close = (e as? SocketClosed)?.code
+                log("$tag $stage ${now - start}ms $endpoint " + RelayDiagnostics.describe(e, token))
+                if (openedAt != 0L && now - openedAt >= 60_000) {
+                    attempt = 0
+                    recovered = false
+                }
+                when {
+                    close == 4001 -> throw RelayStopped(RelayIssue.REPLACED)
+                    close == 1008 && e is SocketClosed && e.reason == "device revoked" ->
+                        throw RelayStopped(RelayIssue.REPAIR)
+                    status == 401 || status == 403 || close == 1008 -> {
+                        if (stage == "AUTH" || recovered) {
+                            throw RelayStopped(if (status == 403) RelayIssue.DENIED else RelayIssue.REPAIR)
+                        }
+                        rejected = token
+                        recovered = true
+                        state(false, RelayIssue.REFRESH)
+                        log(tr(R.string.relay_refresh))
+                        if (retryAfter > 0) delay(retryAfter)
+                        continue
+                    }
+                    status != null && (status in 300..399 || status in listOf(400,404,405,426)) ->
+                        throw RelayStopped(RelayIssue.ADDRESS)
+                }
+                state(false, RelayDiagnostics.transient(e))
+                retryAfter
+            }
+            val wait = maxOf(backoff, NetworkPolicy.reconnect(attempt++))
+            log(tr(R.string.retry_in, (wait + 999) / 1000))
+            if (network == null || backoff > 0) delay(wait)
+            else withTimeoutOrNull(wait) { network.first { it != path } }
         }
     }
 }

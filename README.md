@@ -12,16 +12,16 @@ Control apps on a spare Android phone from a browser on your iPhone, Android pho
 
 ## Download Pocket Worker for your spare Android
 
-The current Android release is **0.1.0-beta.29**.
+The current Android release is **0.1.0-beta.30**.
 
 | Which APK should I install? | Download |
 | --- | --- |
-| Follow the phone language. Korean phones open in Korean and English phones open in English. | [Standard APK](https://github.com/Change03/pocket-worker/releases/download/v0.1.0-beta.29/pocket-worker-v0.1.0-beta.29.apk) |
-| Open in English on the first launch, even on a Korean phone. | [English APK](https://github.com/Change03/pocket-worker/releases/download/v0.1.0-beta.29/pocket-worker-v0.1.0-beta.29-en.apk) |
+| Follow the phone language. Korean phones open in Korean and English phones open in English. | [Standard APK](https://github.com/Change03/pocket-worker/releases/download/v0.1.0-beta.30/pocket-worker-v0.1.0-beta.30.apk) |
+| Open in English on the first launch, even on a Korean phone. | [English APK](https://github.com/Change03/pocket-worker/releases/download/v0.1.0-beta.30/pocket-worker-v0.1.0-beta.30-en.apk) |
 
 Choose one file. Both contain the same controls and both languages. If Pocket Worker is already paired, tap **Update**, open it once and use your existing agent link. When updating an English installation, the English APK remembers a later choice of Korean or System.
 
-The APKs are available to everyone on GitHub Releases. Open the release in your spare phone’s browser, expand **Assets** and tap the `.apk` you chose. The `-en.apk` file is the English edition. The release also includes `SHA256SUMS.txt` with a separate checksum for each APK. [Release files and checksums](https://github.com/Change03/pocket-worker/releases/tag/v0.1.0-beta.29)
+The APKs are available to everyone on GitHub Releases. Open the release in your spare phone’s browser, expand **Assets** and tap the `.apk` you chose. The `-en.apk` file is the English edition. The release also includes `SHA256SUMS.txt` with a separate checksum for each APK. [Release files and checksums](https://github.com/Change03/pocket-worker/releases/tag/v0.1.0-beta.30)
 
 [APK download or installation blocked](#install-help) · [Accessibility access denied](#access-help) · [Change the app language](#app-language) · [Connect a browser agent](#browser-agents) · [Send a long post](#long-post)
 
@@ -172,7 +172,22 @@ Power controls vary across manufacturers. The worker releases its job wake locks
 | --- | --- |
 | Cloudflare error 10034 or missing relay address | Verify the deploying account’s email and retry. In Workers & Pages configure **Your subdomain** and enable the Worker’s route under **Settings → Domains & Routes**. [workers.dev setup](https://developers.cloudflare.com/workers/configuration/routing/workers-dev/) |
 | The Accessibility switch is gray or unavailable | Follow the steps for your phone, including returning to the service switch after granting the restricted setting. [Accessibility setup](#access-help) |
-| A pairing code is expired or the phone is offline | Get a new code on the spare phone. Check both devices use the same relay address, run **Test connection**, then check Wi-Fi and whether the phone is paused. |
+| The pairing code expired | Request a new code on the spare phone and enter it on the same relay. |
+| Pairing succeeded but the controller shows `OFFLINE` | Check the spare phone’s connection message. If you paused it, tap **Resume remote control**. Otherwise open **Developer logs** and use the table below. |
+
+### When the spare phone keeps reconnecting
+
+Pairing registers the phone over HTTPS. The controller shows it online once the separate WebSocket connection opens. Install the update over the existing app to keep the pairing.
+
+| What the log shows | What to do |
+| --- | --- |
+| `HANDSHAKE` followed by `HTTP 101` on a later attempt | The connection recovered. Refresh the controller once. |
+| `AUTH` with `HTTP 401` or `close=1008 reason=device revoked` | The phone needs a new pairing. Open the web controller step on the phone and get a new code. |
+| `HANDSHAKE` with `HTTP 401` or `403` | The phone tries one credential refresh. If access is still denied, follow the phone’s message. For persistent 403 errors, check relay access rules and the network. |
+| `close=4001 reason=session replaced` | A second connection took over. Close the other session before retrying on this phone. |
+| `UnknownHostException`, `SocketTimeoutException` or `SOCKET` followed by a disconnect | Check the relay address and compare Wi-Fi with mobile data. `CELLULAR` includes 5G. A network change wakes the retry timer unless the server requested a delay. |
+
+For a bug report, select just the failed attempt and its retry line. Hide the host if it is private. Never share tokens, pairing codes or sign-in links.
 
 <details>
 <summary><strong>Architecture, quotas and developer setup</strong></summary>

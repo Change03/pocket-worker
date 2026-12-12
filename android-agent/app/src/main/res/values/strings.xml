@@ -100,6 +100,17 @@
     <string name="watch_title">Listening for worker updates</string>
     <string name="check_status">Review the worker status.</string>
     <string name="relay_connected">Relay connected</string>
+    <string name="relay_stopped">Check the relay connection</string>
+    <string name="relay_offline">Waiting for internet access. The phone will reconnect when mobile data or Wi-Fi returns.</string>
+    <string name="relay_dns">The relay name could not be resolved. Check the address and network. Retrying automatically.</string>
+    <string name="relay_timeout">The relay took too long to respond. Retrying automatically. If this continues, compare mobile data and Wi-Fi.</string>
+    <string name="relay_throttled">The relay reached a request limit. The phone will retry automatically.</string>
+    <string name="relay_interrupted">Retrying the live connection. Open Developer logs below for the error.</string>
+    <string name="relay_refresh">The relay rejected the connection. Refreshing device credentials once.</string>
+    <string name="relay_repair">Device access expired or was revoked. Get a new device code under Web controller and pair again.</string>
+    <string name="relay_denied">The relay refused access (HTTP 403). Your pairing is saved. Check the relay access rules and network, then retry.</string>
+    <string name="relay_replaced">Another connection is using the same device credentials. Close that session before reconnecting here.</string>
+    <string name="relay_upgrade_error">The relay did not accept the live connection. Check the relay address, deployment and WebSocket support.</string>
     <string name="connection_end">Connection closed</string>
     <string name="buffer_full">Receive buffer full</string>
     <string name="connection_failed">Connection failed</string>
