@@ -7,3 +7,8 @@ https://gradle.org/
 The Android APK includes webrtc-sdk/android 150.7871.09. Its SDK license and
 WebRTC third-party notices are included under assets/webrtc-notices in the APK.
 https://github.com/webrtc-sdk/android/tree/v150.7871.09
+
+The Android APK includes Google ML Kit Text Recognition for Korean 16.0.1.
+Google ML Kit terms and SDK data disclosures are available at
+https://developers.google.com/ml-kit/terms
+https://developers.google.com/ml-kit/android-data-disclosure

@@ -107,7 +107,9 @@ internal suspend fun AgentAccessibilityService.capturePointer(o: Observation, to
                 canvas.drawBitmap(raw,null,destination,android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG))
                 if (geometry.wholeDisplay && small.isBlackFrame()) return@withContext null
                 fun frame(jpeg: String): AppPreview {
-                    val layout = if (mode == PointerCapture.VERIFY_TEXT) null else rootInActiveWindow?.let { PointerLayout.read(it, after, small) }
+                    val layout = if (mode == PointerCapture.VERIFY_TEXT) null else rootInActiveWindow?.let {
+                        PointerLayout.read(it, after, small, RewardCapture(raw, destination, window, visible))
+                    }
                     return AppPreview(token, o.id, o.pkg, o.window, screen, window, geometry.rotation, after.panes, jpeg,
                         SystemClock.elapsedRealtime(), if (mode == PointerCapture.VERIFY_TAP) emptyList() else after.previewControls(), layout)
                 }
@@ -213,13 +215,14 @@ internal suspend fun AgentAccessibilityService.consumeTapPoint(source: Observati
         old.area.top + (y.toLong() * (old.area.height() - 1) / 9999).toInt())
     val before = old.layout ?: throw ManualAction(R.string.pointer_frame_unavailable)
     if (!old.windowBounds.contains(point.x, point.y)) changed()
-    before.requireAllowed(point, live = false)
+    val reward = before.checkPreview(point)
+    if (pointerFrame !== old || SystemClock.elapsedRealtime() - old.takenAt > 90_000) expired()
     val fresh = capturePointer(source, old.token, PointerCapture.VERIFY_TAP) ?: throw ManualAction(R.string.pointer_frame_unavailable)
     val after = fresh.layout ?: throw ManualAction(R.string.pointer_frame_unavailable)
     if (pointerFrame !== old || SystemClock.elapsedRealtime() - old.takenAt > 90_000) expired()
     if (fresh.area != old.area || fresh.windowBounds != old.windowBounds || fresh.rotation != old.rotation ||
         fresh.panes != old.panes) changed()
-    after.requireAllowed(point, live = true)
+    after.checkLive(point, reward)
     if (!before.stillShows(after, point, old.area)) changed()
     val geometry = pointerGeometry(source) ?: changed()
     if (geometry.display != old.area || geometry.window != old.windowBounds || geometry.rotation != old.rotation) changed()

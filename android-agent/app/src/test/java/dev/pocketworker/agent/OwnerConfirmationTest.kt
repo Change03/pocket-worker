@@ -6,6 +6,7 @@ import dev.pocketworker.agent.core.accessibility.protectedPane
 import dev.pocketworker.agent.core.accessibility.protectedResource
 import dev.pocketworker.agent.core.accessibility.buttonRisk
 import dev.pocketworker.agent.core.accessibility.ControlRisk
+import dev.pocketworker.agent.core.accessibility.verifiedRewardRow
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -28,6 +29,34 @@ class OwnerConfirmationTest {
         for (label in listOf("확인", "신청하기", "제출", "등록", "OK", "YES", "Confirm", "Submit")) {
             assertTrue(label, needsOwnerForButton(label, confirm = true))
             assertFalse(label, needsOwnerForButton(label, confirm = false))
+        }
+    }
+
+    @Test fun sponsorNamesCanPrecedeClickCreditsWithoutHidingConditions() {
+        for (label in listOf("테스트 상점 · N 클릭 15원 혜택보기", "클릭 15원", "N 클릭 10원 혜택 보기", "클릭 100원")) {
+            assertTrue(label, isRewardAction(label))
+            assertNull(buttonRisk(label, true))
+        }
+        for (label in listOf("결제하고 N 클릭 15원 혜택보기", "클릭 15원 포인트 사용", "송금 후 클릭 15원",
+            "알림받기 클릭 15원 혜택보기", "가입 후 클릭 15원", "클릭 1500원 혜택보기", "상품 90원 N 클릭 15원")) {
+            assertFalse(label, isRewardAction(label))
+            assertNotNull(label, buttonRisk(label, false))
+        }
+    }
+
+    @Test fun visualProofNeedsOneConsistentCreditAndAnUnconditionalRewardCue() {
+        assertTrue(verifiedRewardRow("N 클릭 15원\n혜택 보기", emptyList()))
+        assertTrue(verifiedRewardRow("15 원", listOf("포인트 받기")))
+        assertTrue(verifiedRewardRow("N 클릭 15원", listOf("15원")))
+        assertTrue(verifiedRewardRow("포인트 받기 100원", emptyList()))
+        for (label in listOf("15원", "0원 혜택보기", "포인트 받기 101원", "클릭 1,000원", "포인트 15원 사용하기",
+            "10원 15원 혜택보기", "클릭하고 15원 결제", "송금 후 15원 적립", "회원가입 후 15원 적립",
+            "클릭 15원 알림 받기", "혜택보기", "혜택보기 1.5원", "-15원 포인트 받기", "포인트 보내기 15원 적립",
+            "클릭 15원 결제", "포인트 15원 사용 혜택보기", "클릭 15원 알 수 없는 조건")) {
+            assertFalse(label, verifiedRewardRow(label, emptyList()))
+        }
+        for (hint in listOf("30원","구매하기","포인트 사용","혜택 보기 약관 동의","Login","Transfer","카드 등록")) {
+            assertFalse(hint, verifiedRewardRow("클릭 15원 혜택보기", listOf(hint)))
         }
     }
 

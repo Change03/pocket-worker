@@ -208,6 +208,7 @@
     <string name="brand_kakao">카카오톡</string>
     <string name="app_settings">설정</string>
     <string name="owner_confirmation">소유자 확인</string>
+    <string name="reward_ocr_info">적립 문구가 불분명하면 Google ML Kit가 이 기기에서 선택한 줄을 읽어요. Google에 SDK 이용·성능 통계가 전송되며, 인식에 쓴 이미지와 글자는 Google로 전송되지 않아요.</string>
     <string name="owner_confirmation_on">직접 제어 중 일반 확인·제출 버튼에서 멈춰요. 혜택 보기와 무료 포인트 적립은 그대로 진행해요.</string>
     <string name="owner_confirmation_off">연결된 모든 에이전트가 일반 확인·제출 버튼을 직접 누를 수 있어요. 신뢰하는 에이전트에만 연결을 공유하세요.</string>
     <string name="owner_confirmation_limits">결제, 송금, 포인트 사용, 로그인, 권한 변경은 설정과 관계없이 공기계에서 직접 처리해 주세요.</string>
@@ -386,6 +387,7 @@
     <string name="pointer_frame_unavailable">현재 앱 창을 확인하지 못했어요. ‘현재 공기계 화면 보기’를 열고 다시 눌러 주세요.</string>
     <string name="pointer_readout">잔액이나 조건부 혜택 안내 영역이라 누르지 않았어요. 버튼 이름을 확인해 선택해 주세요.</string>
     <string name="pointer_amount">표시된 금액의 용도를 확인할 수 없어 누르지 않았어요. 화면을 확인한 뒤 진행하세요.</string>
+    <string name="pointer_ocr_uncertain">선택한 줄에서 1~100원 무료 적립 한 건을 확인하지 못해 누르지 않았어요. 화면을 확인해 주세요.</string>
     <string name="pointer_changed">선택한 위치가 바뀌었어요. 현재 화면을 다시 읽고 위치를 선택해 주세요.</string>
     <string name="selected_cursor_missing">선택한 줄이 키보드 입력 대상인지 확인되지 않아 본문을 보내지 않았어요. 현재 공기계 화면에서 어느 입력칸이 열렸는지 확인하세요.</string>
     <string name="selected_keyboard_unsuitable">선택한 위치의 키보드가 일반 본문 입력을 받지 않아요. 본문의 편집 가능한 글줄을 골라 주세요.</string>

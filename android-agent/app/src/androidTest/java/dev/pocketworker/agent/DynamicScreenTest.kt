@@ -1362,6 +1362,64 @@ class DynamicScreenTest {
         service.perform(service.resolvePointer(view, raw), view)
     }
 
+    private suspend fun rewardPicture(service: AgentAccessibilityService, show: (String) -> Unit, variant: String): Pair<Observation,JSONObject> {
+        show(variant)
+        val view = awaitScreen(service, variant) { it.toString().contains(variant) }
+        val tile = view.nodes.values.single { it.viewIdResourceName?.endsWith("/button1") == true }
+        if (variant.startsWith("ocr-blank")) assertNull(tile.contentDescription)
+        assertTrue(tile.text.isNullOrBlank())
+        service.settle()
+        val target = tile.screenBounds()
+        val token = UUID.randomUUID().toString()
+        assertNotNull(service.preview(view, token))
+        val area = requireNotNull(service.pointerFrame).area
+        val choice = JSONObject().put("type","POINTER_TAP").put("previewId",token)
+            .put("x",(target.centerX()-area.left)*9999/(area.width()-1))
+            .put("y",(target.centerY()-area.top)*9999/(area.height()-1))
+        return view to service.resolvePointer(view, choice)
+    }
+
+    @Test fun onDeviceOcrReadsBlankPartialAndNarrowBenefitTiles() = fixture { service, show ->
+        service.selectPhoneApps(job, operator = true)
+        for ((index,variant) in listOf("ocr-amount","ocr-blank","ocr-small").withIndex()) {
+            val (view, action) = rewardPicture(service,show,variant)
+            assertTrue(view.ownerConfirmation)
+            service.perform(action,view)
+            awaitScreen(service,variant) { it.toString().contains("Reward touches ${index+1}") }
+        }
+    }
+
+    @Test fun rewardOcrRejectsPriceOnlyConflictingAmountsAndVisualPayments() = fixture { service, show ->
+        service.selectPhoneApps(job,operator = true)
+        for (variant in listOf("ocr-price","ocr-mismatch","ocr-debit","ocr-blank-debit")) {
+            val (view,action) = rewardPicture(service,show,variant)
+            val blocked = runCatching { service.perform(action,view) }.exceptionOrNull()
+            assertTrue("$variant $blocked ${(blocked as? PointerBlocked)?.detail}",
+                blocked is PointerBlocked && blocked.detail.contains("PREVIEW/AMOUNT/OCR"))
+            assertTrue(service.observe().body.toString().contains(variant))
+        }
+    }
+
+    @Test fun changedArtworkWithIdenticalAccessibilityMetadataRejectsOldOcr() = fixture { service, show ->
+        service.selectPhoneApps(job,operator = true)
+        val (view,action) = rewardPicture(service,show,"ocr-amount")
+        val tile = view.nodes.values.single { it.viewIdResourceName?.endsWith("/button1") == true }.screenBounds()
+        assertNotNull(requireNotNull(service.pointerFrame?.layout).checkPreview(android.graphics.Point(tile.centerX(),tile.centerY())))
+        show("ocr-replace")
+        service.settle()
+        val blocked = runCatching { service.perform(action,view) }.exceptionOrNull()
+        assertTrue("$blocked ${(blocked as? PointerBlocked)?.detail}", blocked is PointerBlocked && blocked.detail.contains("LIVE/AMOUNT"))
+        assertTrue(service.observe().body.toString().contains("ocr-amount"))
+    }
+
+    @Test fun checkoutHeadingPreventsRewardException() = fixture { service, show ->
+        service.selectPhoneApps(job,operator = true)
+        val (view,action) = rewardPicture(service,show,"ocr-spending")
+        val blocked = runCatching { service.perform(action,view) }.exceptionOrNull()
+        assertTrue(blocked.toString(), blocked is PointerBlocked && blocked.resource == R.string.pointer_amount)
+        assertTrue(service.observe().body.toString().contains("ocr-spending"))
+    }
+
     @Test fun passiveBalanceAndOfferAmountsDoNotCoverAnUnlistedBenefit() = fixture { service, show ->
         service.selectPhoneApps(job, operator = true)
         show("benefit-feed")

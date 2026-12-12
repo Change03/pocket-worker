@@ -15,8 +15,8 @@ android {
         applicationId = "dev.pocketworker.agent"
         minSdk = 29
         targetSdk = 36
-        versionCode = 28
-        versionName = "0.1.0-beta.28"
+        versionCode = 29
+        versionName = "0.1.0-beta.29"
         val initialLanguage = providers.gradleProperty("pocketWorkerInitialLanguage").orElse("system").get()
         require(initialLanguage in setOf("system", "en")) { "pocketWorkerInitialLanguage must be system or en" }
         buildConfigField("String", "INITIAL_APP_LANGUAGE", "\"${initialLanguage}\"")
@@ -54,6 +54,7 @@ dependencies {
     implementation("io.github.webrtc-sdk:android:150.7871.09")
     implementation("androidx.browser:browser:1.8.0")
     implementation("com.journeyapps:zxing-android-embedded:4.3.0")
+    implementation("com.google.mlkit:text-recognition-korean:16.0.1")
     testImplementation("junit:junit:4.13.2")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
     androidTestImplementation("androidx.test:runner:1.6.2")

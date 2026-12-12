@@ -92,7 +92,14 @@ class AgentAccessibilityService : AccessibilityService(), AgentDevice {
     private val transaction = Regex("""(?:결제|주문|송금|이체|삭제|탈퇴)\s*(?:[₩\d]|금액|확인|정보|수단|예정|하시|할까요)|받는\s*(?:사람|분|계좌)|총\s*결제|checkout|order summary|payment method|amount due|recipient|are you sure|confirm (?:payment|transfer|deletion)""", RegexOption.IGNORE_CASE)
     @Volatile internal var activeBodyWindow: Pair<String, Int>? = null
     internal var pointerCaptureAt = 0L
-    internal var pointerFrame: AppPreview? = null
+    private val previewHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val expirePreview = Runnable { pointerFrame = null }
+    @Volatile internal var pointerFrame: AppPreview? = null
+        set(value) {
+            previewHandler.removeCallbacks(expirePreview)
+            field = value
+            if (value != null) previewHandler.postDelayed(expirePreview, 90_000L)
+        }
     override fun canEnter(o: Observation) = phoneOperator && o.pkg in targets && enterOffered(o)
     override fun pointerAvailable(o: Observation) = Build.VERSION.SDK_INT >= 33 && phoneOperator && o.pkg in targets && o.bodyImeAllowed && (!o.body.optBoolean("truncated") || o.body.optBoolean("previewChecked")) && o.safeEditorChrome()
     override suspend fun preview(o: Observation, token: String): String? {
@@ -177,6 +184,7 @@ class AgentAccessibilityService : AccessibilityService(), AgentDevice {
     }
     override fun onInterrupt() { lastEvent = SystemClock.elapsedRealtime() }
     override fun onDestroy() {
+        pointerFrame = null
         workerDisplay.clear()
         if (current === this) current = null
         super.onDestroy()

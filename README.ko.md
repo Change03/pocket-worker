@@ -12,16 +12,16 @@ iPhone, Android, PC의 브라우저에서 **Android 공기계**에 설치된 앱
 
 ## 공기계용 APK 다운로드
 
-현재 공기계 버전은 **0.1.0-beta.28**입니다.
+현재 공기계 버전은 **0.1.0-beta.29**입니다.
 
 | 어떻게 시작할까요? | 다운로드 |
 | --- | --- |
-| 공기계 언어에 맞춰 시작합니다. 한국어 폰은 한국어로, 영어 폰은 영어로 열립니다. | [기본 APK](https://github.com/Change03/pocket-worker/releases/download/v0.1.0-beta.28/pocket-worker-v0.1.0-beta.28.apk) |
-| 한국어 폰에서도 처음부터 영어로 열립니다. | [영어판 APK](https://github.com/Change03/pocket-worker/releases/download/v0.1.0-beta.28/pocket-worker-v0.1.0-beta.28-en.apk) |
+| 공기계 언어에 맞춰 시작합니다. 한국어 폰은 한국어로, 영어 폰은 영어로 열립니다. | [기본 APK](https://github.com/Change03/pocket-worker/releases/download/v0.1.0-beta.29/pocket-worker-v0.1.0-beta.29.apk) |
+| 한국어 폰에서도 처음부터 영어로 열립니다. | [영어판 APK](https://github.com/Change03/pocket-worker/releases/download/v0.1.0-beta.29/pocket-worker-v0.1.0-beta.29-en.apk) |
 
 두 파일 중 하나를 고르세요. 기능은 같고 두 파일 모두 영어와 한국어를 지원합니다. 이미 페어링했다면 기존 앱 위에 **업데이트**한 뒤 한 번 여세요. 기존 AI 연결 링크로 계속 조작할 수 있습니다. 영어판에서 한국어나 시스템 언어로 바꾼 뒤 영어판을 업데이트해도 그 선택이 유지됩니다.
 
-누구나 GitHub Releases에서 APK를 받을 수 있습니다. 공기계의 브라우저에서 아래 릴리스를 열고 **Assets**를 펼친 뒤 선택한 `.apk` 파일을 누르세요. 파일명이 `-en.apk`로 끝나면 영어판입니다. 같은 곳의 `SHA256SUMS.txt`에서 각 파일의 검증값을 확인할 수 있습니다. [릴리스 파일과 검증값](https://github.com/Change03/pocket-worker/releases/tag/v0.1.0-beta.28)
+누구나 GitHub Releases에서 APK를 받을 수 있습니다. 공기계의 브라우저에서 아래 릴리스를 열고 **Assets**를 펼친 뒤 선택한 `.apk` 파일을 누르세요. 파일명이 `-en.apk`로 끝나면 영어판입니다. 같은 곳의 `SHA256SUMS.txt`에서 각 파일의 검증값을 확인할 수 있습니다. [릴리스 파일과 검증값](https://github.com/Change03/pocket-worker/releases/tag/v0.1.0-beta.29)
 
 [APK 다운로드·설치 차단](#install-help) · [접근성 액세스 거부](#access-help) · [앱 언어 바꾸기](#app-language) · [브라우저 에이전트 연결](#browser-agents) · [긴 본문 보내기](#long-post)
 
@@ -117,6 +117,14 @@ Cloudflare에서 GitHub 저장소를 직접 가져오는 경우 `Change03/pocket
 - **혜택 버튼이 목록에 없을 때** — **현재 공기계 화면 보기**를 열고 미리보기에서 버튼을 선택하세요. 잔액이나 조건부 적립 안내가 옆 버튼까지 함께 막지 않도록 범위를 줄였습니다. 금액의 용도가 불분명하면 누르지 않고 세션을 유지합니다. 새 화면을 확인한 뒤 다른 동작을 선택하세요. 상태 문구에 미리보기 검사(`PREVIEW`) 또는 실행 직전 검사(`LIVE`), 사유, 화면 요소 종류와 범위가 표시됩니다. 금액이나 문구 원문은 진단 정보에 포함하지 않습니다.
 - **꺼짐** — 연결된 에이전트가 일반 확인 버튼을 누르거나 양식을 제출할 수 있습니다. 앱을 다시 열어도 설정은 유지되며 언제든 다시 켤 수 있습니다.
 - **항상 직접 처리할 일** — 로그인, 결제, 송금, 포인트 사용, 권한 변경은 공기계에서 직접 처리하세요. 적립 안내에 구매나 로그인이 함께 표시되면 멈춥니다. 화면이 바뀌었거나 대상을 확인할 수 없다면 화면을 다시 읽어 주세요.
+
+#### 무료 포인트 적립 버튼을 찾지 못할 때 (Android 13 이상)
+
+버튼이 목록에 없거나 금액만 나오면 **현재 공기계 화면 보기**를 열고 혜택 카드를 눌러 주세요. 소유자 확인은 켜 둬도 됩니다. `N 클릭 15원 혜택보기`처럼 클릭 적립을 나타내는 이름을 인식합니다. 접근성 정보가 부족하면 공기계가 선택한 영역의 글자를 읽어 확인합니다.
+
+- 화면 글자 인식(OCR)으로 진행하려면 같은 줄에서 **1~100원 금액 한 건**과 적립을 뜻하는 문구가 확인돼야 합니다. 금액만 있거나 서로 다른 금액, 결제·송금, 가입 조건이 함께 나오면 진행하지 않습니다.
+- `PREVIEW/AMOUNT/OCR`은 무료 적립을 확인하지 못했다는 뜻입니다. `LIVE/AMOUNT`는 터치 직전 재검사에서 통과하지 못한 경우입니다. 실제로 누르지 않고 세션을 유지하니, 이전 좌표를 반복하지 말고 새 화면을 확인하세요.
+- 공기계가 미리보기와 함께 후보 영역을 메모리에 잠시 보관하고 앱에 포함된 [Google ML Kit 한국어 모델](https://developers.google.com/ml-kit/vision/text-recognition/v2/android?hl=ko)로 처리합니다. 요청한 미리보기는 기존처럼 중계 서버를 거쳐 전달됩니다. OCR용으로 자른 이미지나 인식한 문구는 따로 전송하지 않습니다. Google은 SDK 이용·성능 통계를 수집합니다. [ML Kit 데이터 수집 안내](https://developers.google.com/ml-kit/android-data-disclosure?hl=ko)
 
 **제목은 들어갔는데 본문을 못 찾을 때 (Android 13 이상).** 에이전트에 “기존 제목은 그대로 두고 본문 위치를 골라 입력해 줘”라고 하세요. 개인 컨트롤러에서도 같은 순서로 조작할 수 있습니다.
 

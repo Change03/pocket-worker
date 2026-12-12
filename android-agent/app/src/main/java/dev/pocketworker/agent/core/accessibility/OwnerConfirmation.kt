@@ -20,10 +20,42 @@ private val conditionalOffer = Regex("""(?:스토어)?(?:알림받고|알림받�
 private val conditions = Regex("""(?:동의|허용|승인|알림받|구독|가입|유료|신청|설치|등록|주문|연결|약관)""")
 private fun String.compact() = buttonCaption().lowercase().replace(spacing, "")
 
+internal const val MAX_OCR_CREDIT_WON = 100
+private val wonAmount = Regex("""\d[\d,.]*원""")
+private val clickBadge = Regex("""(?:[nⓃ])?클릭(?:하고|시|하면)?[1-9]\d{0,2}원(?:혜택보기|포인트받기|적립(?:하기)?|받기)?$""")
+private val rewardCue = Regex("""혜택보기|포인트(?:받기|적립|모으기)|원적립""")
+private val rewardConflict = Regex("""지불|지급하기|청약|보내기|충전|포인트쓰기|사용|전환|차감|교환|수수료|상품가격|판매가|장바구니|기부|정기|납부|찜하기|알림|구독|카드|결재|subscription|signup|register|consent|purchase|checkout|[-−₩$€£]\d""")
+private val transactionTitle = Regex("""(?:$brand)?(?:주문결제|결제|송금|이체|포인트사용|포인트전환|충전)(?:확인|하기|진행|내역)?""")
+internal fun isTransactionTitle(text: String) = text.length < 48 && transactionTitle.matches(text.compact())
+
+private fun smallWonAmounts(text: String) = wonAmount.findAll(text).map {
+    it.value.dropLast(1).toIntOrNull() ?: -1
+}.toList()
+
+internal fun clearRewardContext(label: String): Boolean {
+    if (label.length > 400) return false
+    val plain = payBrand.replace(label, "NPay")
+    val compact = plain.compact()
+    return !protectedOperation.containsMatchIn(plain) && !protectedOperation.containsMatchIn(compact) &&
+        !conditions.containsMatchIn(compact) && !rewardConflict.containsMatchIn(compact) &&
+        smallWonAmounts(compact).all { it in 1..MAX_OCR_CREDIT_WON }
+}
+
+internal fun verifiedRewardRow(visible: String, labels: List<String>): Boolean {
+    if (!clearRewardContext(visible) || !labels.all(::clearRewardContext)) return false
+    val pixels = visible.compact()
+    val amount = smallWonAmounts(pixels).singleOrNull() ?: return false
+    val hints = labels.joinToString(" ").compact()
+    if (smallWonAmounts(hints).any { it != amount }) return false
+    return clickBadge.containsMatchIn(pixels) || rewardCue.containsMatchIn(pixels) ||
+        rewardAmount.matches(pixels) && (clickBadge.containsMatchIn(hints) || rewardCue.containsMatchIn(hints))
+}
+
 internal fun isRewardAction(label: String): Boolean {
     if (label.length > 120) return false
     val compact = label.compact()
     if (rewardAction.matches(compact) || clickReward.matches(compact)) return true
+    if (clickBadge.containsMatchIn(compact)) return clearRewardContext(label) && smallWonAmounts(compact).size == 1
     return compact.endsWith("혜택보기") && !conditions.containsMatchIn(compact) &&
         !protectedLabel(label) && !protectedLabel(compact)
 }
@@ -43,6 +75,9 @@ private val ordinaryPrompt = Regex("""(?:확인|제출|등록|신청)(?:하기)?
 
 internal fun protectedLabel(label: CharSequence) = protectedOperation.containsMatchIn(label) || price.containsMatchIn(label)
 internal fun isRewardHeading(title: String) = title.length <= 40 && rewardHeading.matches(title.compact())
+private val benefitSurface = Regex("""(?:$brand)?(?:혜택|포인트혜택|혜택보기|포인트적립|포인트받기|포인트모으기)""")
+internal fun isBenefitSurface(title: String) = title.length <= 80 &&
+    (benefitSurface.matches(title.compact()) || isRewardAction(title))
 internal fun protectedPane(title: String) = protectedLabel(title) && !isRewardHeading(title) && !isRewardAction(title)
 internal fun protectedResource(name: String) = protectedLabel(name.replace('_', ' ').replace(payBrand, "NPay"))
 

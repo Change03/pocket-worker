@@ -12,16 +12,16 @@ Control apps on a spare Android phone from a browser on your iPhone, Android pho
 
 ## Download Pocket Worker for your spare Android
 
-The current Android release is **0.1.0-beta.28**.
+The current Android release is **0.1.0-beta.29**.
 
 | Which APK should I install? | Download |
 | --- | --- |
-| Follow the phone language. Korean phones open in Korean and English phones open in English. | [Standard APK](https://github.com/Change03/pocket-worker/releases/download/v0.1.0-beta.28/pocket-worker-v0.1.0-beta.28.apk) |
-| Open in English on the first launch, even on a Korean phone. | [English APK](https://github.com/Change03/pocket-worker/releases/download/v0.1.0-beta.28/pocket-worker-v0.1.0-beta.28-en.apk) |
+| Follow the phone language. Korean phones open in Korean and English phones open in English. | [Standard APK](https://github.com/Change03/pocket-worker/releases/download/v0.1.0-beta.29/pocket-worker-v0.1.0-beta.29.apk) |
+| Open in English on the first launch, even on a Korean phone. | [English APK](https://github.com/Change03/pocket-worker/releases/download/v0.1.0-beta.29/pocket-worker-v0.1.0-beta.29-en.apk) |
 
 Choose one file. Both contain the same controls and both languages. If Pocket Worker is already paired, tap **Update**, open it once and use your existing agent link. When updating an English installation, the English APK remembers a later choice of Korean or System.
 
-The APKs are available to everyone on GitHub Releases. Open the release in your spare phone’s browser, expand **Assets** and tap the `.apk` you chose. The `-en.apk` file is the English edition. The release also includes `SHA256SUMS.txt` with a separate checksum for each APK. [Release files and checksums](https://github.com/Change03/pocket-worker/releases/tag/v0.1.0-beta.28)
+The APKs are available to everyone on GitHub Releases. Open the release in your spare phone’s browser, expand **Assets** and tap the `.apk` you chose. The `-en.apk` file is the English edition. The release also includes `SHA256SUMS.txt` with a separate checksum for each APK. [Release files and checksums](https://github.com/Change03/pocket-worker/releases/tag/v0.1.0-beta.29)
 
 [APK download or installation blocked](#install-help) · [Accessibility access denied](#access-help) · [Change the app language](#app-language) · [Connect a browser agent](#browser-agents) · [Send a long post](#long-post)
 
@@ -117,6 +117,14 @@ On the spare Android phone, open **Pocket Worker → Settings → Owner confirma
 - **Tapping a benefit in the preview.** If the benefit has no entry in the control list, open **View current phone screen** and select it in the picture. Separate balance and conditional offer labels no longer block their entire group. If a tap is refused because the amount is unclear, Pocket Worker sends no tap and leaves the session open. Read the new screen before choosing another action. The status includes the check stage (`PREVIEW` or `LIVE`), reason, view class and bounds. It omits the amount and the original text.
 - **Off.** Connected agents can respond to ordinary prompts and submit forms on your behalf. This choice persists across restarts. Turn it back on at any time.
 - **Always handled on the phone.** Complete sign-in, payments, transfers, spending points and permission changes yourself. A reward offer that requires a purchase or sign-in still stops. If the target changes or the phone cannot verify the screen, read the screen again.
+
+#### Free rewards on Android 13 and later
+
+If a button is missing or only the amount appears, select **View current phone screen** and tap the reward card. Keep owner confirmation on. For example, a label such as `N 클릭 15원 혜택보기` identifies a click reward. When accessibility information is insufficient, the phone can read the selected area using Korean optical character recognition (OCR).
+
+- This fallback requires one amount from **1 to 100 won**, a matching reward cue in the same row and an unchanged target. An amount on its own, conflicting values, payment or transfer language and conditional sign-ups do not qualify.
+- `PREVIEW/AMOUNT/OCR` means the phone could not confirm a free reward. `LIVE/AMOUNT` means the last check before tapping failed. No tap is sent. Ask the agent to inspect the new screen instead of replaying the old coordinates.
+- The Android app briefly keeps candidate rows in memory with the preview. It runs the bundled [Google ML Kit Korean recognizer](https://developers.google.com/ml-kit/vision/text-recognition/v2/android) on the device. The relay receives the usual requested preview. No separate crop or OCR text is uploaded. Google receives SDK usage and performance metrics as described in the [ML Kit data disclosure](https://developers.google.com/ml-kit/android-data-disclosure).
 
 **When the title is filled but the body is missing (Android 13+).** Ask the agent to keep the existing title and choose the body position. You can follow the same steps in your personal controller.
 

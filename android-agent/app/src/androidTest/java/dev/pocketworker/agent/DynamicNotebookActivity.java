@@ -145,6 +145,55 @@ public class DynamicNotebookActivity extends Activity {
         group.addView(amount);
     }
 
+    private String rewardArtwork;
+    private android.view.View rewardTile;
+
+    private void showRewardArtwork(String variant) {
+        page.removeAllViews();
+        LinearLayout feed = new LinearLayout(this);
+        feed.setOrientation(LinearLayout.VERTICAL);
+        feed.setAccessibilityPaneTitle("N Pay 혜택");
+        feed.setBackgroundColor(android.graphics.Color.WHITE);
+        page.addView(feed, new FrameLayout.LayoutParams(-1, -1));
+        status = label("Rendering");
+        feed.addView(status, new LinearLayout.LayoutParams(-1, 120));
+        feed.addView(label("ocr-spending".equals(variant) ? "결제 확인" : "포인트 1,234원 · 머니 500원"),
+            new LinearLayout.LayoutParams(-1, 100));
+        rewardArtwork = "N 클릭 15원   혜택보기";
+        if ("ocr-price".equals(variant)) rewardArtwork = "15원";
+        if ("ocr-debit".equals(variant) || "ocr-blank-debit".equals(variant)) rewardArtwork = "클릭 15원 결제";
+        if ("ocr-small".equals(variant)) rewardArtwork = "혜택보기";
+        LinearLayout line = new LinearLayout(this);
+        line.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams row = new LinearLayout.LayoutParams(-1, 172);
+        row.setMargins(50, 24, 50, 24);
+        feed.addView(line, row);
+        if ("ocr-small".equals(variant)) {
+            TextView amount = label("클릭 15원");
+            amount.setTextColor(android.graphics.Color.BLACK);
+            amount.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, 43);
+            amount.setGravity(android.view.Gravity.CENTER);
+            amount.setImportantForAccessibility(android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            line.addView(amount, new LinearLayout.LayoutParams(0, -1, 1));
+        }
+        rewardTile = new android.view.View(this) {
+            @Override protected void onDraw(android.graphics.Canvas canvas) {
+                android.graphics.Paint paint = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+                paint.setColor(android.graphics.Color.BLACK);
+                paint.setTextSize(43);
+                paint.setTextAlign(android.graphics.Paint.Align.CENTER);
+                canvas.drawColor(android.graphics.Color.WHITE);
+                canvas.drawText(rewardArtwork, getWidth() / 2f, 102, paint);
+            }
+        };
+        rewardTile.setId(android.R.id.button1);
+        if (!variant.startsWith("ocr-blank")) rewardTile.setContentDescription("ocr-mismatch".equals(variant) ? "30원" : "15원");
+        rewardTile.setOnClickListener(v -> status.setText("Reward touches " + ++clicks));
+        line.addView(rewardTile, new LinearLayout.LayoutParams(0, -1, 1));
+        feed.addView(label("클릭 15원 혜택보기"), new LinearLayout.LayoutParams(-1, 140));
+        page.getViewTreeObserver().registerFrameCommitCallback(() -> status.setText(variant));
+    }
+
     private void showEditorReadout(String value) {
         getSystemService(android.view.inputmethod.InputMethodManager.class).hideSoftInputFromWindow(content.getWindowToken(), 0);
         content.removeAllViews();
@@ -184,6 +233,10 @@ public class DynamicNotebookActivity extends Activity {
         }
         if ("pointer-feed".equals(change)) showPointerFeed();
         if ("benefit-feed".equals(change)) showBenefitFeed();
+        if ("ocr-replace".equals(change)) {
+            rewardArtwork = "15원 결제";
+            rewardTile.invalidate();
+        } else if (change != null && change.startsWith("ocr-")) showRewardArtwork(change);
         if ("replace-feed".equals(change)) {
             page.removeAllViews();
             TextView next = label("Account overview");

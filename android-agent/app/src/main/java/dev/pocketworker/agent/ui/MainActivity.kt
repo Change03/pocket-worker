@@ -114,6 +114,8 @@ class MainActivity : ComponentActivity() {
                             style = MaterialTheme.typography.bodyMedium)
                         Text(tr(R.string.owner_confirmation_limits), style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(tr(R.string.reward_ocr_info), style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
                         HorizontalDivider()
                         InviteScanner(api,!worker) {origin=api.base;settings=false;navigation++}
                         Field(tr(R.string.relay_address),base,{base=it;message=""})
