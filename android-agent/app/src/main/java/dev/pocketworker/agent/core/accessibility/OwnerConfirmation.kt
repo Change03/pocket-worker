@@ -26,6 +26,14 @@ private val clickBadge = Regex("""(?:[nⓃ])?클릭(?:하고|시|하면)?(?:클�
 private val rewardPill = Regex("""(?:클릭하고|클릭시|클릭하면)?[+＋]?[1-9]\d{0,2}원(?:받기|적립(?:하기)?)클릭""")
 private val rewardCue = Regex("""혜택보기|포인트(?:받기|적립|모으기)|원적립""")
 private val benefitCue = Regex("""쿠폰|코인|보러가기|동전|[Ⓝ🪙]""", RegexOption.IGNORE_CASE)
+private val purchaseCondition = Regex("""구매(?:하시면|하면|하고|할경우|고객|한분|한경우|시(?!작)|후|조건|혜택)""")
+private val offerLink = Regex("""(?:혜택보기|자세히보기|보러가기)$""")
+private val sensitiveAction = Regex("""바로구매|구매하기|구매확정|주문|결제|송금|이체|인증|본인확인|개인정보|로그인|탈퇴|삭제|비밀번호|포인트사용|동의|권한|승인|신청|가입|구독|유료|등록""")
+internal fun offerWarning(label: String): Boolean {
+    val text = label.compact()
+    return text.length <= 180 && offerLink.containsMatchIn(text) && "구매" in text &&
+        !sensitiveAction.containsMatchIn(text)
+}
 private val paidOffer = Regex("""보험|대출|구매|가격|상품가|할인|판매|결제|수강료|이용료|원부터|개인정보|insurance|premium|loan|price|discount""")
 private val rewardConflict = Regex("""지불|지급하기|청약|보내기|충전|포인트쓰기|사용|전환|차감|교환|수수료|상품가격|판매가|장바구니|기부|정기|납부|찜하기|알림|구독|카드|결재|subscription|signup|register|consent|purchase|checkout|[-−₩$€£]\d""")
 private val transactionTitle = Regex("""(?:$brand)?(?:주문결제|결제|송금|이체|포인트사용|포인트전환|충전)(?:확인|하기|진행|내역)?""")
@@ -45,12 +53,13 @@ internal fun clearRewardContext(label: String): Boolean {
         smallWonAmounts(compact).all { it in 1..MAX_OCR_CREDIT_WON }
 }
 
-internal fun verifiedRewardRow(visible: String, labels: List<String>, benefits: Boolean = false): Boolean {
+internal fun verifiedRewardRow(visible: String, labels: List<String>, benefits: Boolean = false, couponOnly: Boolean = false): Boolean {
     if (!clearRewardContext(visible) || !labels.all(::clearRewardContext)) return false
     val pixels = visible.compact()
     val joined = labels.joinToString(" ")
     if (!clearRewardContext(joined)) return false
     val hints = joined.compact()
+    if (couponOnly && (!benefits || "쿠폰" !in pixels && "쿠폰" !in hints)) return false
     val amounts = smallWonAmounts(pixels)
     val readable = smallWonAmounts(hints).distinct()
     if (amounts.size > 1 || readable.size > 1) return false
@@ -74,8 +83,8 @@ internal fun verifiedRewardRow(visible: String, labels: List<String>, benefits: 
 private val dismissCaption = Regex("""(?:팝업|광고|안내|창|이창)?닫기|취소|[x×✕✖]|close(?:popup|dialog|ad)?|dismiss|cancel""")
 private val hideCaption = Regex("""(?:(?:오늘(?:은|하루(?:동안)?)?|[1-9]\d?일(?:간|동안)?)?(?:다시)?(?:보지않기|안보기|그만보기|표시하지않기|열지않기)|don['’]?tshow(?:this)?again|donotshow(?:this)?again)""")
 private val dismissId = Regex("""(?:(?:btn|button|ic|icon|popup|dialog|ad)_?)*(?:close|dismiss|cancel)(?:_?(?:button|btn|icon))?""")
-internal fun hidePopup(label: String) = hideCaption.matches(label.compact())
-internal fun dismissPopup(label: String) = dismissCaption.matches(label.compact()) || hidePopup(label)
+internal fun hidePopup(label: String) = hideCaption.matches(label.compact().removeSuffix("체크박스"))
+internal fun dismissPopup(label: String) = dismissCaption.matches(label.compact().removeSuffix("아이콘")) || hidePopup(label)
 private val tabCaption = Regex("""(?:홈|메인|혜택|포인트|쇼핑|내역|자산|전체|더보기|메뉴|마이|home|benefits|points|shop|history|more|menu|my)(?:탭|tab)?""")
 private val tabId = Regex("""(?:bottom_?nav(?:igation)?|nav|tab)_?(?:home|benefits|points|shop|history|more|menu|my)""")
 
@@ -108,6 +117,20 @@ private val protectedOperation = Regex(listOf(
 private val price = Regex("""\d[\d,.]*\s*원|[₩$€£]\s*\d""")
 private val explicitConsent = Regex("""(?:동의|허용|승인)(?:하기)?|(?:allow|accept|agree)(?: now)?""", RegexOption.IGNORE_CASE)
 private val ordinaryPrompt = Regex("""(?:확인|제출|등록|신청)(?:하기)?|(?:ok|yes|confirm|submit|register)(?: now)?""", RegexOption.IGNORE_CASE)
+internal fun canCheckCoupon(label: String?) = label?.compact() in setOf("확인","ok","confirm")
+
+// An offer description can open its details. It is never proof of free credit.
+private fun promotionRisk(text: String, short: String): ControlRisk? {
+    if ("구매" !in short) return null
+    val condition = purchaseCondition.find(short)
+    val details = offerLink.containsMatchIn(short)
+    if (condition == null && !details || sensitiveAction.containsMatchIn(short)) return null
+    val rest = short.replaceFirst(condition?.value ?: "구매", "")
+    if (protectedOperation.containsMatchIn(payBrand.replace(text, "NPay").replaceFirst("구매","")) ||
+        protectedOperation.containsMatchIn(rest) || conditions.containsMatchIn(rest)) return null
+    if (condition == null || !details || price.containsMatchIn(short) || !clearRewardContext(rest)) return ControlRisk.READOUT
+    return ControlRisk.OFFER
+}
 
 internal fun protectedLabel(label: CharSequence) = protectedOperation.containsMatchIn(label) || price.containsMatchIn(label)
 internal fun isRewardHeading(title: String) = title.length <= 40 && rewardHeading.matches(title.compact())
@@ -117,7 +140,7 @@ internal fun isBenefitSurface(title: String) = title.length <= 80 &&
 internal fun protectedPane(title: String) = protectedLabel(title) && !isRewardHeading(title) && !isRewardAction(title)
 internal fun protectedResource(name: String) = protectedLabel(name.replace('_', ' ').replace(payBrand, "NPay"))
 
-internal enum class ControlRisk { READOUT, AMOUNT, INCOMPLETE, PROMPT, PROTECTED }
+internal enum class ControlRisk { OFFER, READOUT, AMOUNT, INCOMPLETE, PROMPT, PROTECTED }
 
 internal fun buttonRisk(
     label: String, confirm: Boolean, rewardGroup: Boolean = false, publishing: Boolean = false
@@ -125,6 +148,7 @@ internal fun buttonRisk(
     val text = label.buttonCaption()
     if (isRewardAction(text) || rewardGroup && rewardAmount.matches(text.compact())) return null
     val short = text.takeIf { it.length <= 120 }?.compact()
+    if (short != null) promotionRisk(text,short)?.let { return it }
     if (short != null && (balance.matches(short) || conditionalOffer.matches(short))) return ControlRisk.READOUT
     if (explicitConsent.matches(text)) return ControlRisk.PROTECTED
     if (protectedOperation.containsMatchIn(text)) {

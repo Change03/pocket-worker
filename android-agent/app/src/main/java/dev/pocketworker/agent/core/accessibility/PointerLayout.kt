@@ -20,7 +20,8 @@ private data class TapAnchor(val role: String, val resource: String?, val label:
 
 private class TapGuard(
     val bounds: Rect, val role: String, val risk: ControlRisk, val path: String,
-    val row: Rect? = null, val source: Rect = bounds, val container: Boolean = false
+    val row: Rect? = null, val source: Rect = bounds, val container: Boolean = false,
+    val checkCoupon: Boolean = false, val offerWarning: Boolean = false
 ) {
     val childButtons = mutableListOf<Rect>()
     fun inheritedAt(point: Point) = container || !source.contains(point.x, point.y) ||
@@ -34,7 +35,7 @@ internal class VerifiedTap(val bounds: Rect, val risk: ControlRisk, val row: Rew
 internal class PointerBlocked(risk: ControlRisk, role: String, bounds: Rect, live: Boolean, ocr: Boolean = false,
                               val stopSession: Boolean = risk == ControlRisk.PROTECTED) :
     ManualAction(when (risk) {
-        ControlRisk.READOUT -> R.string.pointer_readout
+        ControlRisk.OFFER, ControlRisk.READOUT -> R.string.pointer_readout
         ControlRisk.AMOUNT -> if (ocr) R.string.pointer_ocr_uncertain else R.string.pointer_amount
         ControlRisk.INCOMPLETE -> R.string.pointer_frame_unavailable
         ControlRisk.PROMPT, ControlRisk.PROTECTED -> if (stopSession) R.string.direct_local_step else R.string.pointer_held
@@ -71,7 +72,7 @@ internal class PointerLayout private constructor(
                 val interactive = node.isClickable || node.isCheckable || node.isInputField() || node.isPlaybackSurface()
                 val startsButton = (node.isClickable || node.isCheckable) && !node.isScrollable
                 val button = if (startsButton) bounds else parentButton
-                val row = if (!node.isScrollable && isRow(bounds) && bounds.width() >= window.width() * 3 / 5 &&
+                val row = if (!node.isScrollable && isRow(bounds) && bounds.width() >= window.width() / 5 &&
                     node.childCount > 0 && !startsButton) bounds else parentRow
                 val reward = if (startsButton) {
                     node.text?.toString()?.let(::isRewardAction) == true ||
@@ -103,7 +104,11 @@ internal class PointerLayout private constructor(
                     }
                     if (risk != null) {
                         val area = if (risk == ControlRisk.READOUT) bounds else button ?: bounds
-                        blocked.add(TapGuard(area, role, risk, path, row, bounds, !interactive && node.childCount > 0))
+                        val checkCoupon = risk == ControlRisk.PROMPT && canCheckCoupon(name) &&
+                            !node.isCheckable && !node.isInputField() && node.isEnabled
+                        val offer = risk == ControlRisk.PROTECTED && !node.isPassword && !node.isInputField() &&
+                            !protectedResource(resource.orEmpty()) && offerWarning(name.orEmpty())
+                        blocked.add(TapGuard(area,role,risk,path,row,bounds,!interactive && node.childCount > 0,checkCoupon,offer))
                     } else if (startsButton && !ordinary && !reward && label == null && !node.isInputField() && !node.isCheckable &&
                         isRow(bounds) && bounds.width() >= window.width() / 5 && bounds.width() >= bounds.height() &&
                         view.clickControl(path) == null) {
@@ -134,10 +139,11 @@ internal class PointerLayout private constructor(
                 val target = guard.bounds
                 val popup = benefits && guard.risk == ControlRisk.PROTECTED &&
                     (guard.container || guard.source != target || guard.childButtons.isNotEmpty())
-                if (guard.risk != ControlRisk.AMOUNT && !popup || !isRow(target) || target in crops) continue
+                val prompt = benefits && guard.checkCoupon
+                if (guard.risk != ControlRisk.AMOUNT && !popup && !prompt || !isRow(target) || target in crops) continue
                 val row = guard.row?.takeIf { it.contains(target) && it.height() <= target.height() * 3 }
                 val band = Rect(window.left, row?.top ?: target.top, window.right, row?.bottom ?: target.bottom)
-                val sibling = anchors.any { it.interactive && Rect.intersects(band, it.bounds) &&
+                val sibling = anchors.any { it.interactive && Rect.intersects(row ?: band, it.bounds) &&
                     !it.bounds.contains(target) && !target.contains(it.bounds) }
                 val area = when {
                     sibling -> target
@@ -145,7 +151,8 @@ internal class PointerLayout private constructor(
                     target.width() < target.height() -> target
                     else -> band
                 }
-                if (blocked.any { it !== guard && it.risk != ControlRisk.AMOUNT && Rect.intersects(area, it.bounds) }) continue
+                if (blocked.any { it !== guard && it.risk != ControlRisk.AMOUNT &&
+                    !(it.checkCoupon && it.bounds == target) && Rect.intersects(area, it.bounds) }) continue
                 val hints = captions.filter { (box, _) -> area.contains(box.centerX(), box.centerY()) &&
                     box.height() <= area.height() }.map { it.second }.distinct()
                 capture.crop(area, hints)?.let { crops[target] = it }
@@ -163,7 +170,8 @@ internal class PointerLayout private constructor(
         val hits = blocked.filter { it.bounds.contains(point.x, point.y) }
         val control = navigation.singleOrNull { it.bounds.contains(point.x, point.y) }
         return hits.filterNot { guard ->
-            control != null && guard.bounds != control.bounds && guard.bounds.contains(control.bounds) &&
+            guard.risk == ControlRisk.OFFER && benefits && !transaction ||
+            control != null && guard.bounds.contains(control.bounds) &&
                 (control.path.startsWith(guard.path + ".") || !Rect.intersects(guard.source, control.bounds)) &&
                 (guard.risk == ControlRisk.AMOUNT || control.dismiss && guard.risk in
                     setOf(ControlRisk.READOUT, ControlRisk.PROMPT, ControlRisk.PROTECTED))
@@ -172,7 +180,8 @@ internal class PointerLayout private constructor(
 
     private fun blockedAt(guard: TapGuard, point: Point, live: Boolean, ocr: Boolean = false) =
         PointerBlocked(guard.risk, guard.role, guard.bounds, live, ocr,
-            guard.risk == ControlRisk.PROTECTED && (transaction || !guard.inheritedAt(point)))
+            guard.risk == ControlRisk.PROTECTED &&
+                (transaction || !guard.inheritedAt(point) && !(benefits && guard.offerWarning)))
 
     private fun closeIcon(row: RewardRow, guard: TapGuard, point: Point) =
         !transaction && (guard.risk == ControlRisk.AMOUNT ||
@@ -184,7 +193,8 @@ internal class PointerLayout private constructor(
         val row = crops[guard.bounds]
         if (row != null) {
             if (closeIcon(row, guard, point)) return VerifiedTap(guard.bounds,guard.risk,row,"close")
-            if (guard.risk == ControlRisk.AMOUNT) row.evidence(point,benefits)?.let {
+            if (guard.risk == ControlRisk.AMOUNT || benefits && guard.checkCoupon)
+                row.evidence(point,benefits,guard.checkCoupon)?.let {
                 return VerifiedTap(guard.bounds,guard.risk,row,it)
             }
         }
@@ -201,7 +211,7 @@ internal class PointerLayout private constructor(
                 if (verified.evidence == "close") {
                     if (closeIcon(current,guard,point)) return null
                 } else if (verified.row.unchanged(current)) return null
-                else if (allowReread && current.evidence(point,benefits) == verified.evidence) {
+                else if (allowReread && current.evidence(point,benefits,guard.checkCoupon) == verified.evidence) {
                     return VerifiedTap(guard.bounds,guard.risk,current,verified.evidence)
                 }
             }

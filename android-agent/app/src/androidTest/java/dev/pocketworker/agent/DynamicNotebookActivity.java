@@ -225,7 +225,49 @@ public class DynamicNotebookActivity extends Activity {
             android.view.Gravity.END | android.view.Gravity.CENTER_VERTICAL));
     }
 
+    private void showNotice(String variant) {
+        page.removeAllViews();
+        FrameLayout feed = new FrameLayout(this);
+        feed.setAccessibilityPaneTitle("N Pay 혜택");
+        page.addView(feed, new FrameLayout.LayoutParams(-1, -1));
+        status = label("Rendering");
+        feed.addView(status);
+        boolean icon = variant.endsWith("icon");
+        rewardTile = new android.view.View(this) {
+            @Override protected void onDraw(android.graphics.Canvas canvas) {
+                canvas.drawColor(0xfffafafa);
+                android.graphics.Paint ink = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+                ink.setTextSize(39);
+                ink.setColor(0xff333333);
+                if (icon) {
+                    canvas.drawText("알림 받기", 30, 90, ink);
+                    float x = getWidth()-62, y = getHeight()/2f;
+                    ink.setColor(0xff666666);
+                    ink.setStrokeWidth(3);
+                    canvas.drawLine(x-16,y-16,x+16,y+16,ink);
+                    canvas.drawLine(x+16,y-16,x-16,y+16,ink);
+                } else {
+                    ink.setTextAlign(android.graphics.Paint.Align.CENTER);
+                    String title = variant.endsWith("hide") ? "다시 보지 않기" : variant.endsWith("close") ? "닫기" : "취소";
+                    canvas.drawText(title,getWidth()/2f,getHeight()/2f+13,ink);
+                }
+            }
+        };
+        rewardTile.setId(android.R.id.button1);
+        rewardTile.setContentDescription("알림 혜택 5,000원");
+        rewardTile.setOnClickListener(v -> status.setText("Notice touches " + ++clicks));
+        int width = page.getWidth();
+        FrameLayout.LayoutParams box = new FrameLayout.LayoutParams(-1,width*(icon?208:176)/1080);
+        box.topMargin = Math.min(page.getHeight()-box.height-8,width*(icon?1086:1877)/1080);
+        feed.addView(rewardTile,box);
+        page.getViewTreeObserver().registerFrameCommitCallback(() -> status.setText(variant));
+    }
+
     private void showRewardArtwork(String variant) {
+        if (variant.startsWith("ocr-notice-")) {
+            showNotice(variant);
+            return;
+        }
         if (variant.startsWith("ocr-line") || variant.startsWith("ocr-icon") || variant.startsWith("ocr-popup") ||
             variant.equals("ocr-nav") || variant.equals("ocr-cancel") || variant.equals("ocr-close")) {
             showRewardControls(variant);
@@ -244,6 +286,10 @@ public class DynamicNotebookActivity extends Activity {
         rewardArtwork = "N 클릭 15원   혜택보기";
         rewardAccent = false;
         if ("ocr-coupon".equals(variant)) rewardArtwork = "쿠폰    15원";
+        if ("ocr-coupon-prompt".equals(variant)) rewardArtwork = "쿠폰    15원";
+        if ("ocr-plain-prompt".equals(variant)) rewardArtwork = "15원";
+        if ("ocr-register".equals(variant)) rewardArtwork = "쿠폰    15원";
+        if ("ocr-column".equals(variant)) rewardArtwork = "15원";
         if ("ocr-visit".equals(variant)) rewardArtwork = "15원     보러가기";
         if ("ocr-insurance".equals(variant)) rewardArtwork = "보험 15원 보러가기";
         if ("ocr-dont-show".equals(variant)) rewardArtwork = "다시 보지 않기";
@@ -255,6 +301,20 @@ public class DynamicNotebookActivity extends Activity {
         LinearLayout.LayoutParams row = new LinearLayout.LayoutParams(-1, 172);
         row.setMargins(50, 24, 50, 24);
         feed.addView(line, row);
+        if ("ocr-column".equals(variant)) {
+            LinearLayout group = line;
+            line = new LinearLayout(this);
+            line.setImportantForAccessibility(android.view.View.IMPORTANT_FOR_ACCESSIBILITY_YES);
+            group.addView(line, new LinearLayout.LayoutParams(0,-1,1));
+            TextView neighbor = label("50원");
+            neighbor.setOnClickListener(v -> status.setText("Wrong column"));
+            group.addView(neighbor, new LinearLayout.LayoutParams(0,-1,1));
+            TextView coupon = label("쿠폰");
+            coupon.setGravity(android.view.Gravity.CENTER);
+            coupon.setTextColor(android.graphics.Color.BLACK);
+            coupon.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, 43);
+            line.addView(coupon, new LinearLayout.LayoutParams(135,-1));
+        }
         if ("ocr-small".equals(variant)) {
             TextView amount = label("클릭 15원");
             amount.setTextColor(android.graphics.Color.BLACK);
@@ -280,11 +340,23 @@ public class DynamicNotebookActivity extends Activity {
         rewardTile.setId(android.R.id.button1);
         if (!variant.startsWith("ocr-blank")) rewardTile.setContentDescription("ocr-mismatch".equals(variant) ? "30원" : "15원");
         if ("ocr-coupon".equals(variant)) rewardTile.setContentDescription("N Pay 쿠폰 15원");
+        if (variant.endsWith("-prompt") || "ocr-column".equals(variant)) rewardTile.setContentDescription("확인");
+        if ("ocr-register".equals(variant)) rewardTile.setContentDescription("등록");
+        if ("ocr-ad".equals(variant)) rewardTile.setContentDescription("네스프레소 / 버쥬으 업 구매하면 / 혜택보기");
+        rewardTile.setOnTouchListener((view,event) -> {
+            if (event.getActionMasked() == android.view.MotionEvent.ACTION_DOWN) status.setText("Touch down");
+            return false;
+        });
         rewardTile.setOnClickListener(v -> status.setText("Reward touches " + ++clicks));
         line.addView(rewardTile, new LinearLayout.LayoutParams(0, -1, 1));
         TextView other = label("클릭 15원 혜택보기");
         other.setOnClickListener(v -> status.setText("Other touches " + ++clicks));
         feed.addView(other, new LinearLayout.LayoutParams(-1, 140));
+        if ("ocr-price".equals(variant)) {
+            TextView ad = label("보험 구매하면 혜택보기");
+            ad.setOnClickListener(v -> status.setText("Unexpected ad touch"));
+            feed.addView(ad, new LinearLayout.LayoutParams(-1, 140));
+        }
         page.getViewTreeObserver().registerFrameCommitCallback(() -> status.setText(variant));
     }
 

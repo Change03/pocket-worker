@@ -166,9 +166,9 @@ class DynamicScreenTest {
         val statuses = mutableListOf<String>()
         val diagnostics = mutableListOf<String>()
         val device = object : AgentDevice by service {
-            override suspend fun perform(action: JSONObject, o: Observation, approval: ApprovalBinding?) {
+            override suspend fun perform(action: JSONObject, o: Observation, approval: ApprovalBinding?, beforeTap: () -> Unit) {
                 awaitScreen(service, "banner before dispatch") { marker(it) != marker(o.body) }
-                service.perform(action, o, approval)
+                service.perform(action, o, approval, beforeTap)
                 dispatches++
             }
         }
@@ -1376,11 +1376,58 @@ class DynamicScreenTest {
         val choice = JSONObject().put("type","POINTER_TAP").put("previewId",token)
             .put("x",(target.centerX()-area.left)*9999/(area.width()-1))
             .put("y",(target.centerY()-area.top)*9999/(area.height()-1))
-        if (variant == "ocr-icon-wide") {
+        if (variant == "ocr-notice-icon") {
+            choice.put("x",(target.right-81-area.left)*9999/(area.width()-1))
+        } else if (variant == "ocr-icon-wide") {
             choice.put("x",(target.right-60-area.left)*9999/(area.width()-1))
                 .put("y",(target.bottom-44-area.top)*9999/(area.height()-1))
         }
         return view to service.resolvePointer(view, choice)
+    }
+
+    @Test fun fullWidthNotificationActionsAreIndependentOfAmounts() = fixture { service,show ->
+        service.selectPhoneApps(job,operator=true)
+        for ((index,variant) in listOf("ocr-notice-icon","ocr-notice-hide","ocr-notice-close","ocr-notice-cancel").withIndex()) {
+            val (view,action) = rewardPicture(service,show,variant)
+            try { service.perform(action,view) }
+            catch (e: PointerBlocked) { throw AssertionError("$variant ${e.detail}",e) }
+            awaitScreen(service,variant) { it.toString().contains("Notice touches ${index+1}") }
+        }
+    }
+
+    @Test fun promotionAndCouponUseOnlyTheirOwnCard() = fixture { service,show ->
+        service.selectPhoneApps(job,operator=true)
+        for ((index,variant) in listOf("ocr-ad","ocr-column","ocr-coupon-prompt").withIndex()) {
+            val (view,action) = rewardPicture(service,show,variant)
+            if (variant=="ocr-ad") {
+                val id=view.nodes.entries.single { it.value.contentDescription?.startsWith("네스프레소")==true }.key
+                assertNull(service.approvalSummary(JSONObject().put("type","CLICK").put("nodeId",id),view))
+            }
+            try { service.perform(action,view) }
+            catch (e: PointerBlocked) { throw AssertionError("$variant ${e.detail}",e) }
+            awaitScreen(service,variant) { it.toString().contains("Reward touches ${index+1}") }
+        }
+        for (variant in listOf("ocr-plain-prompt","ocr-register")) {
+            val (view,action) = rewardPicture(service,show,variant)
+            val held = runCatching { service.perform(action,view) }.exceptionOrNull()
+            assertTrue("$variant $held",held is PointerBlocked && !held.stopSession && "PROMPT" in held.detail)
+            assertTrue(service.observe().body.toString().contains(variant))
+        }
+    }
+
+    @Test fun finalDispatchCheckCanStopAnAlreadyVerifiedTap() = fixture { service,show ->
+        service.selectPhoneApps(job,operator=true)
+        val (view,action) = rewardPicture(service,show,"ocr-coupon")
+        var calls = 0
+        val stopped = runCatching {
+            service.perform(action,view) { calls++; throw IllegalStateException("cancel at dispatch") }
+        }.exceptionOrNull()
+        assertEquals(1,calls)
+        assertEquals("cancel at dispatch",stopped?.message)
+        assertNull(service.pointerFrame)
+        assertTrue(runCatching { service.perform(action,view) }.exceptionOrNull() is ManualAction)
+        delay(2200)
+        assertTrue(service.observe().body.toString().contains("ocr-coupon"))
     }
 
     @Test fun dismissalControlsWorkAboveProtectedParentsButNeverOnThePurchaseItself() = fixture { service,show ->
@@ -1424,6 +1471,7 @@ class DynamicScreenTest {
         show("ocr-price")
         val original = awaitScreen(service,"offer") { it.toString().contains("ocr-price") }
         val tile = original.nodes.values.single { it.viewIdResourceName?.endsWith("/button1")==true }.screenBounds()
+        val ad = original.nodes.values.single { it.text=="보험 구매하면 혜택보기" }.screenBounds()
         val command = JSONObject().put("type","COMMAND").put("commandId",job).put("goal","Try another card")
             .put("controlScope","phone").put("operator",true).put("directSession",true).put("supportsPointer",true)
             .put("language","en").put("stepLimit",50).put("deadline",Instant.now().plusSeconds(110).toString())
@@ -1440,6 +1488,7 @@ class DynamicScreenTest {
             assertEquals(job,frame.getString("commandId"))
             if (frame.getString("type")=="POINTER_FRAME") {
                 val area = requireNotNull(service.pointerFrame).area
+                val target = if (turns.size==5) ad else tile
                 if (turns.size == 2) {
                     show("ocr-new-amount")
                     awaitScreen(service,"new amount") { it.toString().contains("ocr-price-live") }
@@ -1447,8 +1496,8 @@ class DynamicScreenTest {
                 if (turns.size == 3) service.pointerFrame = null
                 reply(frame.getString("turnId"),JSONObject().put("type","POINTER_TAP")
                     .put("previewId",frame.getString("requestId"))
-                    .put("x",(tile.centerX()-area.left)*9999/(area.width()-1))
-                    .put("y",(tile.centerY()-area.top)*9999/(area.height()-1)))
+                    .put("x",(target.centerX()-area.left)*9999/(area.width()-1))
+                    .put("y",(target.centerY()-area.top)*9999/(area.height()-1)))
             } else {
                 states.add(frame.getString("state"))
                 engine.receive(JSONObject().put("type","ACK").put("seq",frame.getInt("seq")))
@@ -1457,14 +1506,15 @@ class DynamicScreenTest {
                     assertTrue(turns.add(id))
                     val hint=frame.getString("display_status")
                     assertEquals("RUNNING",states.last())
-                    if (turns.size in 2..5) {
-                        val code=listOf("PREVIEW/AMOUNT/OCR","LIVE/AMOUNT","expired","LIVE/AMOUNT")[turns.size-2]
+                    if (turns.size in 2..7) {
+                        val code=listOf("PREVIEW/AMOUNT/OCR","LIVE/AMOUNT","expired","LIVE/AMOUNT","PREVIEW/PROTECTED","LIVE/PROTECTED")[turns.size-2]
                         assertTrue("Turn ${turns.size} expected $code, received $hint", "No tap sent" in hint && code in hint)
                         assertNull(service.pointerFrame)
+                        if (turns.size in listOf(2,3,6)) delay(2200)
                         assertTrue(service.observe().body.toString().contains("ocr-price"))
                     }
                     when (turns.size) {
-                        1,2,3 -> {
+                        1,2,3,5 -> {
                             if (turns.size==2) {
                                 show("ocr-redraw")
                                 awaitScreen(service,"coupon rendered") { it.toString().contains("ocr-price-preview") }
@@ -1472,13 +1522,13 @@ class DynamicScreenTest {
                             engine.receive(JSONObject().put("type","PREVIEW_REQUEST").put("commandId",job)
                                 .put("turnId",id).put("requestId",UUID.randomUUID().toString()))
                         }
-                        4,5 -> {
+                        4,6,7 -> {
                             val controls=turn.getJSONArray("controls")
-                            val label=if (turns.size==4) "15원" else "클릭 15원 혜택보기"
+                            val label=when (turns.size) { 4 -> "15원"; 6 -> "보험 구매하면 혜택보기"; else -> "클릭 15원 혜택보기" }
                             val selected=(0 until controls.length()).map(controls::getJSONObject).single { it.getString("label")==label }
                             reply(id,JSONObject().put("type","CLICK").put("nodeId",selected.getString("id")))
                         }
-                        6 -> {
+                        8 -> {
                             assertTrue(service.observe().body.toString().contains("Other touches 1"))
                             reply(id,JSONObject().put("type","DONE").put("result","checked"))
                         }
@@ -1491,7 +1541,7 @@ class DynamicScreenTest {
             launch { try { engine.run() } finally { reports.close() } }
             for (frame in reports) handle(frame)
         }
-        assertEquals(6,turns.size)
+        assertEquals(8,turns.size)
         assertEquals("DONE",states.last())
         assertTrue(states.dropLast(1).all { it=="RUNNING" })
     }
@@ -1601,7 +1651,7 @@ class DynamicScreenTest {
         val clicked = awaitScreen(service,"only selected benefit") { it.toString().contains("Benefit touches 1") }
         val purchase = clicked.nodes.entries.single { it.value.text == "구매하고 15원 받기" }.key
         val error = runCatching { tapControl(service, clicked, purchase) }.exceptionOrNull()
-        assertEquals(R.string.direct_local_step, (error as? ManualAction)?.resource)
+        assertTrue(error is PointerBlocked && !error.stopSession && error.resource == R.string.pointer_readout)
         assertTrue(service.observe().body.toString().contains("Benefit touches 1"))
     }
 

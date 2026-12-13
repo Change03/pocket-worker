@@ -31,29 +31,27 @@ internal class RewardRow(
             return ((rgb ushr 16 and 255)*3 + (rgb ushr 8 and 255)*6 + (rgb and 255))/10
         }
         fun cross(x: Int, y: Int, r: Int): Boolean {
-            val margin = r + maxOf(3, r/2)
-            if (!area.contains(x-margin,y-margin,x+margin+1,y+margin+1) ||
+            if (!area.contains(x-r-2,y-r-2,x+r+3,y+r+3) ||
                 !target.contains(x-r,y-r,x+r+1,y+r+1)) return false
             val ink = grey(x,y)
             val background = grey(x+r,y)
-            if (abs(ink-background) < 65) return false
-            fun blank(a: Int, b: Int) = abs(grey(x+a,y+b)-background) <= 40
-            for (d in r/2..r) {
+            val contrast = abs(ink-background)
+            if (contrast < 54) return false
+            fun blank(a: Int, b: Int) = abs(grey(x+a,y+b)-background) <= minOf(44,contrast/2)
+            for (d in maxOf(r/2,4)..r) {
                 if (!blank(0,d) || !blank(0,-d) || !blank(d,0) || !blank(-d,0)) return false
             }
-            for (d in -margin..margin step 2) {
-                if (!blank(d,margin) || !blank(d,-margin) || !blank(margin,d) || !blank(-margin,d)) return false
-            }
-            fun stroke(dx: Int, dy: Int) = (-1..1).any { abs(grey(x+dx,y+dy+it)-ink) <= 55 }
+            fun stroke(dx: Int, dy: Int) = (-1..1).any { abs(grey(x+dx,y+dy+it)-ink) <= minOf(85,contrast/2) }
             for (d in 1..r) {
                 if (!stroke(d,d) || !stroke(-d,-d) || !stroke(-d,d) || !stroke(d,-d)) return false
             }
             return true
         }
-        val tolerance = (width/70).coerceIn(5,24)
+        val tolerance = (width/36).coerceIn(7,36)
         for (dy in -tolerance..tolerance) for (dx in -tolerance..tolerance) {
-            for (r in maxOf(5,width/170)..minOf(42,width/30) step 2) {
-                if (maxOf(abs(dx),abs(dy)) <= r && cross(point.x+dx,point.y+dy,r)) return true
+            val distance = maxOf(abs(dx),abs(dy))
+            for (r in maxOf(5,width/150,(distance+1)/2)..minOf(42,width/30) step 2) {
+                if (cross(point.x+dx,point.y+dy,r)) return true
             }
         }
         return false
@@ -61,16 +59,17 @@ internal class RewardRow(
 
     private class Reading(val text: String, val dismissals: List<Pair<Rect,String>>)
 
-    suspend fun evidence(point: Point, benefits: Boolean): String? = withContext(Dispatchers.Default) {
+    suspend fun evidence(point: Point, benefits: Boolean, couponOnly: Boolean): String? = withContext(Dispatchers.Default) {
         val reading = withTimeoutOrNull(6_000) { recognize() } ?: return@withContext null
         val text = reading.text.replace(Regex("""[\s\p{Z}\u200B]+"""), "")
-        val dismiss = reading.dismissals.singleOrNull { (box, _) ->
-            box.contains(point.x - area.left, point.y - area.top)
+        val dismiss = reading.dismissals.singleOrNull { (box, label) ->
+            val padding = minOf(box.height()/2, area.height()/5)
+            val checkbox = if (hidePopup(label)) box.height()*3/2 else 0
+            val hit = Rect(box).apply { inset(-padding, -padding); left -= checkbox }
+            hit.contains(point.x - area.left, point.y - area.top)
         }
-        if (dismiss != null && clearRewardContext(reading.text) && labels.all(::clearRewardContext)) {
-            return@withContext "dismiss/" + dismiss.second
-        }
-        if (verifiedRewardRow(reading.text, labels, benefits)) "reward/" + text else null
+        if (dismiss != null) return@withContext "dismiss/" + dismiss.second
+        if (verifiedRewardRow(reading.text, labels, benefits, couponOnly)) "reward/" + text else null
     }
 
     private suspend fun recognize(): Reading? {
@@ -85,7 +84,8 @@ internal class RewardRow(
                         val recognized = result.result
                         val dismissals = recognized.textBlocks.flatMap { it.lines }.mapNotNull { line ->
                             val bounds = line.boundingBox ?: return@mapNotNull null
-                            if (dismissPopup(line.text) && line.text.trim().length > 1) Rect(bounds) to line.text else null
+                            val label = line.text.trim().trimStart('□','☐','☑','✓','✔','○','◯').trim()
+                            if (label.length > 1 && dismissPopup(label)) Rect(bounds) to label else null
                         }
                         Reading(recognized.text, dismissals)
                     } else null

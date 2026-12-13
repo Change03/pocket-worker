@@ -45,6 +45,7 @@ class AgentEngine(private val store: SecureStore, private val command: JSONObjec
     private val answers = ArrayDeque<String>()
     private var directRetryHint: String? = null
     private var pictureTap = false
+    private var tapSubmitted = false
     private var lastBodyTurn: String? = null
     private var inspectBodyTurn: String? = null
 
@@ -220,6 +221,11 @@ class AgentEngine(private val store: SecureStore, private val command: JSONObjec
     }
 
     private suspend fun handleManualAction(e: ManualAction): Boolean {
+        if (directSession && tapSubmitted) {
+            report("OUTCOME_UNKNOWN",t(R.string.tap_unconfirmed))
+            ledger("done")
+            return false
+        }
         val stalePicture = pictureTap && e.resource in setOf(R.string.pointer_frame_expired,
             R.string.pointer_frame_unavailable, R.string.pointer_changed)
         if (directSession && (e is PointerBlocked || stalePicture)) {
@@ -309,6 +315,7 @@ class AgentEngine(private val store: SecureStore, private val command: JSONObjec
             while (persistentDirect || step < stepLimit || reuseStep) {
                 guard()
                 pictureTap = false
+                tapSubmitted = false
                 val service = device() ?: error(t(R.string.enable_service))
                 try {
                     service.ensureDisplayReady()
@@ -410,7 +417,10 @@ class AgentEngine(private val store: SecureStore, private val command: JSONObjec
                                     report("OUTCOME_UNKNOWN",t(R.string.app_open_unconfirmed,selectedApps.getValue(pkg)))
                                     return
                                 }
-                            } else service.perform(live,fresh,approval)
+                            } else service.perform(live,fresh,approval) {
+                                guard()
+                                tapSubmitted = true
+                            }
                             staleAttempts = 0
                             ledger("acted")
                             report("RUNNING",description)

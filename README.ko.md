@@ -12,16 +12,16 @@ iPhone, Android, PC의 브라우저에서 **Android 공기계**에 설치된 앱
 
 ## 공기계용 APK 다운로드
 
-현재 공기계 버전은 **0.1.0-beta.32**입니다.
+현재 공기계 버전은 **0.1.0-beta.33**입니다.
 
 | 어떻게 시작할까요? | 다운로드 |
 | --- | --- |
-| 공기계 언어에 맞춰 시작합니다. 한국어 폰은 한국어로, 영어 폰은 영어로 열립니다. | [기본 APK](https://github.com/Change03/pocket-worker/releases/download/v0.1.0-beta.32/pocket-worker-v0.1.0-beta.32.apk) |
-| 한국어 폰에서도 처음부터 영어로 열립니다. | [영어판 APK](https://github.com/Change03/pocket-worker/releases/download/v0.1.0-beta.32/pocket-worker-v0.1.0-beta.32-en.apk) |
+| 공기계 언어에 맞춰 시작합니다. 한국어 폰은 한국어로, 영어 폰은 영어로 열립니다. | [기본 APK](https://github.com/Change03/pocket-worker/releases/download/v0.1.0-beta.33/pocket-worker-v0.1.0-beta.33.apk) |
+| 한국어 폰에서도 처음부터 영어로 열립니다. | [영어판 APK](https://github.com/Change03/pocket-worker/releases/download/v0.1.0-beta.33/pocket-worker-v0.1.0-beta.33-en.apk) |
 
 두 파일 중 하나를 고르세요. 기능은 같고 두 파일 모두 영어와 한국어를 지원합니다. 이미 페어링했다면 기존 앱 위에 **업데이트**한 뒤 한 번 여세요. 기존 AI 연결 링크로 계속 조작할 수 있습니다. 영어판에서 한국어나 시스템 언어로 바꾼 뒤 영어판을 업데이트해도 그 선택이 유지됩니다.
 
-누구나 GitHub Releases에서 APK를 받을 수 있습니다. 공기계의 브라우저에서 아래 릴리스를 열고 **Assets**를 펼친 뒤 선택한 `.apk` 파일을 누르세요. 파일명이 `-en.apk`로 끝나면 영어판입니다. 같은 곳의 `SHA256SUMS.txt`에서 각 파일의 검증값을 확인할 수 있습니다. [릴리스 파일과 검증값](https://github.com/Change03/pocket-worker/releases/tag/v0.1.0-beta.32)
+누구나 GitHub Releases에서 APK를 받을 수 있습니다. 공기계의 브라우저에서 아래 릴리스를 열고 **Assets**를 펼친 뒤 선택한 `.apk` 파일을 누르세요. 파일명이 `-en.apk`로 끝나면 영어판입니다. 같은 곳의 `SHA256SUMS.txt`에서 각 파일의 검증값을 확인할 수 있습니다. [릴리스 파일과 검증값](https://github.com/Change03/pocket-worker/releases/tag/v0.1.0-beta.33)
 
 [APK 다운로드·설치 차단](#install-help) · [접근성 액세스 거부](#access-help) · [앱 언어 바꾸기](#app-language) · [브라우저 에이전트 연결](#browser-agents) · [긴 본문 보내기](#long-post)
 
@@ -124,7 +124,9 @@ Cloudflare에서 GitHub 저장소를 직접 가져오는 경우 `Change03/pocket
 
 - **클릭하고 15원 받기** 행에서는 초록색 **클릭** 버튼을 누르세요. 글자가 두 줄로 나뉘어도 같은 행에 속하면 화면 글자(OCR)와 접근성 라벨을 함께 확인합니다. **1~100원**의 무료 적립 금액 하나가 명확해야 합니다. 가격만 있거나 서로 다른 금액, 결제·송금, 가입 조건이 함께 나오면 진행하지 않습니다.
 - 혜택 화면에서는 같은 카드의 **쿠폰·코인·보러가기** 문구와 1~100원 금액 한 건을 함께 봅니다. 구매·보험·가입 조건이 붙은 혜택은 제외합니다. 카드 그림이 변하면 한 번 더 읽고 터치 직전에 다시 확인합니다.
-- 팝업 오른쪽의 **X**는 가운데를 누르세요. **닫기**, **취소**, **다시 보지 않기**는 팝업 안에서 해당 버튼을 구분해 판단합니다. ‘다시 보지 않기’는 이후 팝업 표시 설정을 바꿉니다.
+- **구매하면 … 혜택보기**처럼 광고 상세를 여는 버튼은 혜택 목록에서 구분합니다. 구매 조건 자체는 무료 적립 근거가 되지 않습니다. **쿠폰 15원** 카드가 ‘확인’으로만 표시되면 미리보기에서 카드를 누르세요. 같은 카드 안의 글자와 금액을 확인하고 옆 카드의 금액은 제외합니다.
+- 팝업 오른쪽의 **X**는 가운데를 누르세요. **닫기**, **취소**, **다시 보지 않기**와 X를 식별하면 보상 금액 없이 닫을 수 있습니다. ‘다시 보지 않기’는 이후 팝업 표시 설정을 바꿉니다.
+- **이번 동작의 결과는 `CURRENT_ACTION`에서 확인하세요.** ‘공기계에서 이번 동작을 확인하고 있어요’가 보이면 답이 올 때까지 기다리세요. 앞 단계의 거절 문구는 실행 기록에 남습니다. 결과 확인이 늦어지면 같은 버튼을 다시 누르기 전에 화면 상태를 새로고침하세요.
 - **누르지 않았어요**라는 안내와 `RUNNING`이 보이면 같은 세션에서 다른 버튼을 고르거나 새 화면을 요청하세요. `PREVIEW/AMOUNT/OCR`은 무료 적립을 확인하지 못한 경우, `LIVE/AMOUNT`는 터치 직전 확인에 실패한 경우입니다. 거절된 탭은 자동으로 다시 보내지 않습니다. 결제·인증·개인정보 보호가 필요한 화면에서는 직접 제어가 종료될 수 있습니다.
 - 공기계가 미리보기와 함께 후보 영역을 메모리에 잠시 보관하고 앱에 포함된 [Google ML Kit 한국어 모델](https://developers.google.com/ml-kit/vision/text-recognition/v2/android?hl=ko)로 처리합니다. 요청한 미리보기는 기존처럼 중계 서버를 거쳐 전달됩니다. OCR용으로 자른 이미지나 인식한 문구는 따로 전송하지 않습니다. Google은 SDK 이용·성능 통계를 수집합니다. [ML Kit 데이터 수집 안내](https://developers.google.com/ml-kit/android-data-disclosure?hl=ko)
 

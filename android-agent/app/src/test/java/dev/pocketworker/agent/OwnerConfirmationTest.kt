@@ -8,10 +8,39 @@ import dev.pocketworker.agent.core.accessibility.buttonRisk
 import dev.pocketworker.agent.core.accessibility.ControlRisk
 import dev.pocketworker.agent.core.accessibility.verifiedRewardRow
 import dev.pocketworker.agent.core.accessibility.ordinaryNavigation
+import dev.pocketworker.agent.core.accessibility.canCheckCoupon
+import dev.pocketworker.agent.core.accessibility.hidePopup
+import dev.pocketworker.agent.core.accessibility.offerWarning
 import org.junit.Assert.*
 import org.junit.Test
 
 class OwnerConfirmationTest {
+    @Test fun aPromotionIsNotAPurchaseOrAFreeCredit() {
+        val ad = "네스프레소 / 버쥬으 업 구매하면 / 혜택보기"
+        assertEquals(ControlRisk.OFFER,buttonRisk(ad,true))
+        assertFalse(isRewardAction(ad))
+        assertFalse(verifiedRewardRow(ad+" 15원",emptyList(),true))
+        assertEquals(ControlRisk.READOUT,buttonRisk("구매하고 15원 받기",true))
+        assertEquals(ControlRisk.READOUT,buttonRisk("구매하면 15원 혜택보기",true))
+        assertTrue(offerWarning("보험 구매하면 혜택보기"))
+        for (action in listOf("구매하기","바로 구매","개인 정보 입력","결제","송금","본인 인증","로그인","회원 가입","약관 동의")) {
+            val label = "$action 구매하면 혜택보기"
+            assertFalse(offerWarning(label))
+            assertEquals(label,ControlRisk.PROTECTED,buttonRisk(label,true))
+        }
+    }
+
+    @Test fun promptRequiresClearCouponEvidenceInTheSameCard() {
+        assertTrue(verifiedRewardRow("쿠폰\n15 원",listOf("확인"),true,true))
+        assertTrue(verifiedRewardRow("15원",listOf("쿠폰","확인"),true,true))
+        for (text in listOf("15원", "클릭 15원", "쿠폰 15원 가입","쿠폰 15원 구매","쿠폰 15원 50원")) {
+            assertFalse(text,verifiedRewardRow(text,listOf("확인"),true,true))
+        }
+        assertFalse(verifiedRewardRow("쿠폰 15원",listOf("확인"),false,true))
+        assertFalse(canCheckCoupon("신청"))
+        assertTrue(hidePopup("다시 보지 않기 체크박스"))
+    }
+
     @Test fun payBrandCannotClearAnOrdinaryPaymentButton() {
         for (label in listOf("N Pay","Pay","N Pay 결제","N Pay 구매 쿠폰 15원","N Pay 보험 보러가기",
             "N Pay 15원 송금","N Pay 쿠폰 15원 본인 인증","N Pay 쿠폰 15원 개인정보"))
@@ -134,7 +163,7 @@ class OwnerConfirmationTest {
         assertFalse(protectedResource("naver_pay_benefits"))
         assertTrue(protectedResource("naver_pay_payment_confirm"))
         assertTrue(protectedResource("btn_pay"))
-        for (label in listOf("약관 동의하고 혜택보기", "로그인 후 혜택보기", "유료 가입하고 혜택보기", "구매하고 15원 받기")) {
+        for (label in listOf("약관 동의하고 혜택보기", "로그인 후 혜택보기", "유료 가입하고 혜택보기", "구매하기")) {
             assertFalse(label, isRewardAction(label))
             assertEquals(label, ControlRisk.PROTECTED, buttonRisk(label, false))
         }

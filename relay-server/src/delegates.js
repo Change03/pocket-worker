@@ -112,6 +112,8 @@ export function delegateView(job,now) {
   const view={commandId:job.id,deviceId:job.deviceId,goal:job.goal,state:job.state,step:job.step,startedAt:iso(job.started??(job.deadline-15*60_000)),
     elapsed_ms:Math.max(0,(TERMINAL.has(job.state)?job.updated:now)-(job.started??(job.deadline-15*60_000))),display_status:job.display_status||job.summary,
     history:job.history||[],result:job.result||""};
+  if (job.lastDirect) view.action_turn_id=job.lastDirect.turnId;
+  if (job.directInFlight && job.state==="RUNNING") view.action_pending=true;
   if (job.recovery && job.state==="RUNNING") view.reconnecting=true;
   if (job.checkLastAction && !TERMINAL.has(job.state)) view.check_last_action=true;
   if (job.directApp) view.directApp=job.directApp;

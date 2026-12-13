@@ -211,8 +211,11 @@ private fun Observation.buttonGuard(selected: ClickControl, chrome: List<String>
     val confirm = confirmPrompts(chrome)
     val composer = publishLabel.matches(caption) && allowsPublishConfirmation(chrome)
     val branch = nodes.filterKeys { it == selected.id || it.startsWith(selected.id + ".") }.values
-    return (branch.mapNotNull { it.controlRisk(composer, confirm, reward) } +
+    val risk = (branch.mapNotNull { it.controlRisk(composer, confirm, reward) } +
         listOfNotNull(buttonRisk(caption, confirm, reward, composer))).maxOrNull()
+    if (risk == ControlRisk.OFFER && buttonRisk(caption,confirm) == ControlRisk.OFFER &&
+        chrome.any(::isBenefitSurface) && chrome.none(::isTransactionTitle)) return null
+    return risk
 }
 
 internal fun Observation.recoverableClickBlock(action: JSONObject): PointerBlocked? {
@@ -222,8 +225,9 @@ internal fun Observation.recoverableClickBlock(action: JSONObject): PointerBlock
     val selected = intendedNodeId(action, this)?.let(::clickControl) ?: return null
     val node = nodes[selected.id] ?: return null
     val risk = buttonGuard(selected, chrome) ?: return null
-    if (risk == ControlRisk.PROTECTED) return null
-    return PointerBlocked(risk, node.className?.toString().orEmpty(), node.screenBounds(), live = true)
+    if (risk == ControlRisk.PROTECTED && (!chrome.any(::isBenefitSurface) || !offerWarning(selected.label) ||
+        node.isPassword || node.isInputField() || protectedResource(node.viewIdResourceName.orEmpty().substringAfterLast('/')))) return null
+    return PointerBlocked(risk, node.className?.toString().orEmpty(), node.screenBounds(), live = true, stopSession = false)
 }
 
 internal fun Observation.operatorNeedsOwner(action: JSONObject, label: String?): Boolean {

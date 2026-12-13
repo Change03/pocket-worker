@@ -34,7 +34,7 @@ class AgentGuardTest {
         override fun observe() = Observation(UUID.randomUUID().toString(),"com.coupang.mobile",1,JSONObject(),"amount="+amount,emptyMap())
         override fun approvalSummary(action:JSONObject,o:Observation) = "테스트 상품 " + amount + "원 결제"
         override fun buttonLabel(action:JSONObject,o:Observation) = if(action.optString("type")=="CLICK")label else null
-        override suspend fun perform(action:JSONObject,o:Observation,approval:ApprovalBinding?) { approval?.verify(observe().fingerprint==o.fingerprint,label);touches++ }
+        override suspend fun perform(action:JSONObject,o:Observation,approval:ApprovalBinding?,beforeTap:()->Unit) { approval?.verify(observe().fingerprint==o.fingerprint,label);beforeTap();touches++ }
         override suspend fun vision(o:Observation):String? = null
     }
     @Test fun personalGoalCanUseTheForegroundAndSwitchAppsWithoutNamingThem() = runBlocking {

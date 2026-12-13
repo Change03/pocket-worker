@@ -91,6 +91,8 @@ export async function submitAction(relay,job,data,now) {
   if (job.reviewer==="delegate") job.lastDirect.canRequestApproval=turn.inApp && ["CLICK","TYPE","SCROLL","BACK"].includes(action.type);
   if (action.type!=="REFRESH") delete job.checkLastAction;
   job.directInFlight=true;
+  job.summary=job.display_status=job.language==="ko" ? "공기계에서 이번 동작을 확인하고 있어요." : "Waiting for the phone to confirm this action.";
+  delete job.pointerReceipt;
   delete job.directTurn;
   relay.write(job);
   try { ws.send(JSON.stringify({type:"DIRECT_ACTION",commandId:job.id,turnId,action})); }

@@ -62,7 +62,7 @@ interface AgentDevice {
     fun observe(): Observation
     fun approvalSummary(action: JSONObject, o: Observation): String?
     fun buttonLabel(action: JSONObject,o: Observation): String?
-    suspend fun perform(action: JSONObject, o: Observation, approval: ApprovalBinding? = null)
+    suspend fun perform(action: JSONObject, o: Observation, approval: ApprovalBinding? = null, beforeTap: () -> Unit = {})
     fun canEnter(o: Observation): Boolean = false
     fun pointerAvailable(o: Observation): Boolean = false
     suspend fun preview(o: Observation, token: String): String? = null
@@ -431,7 +431,7 @@ class AgentAccessibilityService : AccessibilityService(), AgentDevice {
             false
         }
 
-    override suspend fun perform(action: JSONObject, o: Observation, approval: ApprovalBinding?) = withContext(Dispatchers.Main.immediate) {
+    override suspend fun perform(action: JSONObject, o: Observation, approval: ApprovalBinding?, beforeTap: () -> Unit) = withContext(Dispatchers.Main.immediate) {
         val currentView = if (approval == null) observe() else try { observe() }
             catch (e: ManualAction) { throw StaleApproval() } catch (e: Locked) { throw StaleApproval() }
         val live = if (approval == null) {
@@ -495,6 +495,7 @@ class AgentAccessibilityService : AccessibilityService(), AgentDevice {
                 val (view, button) = checkedControl()
                 val n = liveTarget(view, button.id)
                 approval?.verify(true, button.label)
+                beforeTap()
                 if (!n.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
                     if (approval != null) throw StaleApproval()
                     val (last, retry) = checkedControl()
@@ -502,13 +503,13 @@ class AgentAccessibilityService : AccessibilityService(), AgentDevice {
                     if (target != n || last.body.optBoolean("truncated") || !target.isClickable) changed()
                     val point = visiblePoint(last.window, target.screenBounds()) ?: changed()
                     if (!last.clearPoint(retry.id, point.x, point.y)) changed()
-                    gesture(Path().apply { moveTo(point.x.toFloat(), point.y.toFloat()) }, 75)
+                    gesture(Path().apply { moveTo(point.x.toFloat(), point.y.toFloat()) }, 75, beforeTap)
                 }
             }
             "POINTER_TAP" -> {
                 if (Build.VERSION.SDK_INT < 33 || !pointerAvailable(currentView)) changed()
                 val point = consumeTapPoint(currentView, live)
-                gesture(Path().apply { moveTo(point.x.toFloat(), point.y.toFloat()) }, 75)
+                gesture(Path().apply { moveTo(point.x.toFloat(), point.y.toFloat()) }, 75, beforeTap)
             }
             "ENTER" -> sendEditorEnter(currentView)
             "TYPE_AT_POINT" -> {
@@ -659,8 +660,10 @@ class AgentAccessibilityService : AccessibilityService(), AgentDevice {
         return point
     }
 
-    internal suspend fun gesture(path: Path, duration: Long) = suspendCancellableCoroutine<Unit> { c ->
+    internal suspend fun gesture(path: Path, duration: Long, beforeTap: () -> Unit = {}) = suspendCancellableCoroutine<Unit> { c ->
         val gesture = GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(path, 0, duration)).build()
+        if (!c.isActive) return@suspendCancellableCoroutine
+        beforeTap()
         if (!dispatchGesture(gesture, object : GestureResultCallback() {
             override fun onCompleted(g: GestureDescription?) { if (c.isActive) c.resume(Unit) }
             override fun onCancelled(g: GestureDescription?) { if (c.isActive) c.resumeWithException(ManualAction(R.string.gesture_interrupted)) }

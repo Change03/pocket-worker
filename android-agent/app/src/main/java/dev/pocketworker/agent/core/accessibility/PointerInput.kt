@@ -20,7 +20,11 @@ import kotlin.math.abs
 internal data class PreviewControl(val id: String, val identity: ControlIdentity, val label: String?, val bounds: Rect, val row: List<String>?)
 internal data class AppPreview(val token: String, val turn: String, val pkg: String, val window: Int,
     val area: Rect, val windowBounds: Rect, val rotation: Int, val panes: List<String>, val jpeg: String,
-    val takenAt: Long, val controls: List<PreviewControl>, val layout: PointerLayout?)
+    val takenAt: Long, val controls: List<PreviewControl>, val layout: PointerLayout?) {
+    // Claim before the first suspension. A second tap invalidates both checks.
+    private val claimed = java.util.concurrent.atomic.AtomicBoolean()
+    fun claimTap() = claimed.compareAndSet(false, true)
+}
 
 internal fun android.view.accessibility.AccessibilityNodeInfo.isPlaybackSurface(): Boolean {
     val role=className?.toString()?.substringAfterLast('.')
@@ -210,6 +214,10 @@ internal suspend fun AgentAccessibilityService.consumeTapPoint(source: Observati
     val x = action.getInt("x")
     val y = action.getInt("y")
     if (old.token != action.getString("previewId") || SystemClock.elapsedRealtime() - old.takenAt > 90_000) expired()
+    if (!old.claimTap()) {
+        if (pointerFrame === old) pointerFrame = null
+        expired()
+    }
     if (x !in 0..9999 || y !in 0..9999 || old.pkg != source.pkg || old.window != source.window || old.panes != source.panes) changed()
     val point = Point(old.area.left + (x.toLong() * (old.area.width() - 1) / 9999).toInt(),
         old.area.top + (y.toLong() * (old.area.height() - 1) / 9999).toInt())

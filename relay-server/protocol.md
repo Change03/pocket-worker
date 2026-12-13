@@ -102,6 +102,8 @@ The controller sends `POINTER_TAP` with `previewId`, `x` and `y`. Coordinates fr
 
 In beta 32 a rejected preview amount, a failed live amount check or an expired picture leaves the direct session in `RUNNING` while its budget remains. Read the next `directTurn` and its `display_status` on the same command. Select another control or request a fresh picture. Never replay the old `previewId`. The phone checks matching reward text locally and may reread changed artwork once before a final frame comparison. Protected actions and private screens can still end the session.
 
+From beta 33, `GET /v1/direct-sessions/{commandId}` includes `action_turn_id` after an action is accepted. It identifies the last submitted turn. While `action_pending` is true, the current status says the phone is checking the action. A previous rejection remains in history. HTTP 202 acknowledges receipt only. Wait for the phone report and a new `directTurn` before sending another action. A repeated submission of the same action for the last turn returns the original receipt without sending a second touch. A submitted preview cannot be reused in a new turn.
+
 When `supportsBodyInspection` is offered, the worker can report `inspectBodyTurnId` for the preceding in-flight body submission if Android could not confirm the insertion. The relay sets `check_last_action` and offers a new screen in the same session. The controller clears the submitted text. This turn cannot also carry `retryBodyTurnId`.
 
 ### Direct session reconnection
