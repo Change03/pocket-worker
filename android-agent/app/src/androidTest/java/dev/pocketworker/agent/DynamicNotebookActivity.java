@@ -272,14 +272,16 @@ public class DynamicNotebookActivity extends Activity {
         status = label("Rendering");
         feed.addView(status);
         boolean discount = variant.equals("ocr-badge-percent");
-        int width = page.getWidth(), height = width*(discount?211:208)/1080;
-        int y = width*(discount?558:822)/1080;
+        boolean full = variant.startsWith("ocr-badge-full");
+        boolean maximum = variant.contains("maximum");
+        int width = page.getWidth(), height = width*((discount||full)?211:208)/1080;
+        int y = width*(maximum?1612:discount||full?558:822)/1080;
         FrameLayout group = new FrameLayout(this);
         group.setImportantForAccessibility(android.view.View.IMPORTANT_FOR_ACCESSIBILITY_YES);
         FrameLayout.LayoutParams placement = new FrameLayout.LayoutParams(-1,height);
         placement.topMargin=y;
         feed.addView(group,placement);
-        String heading = discount ? "[~54%]올해 마지막 먹기" : "알림받기 추가 혜택";
+        String heading = maximum ? "N페이 최대 1.5만원" : discount ? "[~54%]올해 마지막 먹기" : "알림받기 추가 혜택";
         TextView title = label(heading);
         title.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,32);
         title.setTextColor(0xff222222);
@@ -292,6 +294,12 @@ public class DynamicNotebookActivity extends Activity {
             FrameLayout.LayoutParams next = new FrameLayout.LayoutParams(170,height/2);
             next.topMargin=y+height+30;
             feed.addView(badge,next);
+        } else if (full) {
+            if (maximum && !variant.endsWith("-empty")) {
+                badge.setOnClickListener(null);
+                badge.setClickable(false);
+                group.addView(badge,new FrameLayout.LayoutParams(170,height/2,android.view.Gravity.BOTTOM));
+            }
         } else if (!discount) group.addView(badge,new FrameLayout.LayoutParams(170,height/2,android.view.Gravity.BOTTOM));
         rewardTile = new android.view.View(this) {
             @Override protected void onDraw(android.graphics.Canvas canvas) {
@@ -299,12 +307,18 @@ public class DynamicNotebookActivity extends Activity {
                 ink.setTextSize(34);
                 ink.setColor(0xff171717);
                 canvas.drawText(discount?"혜택보기":"확인하기",getWidth()-160,getHeight()/2f+12,ink);
+                if (full && !maximum) {
+                    ink.setColor(0xffffca25);
+                    canvas.drawCircle(32,getHeight()-40,16,ink);
+                    ink.setColor(0xff171717);
+                    canvas.drawText("15원",65,getHeight()-26,ink);
+                }
             }
         };
         rewardTile.setId(android.R.id.button1);
         rewardTile.setContentDescription(discount?"코인 15원":"확인하기");
         rewardTile.setOnClickListener(v -> status.setText("Badge touches " + ++clicks));
-        group.addView(rewardTile,new FrameLayout.LayoutParams(discount?-1:185,discount?-1:85,
+        group.addView(rewardTile,new FrameLayout.LayoutParams(discount||full?-1:185,discount||full?-1:85,
             android.view.Gravity.END | android.view.Gravity.CENTER_VERTICAL));
         page.getViewTreeObserver().registerFrameCommitCallback(() -> status.setText(variant));
     }
@@ -406,6 +420,9 @@ public class DynamicNotebookActivity extends Activity {
             TextView ad = label("보험 구매하면 혜택보기");
             ad.setOnClickListener(v -> status.setText("Unexpected ad touch"));
             feed.addView(ad, new LinearLayout.LayoutParams(-1, 140));
+            TextView purchase = label("구매하기");
+            purchase.setOnClickListener(v -> status.setText("Unexpected purchase touch"));
+            feed.addView(purchase,new LinearLayout.LayoutParams(-1,140));
         }
         page.getViewTreeObserver().registerFrameCommitCallback(() -> status.setText(variant));
     }
@@ -422,6 +439,16 @@ public class DynamicNotebookActivity extends Activity {
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         String change = intent.getStringExtra("change");
+        if ("chrome-link".equals(change)) {
+            page.removeAllViews();
+            Button link = new Button(this);
+            link.setText("혜택보기");
+            link.setOnClickListener(v -> timer.postDelayed(() -> startActivity(
+                new Intent(Intent.ACTION_VIEW,android.net.Uri.parse("http://127.0.0.1:8089/landing"))
+                    .setPackage("com.android.chrome")),380));
+            page.addView(link,new FrameLayout.LayoutParams(-1,180));
+            return;
+        }
         if ("security-popup".equals(change)) {
             getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
             status.setText("디버깅 모드가 감지되었습니다");

@@ -60,6 +60,28 @@ class OwnerConfirmationTest {
         assertFalse(verifiedRewardRow("확인",listOf("코인 15원"),true,true))
     }
 
+    @Test fun aDetailsPromptNeedsItsOwnSmallRewardRegardlessOfHeadlineNumbers() {
+        val headline = "N페이 최대 1.5만원 / 확인하기"
+        val notice = "알림받기 추가 혜택 / 확인하기"
+        for (row in listOf(headline,notice)) {
+            for (credit in listOf(1,15,100)) {
+                assertTrue(verifiedRewardRow(row,listOf("코인 $credit 원"),true,true))
+                assertTrue(verifiedRewardRow("$row\n$credit 원",listOf("확인하기"),true,true))
+                assertTrue(verifiedRewardRow("$row\n$credit",listOf("코인 $credit 원"),true,true))
+            }
+            for (extra in listOf("0원","101원","150원","15원 25원","15원 송금","15원 알림받기","15원 가입","15원 결제")) {
+                assertFalse(extra,verifiedRewardRow(row,listOf(extra),true,true))
+            }
+            assertFalse(verifiedRewardRow(row,listOf("확인하기"),true,true))
+            assertFalse(verifiedRewardRow("$row 25",listOf("코인 15원"),true,true))
+            assertFalse(verifiedRewardRow("$row 30원",listOf("코인 15원"),true,true))
+            assertFalse(verifiedRewardRow(row,listOf("코인 15원"),false,true))
+        }
+        assertTrue(verifiedRewardRow("N 15원",listOf("확인하기"),true,true))
+        assertFalse(verifiedRewardRow("15원",listOf("확인하기"),true,true))
+        assertFalse(verifiedRewardRow("N페이 최대 1.5만원 / 신청하기",listOf("코인 15원"),true,true))
+    }
+
     @Test fun payBrandCannotClearAnOrdinaryPaymentButton() {
         for (label in listOf("N Pay","Pay","N Pay 결제","N Pay 구매 쿠폰 15원","N Pay 보험 보러가기",
             "N Pay 15원 송금","N Pay 쿠폰 15원 본인 인증","N Pay 쿠폰 15원 개인정보"))

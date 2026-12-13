@@ -398,6 +398,7 @@
     <string name="pointer_readout">잔액이나 조건부 혜택 안내 영역이라 누르지 않았어요. 버튼 이름을 확인해 선택해 주세요.</string>
     <string name="pointer_amount">표시된 금액의 용도를 확인할 수 없어 누르지 않았어요. 화면을 확인한 뒤 진행하세요.</string>
     <string name="pointer_held">버튼의 용도를 확인할 수 없어 누르지 않았어요. 다른 버튼을 선택하거나 화면을 다시 읽어 주세요.</string>
+    <string name="pointer_protected">보호된 버튼이라 누르지 않았어요. 다른 버튼을 선택하거나 화면을 다시 읽어 주세요.</string>
     <string name="pointer_skipped">터치를 보내지 않았어요. %1$s</string>
     <string name="pointer_ocr_uncertain">선택한 줄에서 1~100원 무료 적립 한 건을 확인하지 못해 누르지 않았어요. 화면을 확인해 주세요.</string>
     <string name="pointer_changed">선택한 위치가 바뀌었어요. 현재 화면을 다시 읽고 위치를 선택해 주세요.</string>

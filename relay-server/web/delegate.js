@@ -16,6 +16,7 @@ const words={
   dailyRate:["Daily request limit reached. Refresh after 00:00 UTC.","오늘 요청 한도에 도달했어요. 한국 시간 오전 9시 이후 새로고침하세요."],
   newPicture:["Choose a position in a fresh picture.","공기계의 새 화면에서 위치를 다시 선택하세요."],
   processing:["Waiting for the phone to confirm this action.","공기계에서 이번 동작을 확인하고 있어요."],
+  switching:["Reading the newly opened app.","전환된 앱의 화면을 읽고 있어요."],
   unconfirmed:["Result unconfirmed. Refresh before trying again.","결과를 확인하지 못했어요. 다시 누르기 전에 상태를 새로고침하세요."],
   network:["Could not reach the relay. Refresh to retry.","중계 서버에 연결하지 못했어요. 새로고침으로 다시 시도하세요."]};
 let lang;try{lang=localStorage.getItem("pw-lang");}catch{}
@@ -118,6 +119,13 @@ const renderControls=directControls((jobId,turnId,action)=>run(async()=>{
 }),now,async(jobId,turnId)=>{
   try{return await api(base+"/"+jobId+"/preview",{turnId});}
   catch(e){
+    if(e.code==="PREVIEW_APP_CHANGED" && job?.commandId===jobId && job.directTurn?.turnId===turnId){
+      delete job.directTurn;
+      job.display_status=t("switching");
+      draw();
+      await run(nextScreen);
+      if(job?.commandId===jobId && job.directTurn?.pointer)e.nextTurn=job.directTurn.turnId;
+    }
     if(e.code==="PREVIEW_PROTECTED" && job?.commandId===jobId && job.directTurn?.turnId===turnId){
       const {expiresAt}=job.directTurn;
       job.directTurn={turnId,expiresAt,inApp:true,captureBlocked:e.reason,controls:[],text:[]};

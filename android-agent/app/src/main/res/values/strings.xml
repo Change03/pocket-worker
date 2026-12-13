@@ -398,6 +398,7 @@
     <string name="pointer_readout">No tap sent. This area shows a balance or a conditional offer. Choose a labeled action.</string>
     <string name="pointer_amount">No tap sent. The phone could not verify the amount. Check the screen before continuing.</string>
     <string name="pointer_held">No tap sent. The control could not be verified. Choose another button or refresh the screen.</string>
+    <string name="pointer_protected">No tap sent. This control is protected. Choose another button or refresh the screen.</string>
     <string name="pointer_skipped">No tap sent. %1$s</string>
     <string name="tap_unconfirmed">The phone could not confirm the tap. Check the screen before trying again.</string>
     <string name="pointer_ocr_uncertain">No tap sent. The selected row did not clearly show one free reward of 1–100 won. Check the screen.</string>

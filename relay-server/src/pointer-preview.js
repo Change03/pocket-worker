@@ -49,6 +49,14 @@ export function receivePreview(relay, ws, device, packet, now) {
     pending.finish(json({code:"PREVIEW_PROTECTED",reason:packet.blocked},409));
     return;
   }
+  if (live && packet.appChanged===true) {
+    delete job.pointerReceipt;
+    delete job.directTurn;
+    job.summary=job.display_status=job.language==="ko" ? "전환된 앱의 화면을 읽고 있어요." : "Reading the newly opened app.";
+    relay.write(job);
+    pending.finish(json({code:"PREVIEW_APP_CHANGED"},409));
+    return;
+  }
   const image = packet.jpeg;
   if (!live || typeof image !== "string" || image.length > 160000 || !image.startsWith("/9j/") ||
       !/^[A-Za-z0-9+/]+={0,2}$/.test(image) || image.length % 4 !== 0) {

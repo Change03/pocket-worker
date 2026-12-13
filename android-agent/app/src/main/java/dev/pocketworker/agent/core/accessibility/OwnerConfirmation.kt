@@ -27,12 +27,14 @@ private val rewardPill = Regex("""(?:클릭하고|클릭시|클릭하면)?[+＋]
 private val rewardCue = Regex("""혜택보기|포인트(?:받기|적립|모으기)|원적립""")
 private val benefitCue = Regex("""쿠폰|코인|보러가기|동전|[Ⓝ🪙]""", RegexOption.IGNORE_CASE)
 private val coinCue = Regex("""코인|동전|[Ⓝ🪙]""", RegexOption.IGNORE_CASE)
+private val coinAmount = Regex("""(?:코인|동전|[Ⓝ🪙]|(?<![a-z])n)[+＋]?[1-9]\d{0,2}원""", RegexOption.IGNORE_CASE)
 private val rowAction = Regex("""혜택보기|확인하기|클릭|보러가기""")
 private val offerHeadline = Regex("""알림\s*받기\s*추가\s*혜택""")
+private val advertisedMaximum = Regex("""(?:$brand)최대[1-9]\d?(?:\.\d{1,2})?만원""")
 private val percentage = Regex("""(?<![\d.,])(?:100|[1-9]?\d)[%％]""")
 internal fun isCoinBadge(label: String?): Boolean {
     val text = label?.compact() ?: return false
-    return text.length <= 18 && coinCue.containsMatchIn(text) &&
+    return text.length <= 18 && (coinCue.containsMatchIn(text) || coinAmount.matches(text)) &&
         (smallWonAmounts(text).singleOrNull() ?: 0) in 1..MAX_OCR_CREDIT_WON && clearRewardContext(label)
 }
 private val purchaseCondition = Regex("""구매(?:하시면|하면|하고|할경우|고객|한분|한경우|시(?!작)|후|조건|혜택)""")
@@ -67,18 +69,29 @@ internal fun verifiedRewardRow(visible: String, labels: List<String>, benefits: 
     val joined = labels.joinToString(" ")
     val hints = joined.compact()
     val row = "$pixels $hints"
-    val info = benefits && "확인하기" in row && offerHeadline.containsMatchIn(row)
-    // Only this information heading is passive. A separate opt-in or permission still blocks the row.
+    val details = benefits && "확인하기" in row
+    val info = details && offerHeadline.containsMatchIn(row)
+    val maximum = details && advertisedMaximum.containsMatchIn(row)
+    // A headline is context, never the badge amount. A separate opt-in still blocks the row.
     fun safe(text: String) = clearRewardContext(if (info) offerHeadline.replace(text,"") else text)
     if (!safe(visible) || !safe(joined) || !labels.all(::safe)) return false
-    val badgeLink = benefits && rowAction.containsMatchIn(row) && (coinCue.containsMatchIn(row) || info)
+    val badgeLink = benefits && rowAction.containsMatchIn(row) &&
+        (coinCue.containsMatchIn(row) || coinAmount.containsMatchIn(row) || info || maximum)
     if (prompt && !(badgeLink || benefits && "쿠폰" in row)) return false
     val amounts = smallWonAmounts(pixels)
     val readable = smallWonAmounts(hints).distinct()
     if (amounts.size > 1 || readable.size > 1) return false
     val card = benefits && (badgeLink || benefitCue.containsMatchIn(row) || "혜택보기" in row)
     if (card && (amounts + readable).distinct().size == 1) {
-        if (amounts.isEmpty() && percentage.replace(pixels,"").any(Char::isDigit)) return false
+        if (amounts.isEmpty()) {
+            val caption = percentage.replace(pixels,"")
+            val rest = if (maximum) advertisedMaximum.replace(caption,"") else caption
+            // OCR can read just the digits beside a coin, without the won suffix.
+            if (rest.any(Char::isDigit)) {
+                val digits = Regex("""\d[\d,.]*""").findAll(rest).singleOrNull()?.value
+                if (!details || !coinAmount.containsMatchIn(hints) || digits != readable.single().toString()) return false
+            }
+        }
         return true
     }
     fun reward(text: String) = clickBadge.containsMatchIn(text) || rewardPill.matches(text) ||

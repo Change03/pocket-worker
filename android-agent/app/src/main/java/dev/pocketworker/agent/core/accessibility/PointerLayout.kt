@@ -33,12 +33,13 @@ private data class Navigation(val bounds: Rect, val path: String, val dismiss: B
 internal class VerifiedTap(val bounds: Rect, val risk: ControlRisk, val row: RewardRow, val evidence: String)
 
 internal class PointerBlocked(risk: ControlRisk, role: String, bounds: Rect, live: Boolean, ocr: Boolean = false,
-                              val stopSession: Boolean = risk == ControlRisk.PROTECTED) :
+                              val stopSession: Boolean = live && risk == ControlRisk.PROTECTED) :
     ManualAction(when (risk) {
         ControlRisk.OFFER, ControlRisk.READOUT -> R.string.pointer_readout
         ControlRisk.AMOUNT -> if (ocr) R.string.pointer_ocr_uncertain else R.string.pointer_amount
         ControlRisk.INCOMPLETE -> R.string.pointer_frame_unavailable
-        ControlRisk.PROMPT, ControlRisk.PROTECTED -> if (stopSession) R.string.direct_local_step else R.string.pointer_held
+        ControlRisk.PROMPT -> R.string.pointer_held
+        ControlRisk.PROTECTED -> if (stopSession) R.string.direct_local_step else R.string.pointer_protected
     }) {
     private val source = role.substringAfterLast('.').takeIf { it.matches(Regex("[a-zA-Z][a-zA-Z0-9_$]{0,35}")) } ?: "View"
     val detail = "${if (live) "LIVE" else "PREVIEW"}/${risk.name}${if (ocr) "/OCR" else ""} · $source ${bounds.toShortString()}"
@@ -104,8 +105,9 @@ internal class PointerLayout private constructor(
                     }
                     if (risk != null) {
                         val area = if (risk == ControlRisk.READOUT) bounds else button ?: bounds
-                        val rewardPrompt = risk == ControlRisk.PROMPT && canCheckRewardPrompt(name) &&
-                            !node.isCheckable && !node.isInputField() && node.isEnabled
+                        val rewardPrompt = risk == ControlRisk.PROMPT && !node.isCheckable &&
+                            !node.isInputField() && node.isEnabled &&
+                            listOfNotNull(name,node.text?.toString(),node.hintText?.toString()).any(::canCheckRewardPrompt)
                         val offer = risk == ControlRisk.PROTECTED && !node.isPassword && !node.isInputField() &&
                             !protectedResource(resource.orEmpty()) && offerWarning(name.orEmpty())
                         blocked.add(TapGuard(area,role,risk,path,row,bounds,!interactive && node.childCount > 0,rewardPrompt,offer))
@@ -131,6 +133,8 @@ internal class PointerLayout private constructor(
                 }
             }
             val crops = mutableMapOf<Rect, RewardRow>()
+            // A clickable badge and its action can both request the same row. Count its pixels once.
+            val rowsByArea = mutableMapOf<Rect, RewardRow>()
             val transaction = view.panes.any(::isTransactionTitle) || anchors.any {
                 !it.interactive && it.bounds.centerY() < window.top + window.height() / 5 &&
                     it.label?.let(::isTransactionTitle) == true
@@ -158,9 +162,12 @@ internal class PointerLayout private constructor(
                 }
                 if (blocked.any { it !== guard && it.risk != ControlRisk.AMOUNT &&
                     !(it.rewardPrompt && it.bounds == target) && Rect.intersects(area, it.bounds) }) continue
-                val hints = captions.filter { (box, _) -> area.contains(box.centerX(), box.centerY()) &&
-                    box.height() <= area.height() }.map { it.second }.distinct()
-                capture.crop(area, hints)?.let { crops[target] = it }
+                val crop = rowsByArea[area] ?: run {
+                    val hints = captions.filter { (box, _) -> area.contains(box.centerX(), box.centerY()) &&
+                        box.height() <= area.height() }.map { it.second }.distinct()
+                    capture.crop(area, hints)?.also { rowsByArea[area] = it }
+                }
+                if (crop != null) crops[target] = crop
             }
             val thumbnail = Bitmap.createScaledBitmap(bitmap, columns, rows, true)
             val pixels = IntArray(columns * rows)
@@ -185,7 +192,7 @@ internal class PointerLayout private constructor(
 
     private fun blockedAt(guard: TapGuard, point: Point, live: Boolean, ocr: Boolean = false) =
         PointerBlocked(guard.risk, guard.role, guard.bounds, live, ocr,
-            guard.risk == ControlRisk.PROTECTED &&
+            live && guard.risk == ControlRisk.PROTECTED &&
                 (transaction || !guard.inheritedAt(point) && !(benefits && guard.offerWarning)))
 
     private fun closeIcon(row: RewardRow, guard: TapGuard, point: Point) =

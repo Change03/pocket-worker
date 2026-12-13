@@ -143,9 +143,12 @@ class AgentEngine(private val store: SecureStore, private val command: JSONObjec
                         blockedPreview = "SECURE_WINDOW"
                     null
                 } catch (_:Exception) { null }
+                var appChanged = false
                 if (jpeg == null && blockedPreview == null) {
                     val warned = view.hasCaptureWarning() || try {
-                        service.observe().hasCaptureWarning()
+                        val current = service.observe()
+                        appChanged = current.pkg.isNotEmpty() && current.pkg != view.pkg
+                        current.hasCaptureWarning()
                     } catch (e: ManualAction) {
                         e.resource == R.string.secure_window || e.resource == R.string.sensitive_screen
                     } catch (e: CancellationException) { throw e } catch (_: Exception) { false }
@@ -153,8 +156,13 @@ class AgentEngine(private val store: SecureStore, private val command: JSONObjec
                 }
                 guard()
                 send(packet("POINTER_FRAME").put("requestId",token).put("turnId",view.id).apply {
-                    if (jpeg!=null) put("jpeg",jpeg) else blockedPreview?.let { put("blocked",it) }
+                    when {
+                        jpeg != null -> put("jpeg",jpeg)
+                        blockedPreview != null -> put("blocked",blockedPreview)
+                        appChanged -> put("appChanged",true)
+                    }
                 }.toString())
+                if (appChanged && blockedPreview == null) throw ScreenChanged("Foreground app changed during preview")
             }
         }) { it.optString("turnId")==view.id }
         guard()

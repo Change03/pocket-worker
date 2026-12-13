@@ -853,6 +853,47 @@ test("local Wrangler relay", { timeout: 150000 }, async t => {
     await frames.return();
   });
 
+  await t.test("a late foreground switch retires the old controls and receipt before the browser turn",async t=>{
+    const grant=await result(webAdmin("/delegates/link","POST",{deviceIds:[device],controlScope:"phone",operator:true}),201);
+    const w=new WebSocket(base.replace("http:","ws:")+"/v1/worker/socket",{headers:{
+      Authorization:"Bearer "+peer.access_token,"X-Pocket-Direct":"1","X-Pocket-Phone-Control":"1","X-Pocket-Operator":"1"}});
+    const frames=on(w,"message",{signal:AbortSignal.timeout(20000)});
+    t.after(()=>w.terminate());await once(w,"open");
+    const take=async type=>{const value=JSON.parse((await frames.next()).value[0]);assert.equal(value.type,type);return value;};
+    const job=await result(req("/v1/direct-sessions",grant.token,{deviceId:device,requestId:randomUUID(),language:"ko"}),201);
+    const path="/v1/direct-sessions/"+job.commandId;
+    assert.equal((await take("COMMAND")).commandId,job.commandId);
+    const turnId=randomUUID(),newTurn=randomUUID();
+    const report=async(seq,id,app)=>{
+      w.send(JSON.stringify({type:"REPORT",commandId:job.commandId,seq,step:seq,state:"RUNNING",summary:app,
+        directTurn:{turnId:id,currentApp:app,inApp:true,pointer:true,controls:[{id:"r.3",kind:"tap",label:app}],text:[]}}));
+      await take("ACK");
+    };
+    await report(1,turnId,"Benefits");
+    const pending=req(path+"/preview",grant.token,{turnId});
+    const frame=await take("PREVIEW_REQUEST");
+    w.send(JSON.stringify({...frame,type:"POINTER_FRAME",appChanged:true}));
+    assert.equal((await result(pending,409)).code,"PREVIEW_APP_CHANGED");
+    const switching=await result(req(path,grant.token));
+    assert.equal(switching.state,"RUNNING");
+    assert.ok(!switching.directTurn);
+    const oldTap={type:"POINTER_TAP",previewId:frame.requestId,x:7500,y:3500};
+    assert.equal((await result(req(path+"/actions",grant.token,{turnId,action:oldTap}),409)).code,"REFRESH_DIRECT_SCREEN");
+    await report(2,newTurn,"Chrome");
+    const fresh=await result(req(path,grant.token));
+    assert.equal(fresh.directTurn.currentApp,"Chrome");
+    assert.equal(fresh.commandId,job.commandId);
+    assert.equal((await result(req(path+"/actions",grant.token,{turnId:newTurn,action:oldTap}),409)).code,"REFRESH_DIRECT_SCREEN");
+    const picture=req(path+"/preview",grant.token,{turnId:newTurn});
+    const capture=await take("PREVIEW_REQUEST");
+    w.send(JSON.stringify({...capture,type:"POINTER_FRAME",jpeg:"/9j/2Q=="}));
+    assert.equal((await result(picture)).previewId,capture.requestId);
+    await result(webAdmin("/delegates/"+grant.id,"DELETE"));
+    assert.equal((await take("CANCEL")).commandId,job.commandId);
+    w.send(JSON.stringify({type:"REPORT",commandId:job.commandId,seq:3,step:2,state:"CANCELLED",summary:"Stopped"}));
+    await take("ACK");await frames.return();
+  });
+
   await t.test("a private Pickle link survives repeat copies and time, and stops on disconnect or unpairing",async t=>{
     const pair=await result(req("/device/pairings",null,{name:"Link fixture"}),201);
     await result(req("/controller/pairings/claim",token,{ticket:pair.ticket}));

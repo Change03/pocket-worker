@@ -3,7 +3,7 @@ const directTextLimit = 2000;
 export function directControls(send,serverNow,readPreview) {
   const panel=document.getElementById("direct"), controls=document.getElementById("screen-controls");
   let rendered=null, pendingBody=null, locked=false, clearPreview=()=>{}, nextPreviewAt=0;
-  let picturedJob=null;
+  let picturedJob=null, resumePreview=null;
   document.addEventListener("visibilitychange",()=>{if(document.hidden)clearPreview();});
   const text=(en,ko)=>document.documentElement.lang==="ko"?ko:en;
   function button(label,fn,container=controls) {
@@ -77,7 +77,7 @@ export function directControls(send,serverNow,readPreview) {
     if (rendered!==key) {
       // Keep the scroll range while waiting for the phone to return a new turn.
       controls.style.minHeight=(!turn && picturedJob) ? controls.getBoundingClientRect().height+"px" : "";
-      clearPreview();clearPreview=()=>{};
+      clearPreview();clearPreview=()=>{};resumePreview=null;
       controls.replaceChildren();rendered=key;
       if(turn?.captureBlocked) {
         button(text("Read phone screen again","현재 화면 다시 읽기"),()=>send(job.commandId,turn.turnId,{type:"REFRESH"}));
@@ -107,7 +107,7 @@ export function directControls(send,serverNow,readPreview) {
               if(url)URL.revokeObjectURL(url);url=null;img.hidden=true;img.removeAttribute("src");
             };
             clearPreview=reset;
-            const load=async()=>{
+            const load=async(followSwitch=true)=>{
               if(fetching||document.hidden||locked||rendered!==key)return;
               picturedJob=job.commandId;picture.hidden=false;
               reset();const current=generation;fetching=true;
@@ -137,13 +137,19 @@ export function directControls(send,serverNow,readPreview) {
                 surface.style.setProperty("--ratio",String(img.naturalWidth/img.naturalHeight));
                 preview=response.previewId;img.hidden=false;instructions();
               }catch(error){
+                // Continue a user-requested picture at most once. Never carry a tap or body position across apps.
+                if(error?.code==="PREVIEW_APP_CHANGED" && followSwitch && error.nextTurn && job.commandId===picturedJob){
+                  await resumePreview?.(error.nextTurn);
+                  return;
+                }
                 if(current===generation) hint.textContent=error?.code==="DELEGATE_RATE_LIMIT" || error?.code==="DELEGATE_DAILY_REQUESTS" ? error.message :
                   error?.code==="PREVIEW_BUSY" ? text("Wait a moment, then open the picture again.","잠시 뒤 현재 공기계 화면 보기를 다시 누르세요.") :
                   text("The app picture is unavailable. Read the current screen and try again.","현재 앱 화면을 가져오지 못했어요. 화면을 다시 읽어 주세요.");
               }
               finally{fetching=false;}
             };
-            button(text("View current phone screen","현재 공기계 화면 보기"),load,box);
+            resumePreview=id=>id===turn.turnId && load(false);
+            button(text("View current phone screen","현재 공기계 화면 보기"),()=>load(),box);
             if(bodyInput)button(text("Choose post body position","본문 위치 선택"),()=>{pickBody=true;needsPoint=true;instructions();if(!preview)load();},box);
             button(text("Tap an app control","화면 항목 누르기"),()=>{pickBody=false;needsPoint=Boolean(turn.pointText);selectedPoint=null;mark.hidden=true;if(submitHere)submitHere.hidden=true;instructions();if(!preview)load();},box);
             img.hidden=true;img.draggable=false;

@@ -84,6 +84,8 @@ class AgentAccessibilityService : AccessibilityService(), AgentDevice {
     private var previousApp: String? = null
     private var previousAt = 0L
     @Volatile private var lastEvent = 0L
+    private data class Navigation(val source: String, val waitUntil: Long)
+    @Volatile private var lastNavigation: Navigation? = null
     private val protectedText = Regex("비밀번호|본인\\s*인증|일회용\\s*(번호|코드)|인증\\s*번호|보안\\s*키패드|보안문자|로봇이 아닙니다|captcha|\\bpassword\\b|passcode|one.time.(password|code)|verification code|security code|카드\\s*번호|card number", RegexOption.IGNORE_CASE)
     private val privateControls = Regex("""Delegate Access Token|External AI Bridge|(?:AI|피클) 연결 링크 복사|Copy (?:temporary )?agent link|Copy Pickle connection link|관리자 비밀번호|administrator password|복구 코드|recovery codes?|access token|api key|기기 페어링 코드|pairing code|pwd1\.[A-Za-z0-9_-]{12,}""", RegexOption.IGNORE_CASE)
     private val risky = Regex("결제|송금|이체|구매|주문|탈퇴|삭제|보내기|전송|등록|구독|신청|동의|승인|허용|확정|확인|제출|예약|공유|purchase|buy|pay|send|delete|transfer|confirm|submit|approve|authorize|consent|allow|place order|checkout|withdraw|subscribe|remove account", RegexOption.IGNORE_CASE)
@@ -121,6 +123,7 @@ class AgentAccessibilityService : AccessibilityService(), AgentDevice {
     }
     override fun onServiceConnected() { restrictTo(emptyMap()); current = this }
     private fun restrictTo(apps: Map<String, String>) {
+        lastNavigation = null
         activeBodyWindow = null
         pointerFrame = null
         enableComposerIme(false)
@@ -197,7 +200,22 @@ class AgentAccessibilityService : AccessibilityService(), AgentDevice {
     }
     override suspend fun settle() {
         val start = SystemClock.elapsedRealtime()
+        val navigation = lastNavigation
+        lastNavigation = null
         delay(220)
+        // A link may leave the old root active for several frames before Android opens the browser.
+        // Only sample after a successful navigation action, never while waiting for a command.
+        if (navigation != null) {
+            var previous: String? = null
+            while (SystemClock.elapsedRealtime() - start < 2000) {
+                if (Build.VERSION.SDK_INT >= 33) clearCache()
+                val pkg = foregroundPackage()
+                if (pkg != null && pkg == previous && (pkg != navigation.source ||
+                        SystemClock.elapsedRealtime() >= navigation.waitUntil)) break
+                previous = pkg
+                delay(85)
+            }
+        }
         while (SystemClock.elapsedRealtime() - lastEvent < 200 && SystemClock.elapsedRealtime() - start < 1800) delay(100)
     }
 
@@ -598,6 +616,19 @@ class AgentAccessibilityService : AccessibilityService(), AgentDevice {
                 val path = Path().apply { moveTo(x - dx, y - dy); cubicTo(x - dx * .4f, y - dy * .5f, x + dx * .4f, y + dy * .5f, x + dx, y + dy) }
                 gesture(path, 380)
             }
+        }
+        if (phoneOperator && type in setOf("CLICK","POINTER_TAP","BACK")) {
+            // Give outbound links time to start another activity without delaying routine editor taps.
+            val offer = currentView.panes.any(::isBenefitSurface) || currentView.nodes.values.any { node ->
+                node.text?.toString()?.let(::isBenefitSurface) == true ||
+                    node.contentDescription?.toString()?.let(::isBenefitSurface) == true
+            }
+            val wait = when {
+                offer && type != "BACK" -> 1650L
+                type == "BACK" -> 650L
+                else -> 300L
+            }
+            lastNavigation = Navigation(currentView.pkg, SystemClock.elapsedRealtime() + wait)
         }
     }
 

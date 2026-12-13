@@ -108,6 +108,10 @@ From beta 34, a failed capture can return a `POINTER_FRAME` with `blocked` set t
 
 For a matching request the relay returns HTTP 409 with `{"code":"PREVIEW_PROTECTED","reason":"SECURE_WINDOW"}` or the corresponding warning reason. It clears the picture receipt, replaces the current controls and text with empty arrays, and sets `directTurn.captureBlocked` to the reason. Keep the session in `RUNNING`. Only `REFRESH` and `DONE` actions are accepted for that turn. The session can also be stopped. While a picture request is in flight, attempts to operate the phone receive `PREVIEW_BUSY`. A new picture invalidates previous positions. Map taps to the decoded image, ignoring any surrounding padding.
 
+From beta 35, a rejected `POINTER_TAP` marked `PREVIEW/PROTECTED` consumes the preview without sending a touch. The next available turn stays in `RUNNING` on the same command while its step budget remains. Choose another target. A live protection check or a protected screen can still halt the session.
+
+When the foreground app changes during capture the phone may reply with `POINTER_FRAME` and `appChanged: true` without an image. The relay retires the previous turn and preview receipt and returns HTTP 409 `PREVIEW_APP_CHANGED`. Wait for the phone to report a new turn with its current app. The web controller follows one switch for the requested picture, without replaying input or transferring selected positions.
+
 When `supportsBodyInspection` is offered, the worker can report `inspectBodyTurnId` for the preceding in-flight body submission if Android could not confirm the insertion. The relay sets `check_last_action` and offers a new screen in the same session. The controller clears the submitted text. This turn cannot also carry `retryBodyTurnId`.
 
 ### Direct session reconnection
