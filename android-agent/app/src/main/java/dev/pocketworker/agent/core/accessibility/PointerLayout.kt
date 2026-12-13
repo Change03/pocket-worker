@@ -33,14 +33,16 @@ private data class Navigation(val bounds: Rect, val path: String, val dismiss: B
 internal class VerifiedTap(val bounds: Rect, val risk: ControlRisk, val row: RewardRow, val evidence: String)
 
 internal class PointerBlocked(risk: ControlRisk, role: String, bounds: Rect, live: Boolean, ocr: Boolean = false,
-                              val stopSession: Boolean = live && risk == ControlRisk.PROTECTED) :
+                              stopOnLive: Boolean = true) :
     ManualAction(when (risk) {
         ControlRisk.OFFER, ControlRisk.READOUT -> R.string.pointer_readout
         ControlRisk.AMOUNT -> if (ocr) R.string.pointer_ocr_uncertain else R.string.pointer_amount
         ControlRisk.INCOMPLETE -> R.string.pointer_frame_unavailable
         ControlRisk.PROMPT -> R.string.pointer_held
-        ControlRisk.PROTECTED -> if (stopSession) R.string.direct_local_step else R.string.pointer_protected
+        ControlRisk.PROTECTED -> if (live && stopOnLive) R.string.direct_local_step else R.string.pointer_protected
     }) {
+    // A preview rejection happens before dispatch. It can never terminate a session.
+    val stopSession = live && risk == ControlRisk.PROTECTED && stopOnLive
     private val source = role.substringAfterLast('.').takeIf { it.matches(Regex("[a-zA-Z][a-zA-Z0-9_$]{0,35}")) } ?: "View"
     val detail = "${if (live) "LIVE" else "PREVIEW"}/${risk.name}${if (ocr) "/OCR" else ""} · $source ${bounds.toShortString()}"
 }
@@ -191,9 +193,8 @@ internal class PointerLayout private constructor(
     }
 
     private fun blockedAt(guard: TapGuard, point: Point, live: Boolean, ocr: Boolean = false) =
-        PointerBlocked(guard.risk, guard.role, guard.bounds, live, ocr,
-            live && guard.risk == ControlRisk.PROTECTED &&
-                (transaction || !guard.inheritedAt(point) && !(benefits && guard.offerWarning)))
+        PointerBlocked(guard.risk, guard.role, guard.bounds, live, ocr, stopOnLive =
+            transaction || !guard.inheritedAt(point) && !(benefits && guard.offerWarning))
 
     private fun closeIcon(row: RewardRow, guard: TapGuard, point: Point) =
         !transaction && (guard.risk == ControlRisk.AMOUNT ||

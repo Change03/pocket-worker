@@ -110,6 +110,10 @@ For a matching request the relay returns HTTP 409 with `{"code":"PREVIEW_PROTECT
 
 From beta 35, a rejected `POINTER_TAP` marked `PREVIEW/PROTECTED` consumes the preview without sending a touch. The next available turn stays in `RUNNING` on the same command while its step budget remains. Choose another target. A live protection check or a protected screen can still halt the session.
 
+From beta 36, this rule also covers a named `CLICK` on the bottom payment tab. A failed direct `OPEN_APP` foreground check offers a fresh turn under the same command ID with a retry hint in `display_status`. Wait for the new `turnId` before acting. The phone does not replay either action. Unconfirmed touch submissions can still return `OUTCOME_UNKNOWN`.
+
+On the authenticated worker socket, the optional `X-Pocket-Version` header supplies a display-only `worker_version` in direct session device lists and job reads. It expires with the socket. Clients should accept its absence on older versions and offline devices.
+
 When the foreground app changes during capture the phone may reply with `POINTER_FRAME` and `appChanged: true` without an image. The relay retires the previous turn and preview receipt and returns HTTP 409 `PREVIEW_APP_CHANGED`. Wait for the phone to report a new turn with its current app. The web controller follows one switch for the requested picture, without replaying input or transferring selected positions.
 
 When `supportsBodyInspection` is offered, the worker can report `inspectBodyTurnId` for the preceding in-flight body submission if Android could not confirm the insertion. The relay sets `check_last_action` and offers a new screen in the same session. The controller clears the submitted text. This turn cannot also carry `retryBodyTurnId`.

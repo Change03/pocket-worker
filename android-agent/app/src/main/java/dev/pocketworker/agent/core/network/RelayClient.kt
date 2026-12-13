@@ -1,5 +1,6 @@
 package dev.pocketworker.agent.core.network
 
+import dev.pocketworker.agent.BuildConfig
 import dev.pocketworker.agent.R
 import dev.pocketworker.agent.tr
 import android.os.SystemClock
@@ -90,6 +91,7 @@ internal class RelayClient(private val api: RelayApi, private val role: String =
 
     private fun request(url: String, token: String) = Request.Builder().url(url).apply {
         if (role == "worker") {
+            header("X-Pocket-Version", BuildConfig.VERSION_NAME)
             header("X-Pocket-Direct-Steps", "50")
             for (feature in listOf("Direct", "Phone-Control", "Operator", "Resume", "Persistent", "Editor")) {
                 header("X-Pocket-" + feature, "1")

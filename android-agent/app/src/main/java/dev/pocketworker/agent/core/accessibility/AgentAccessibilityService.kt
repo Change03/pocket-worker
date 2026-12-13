@@ -425,6 +425,7 @@ class AgentAccessibilityService : AccessibilityService(), AgentDevice {
             val until = start + 11000
             do {
                 checkActive()
+                if (Build.VERSION.SDK_INT >= 33) clearCache()
                 val foreground = withContext(Dispatchers.IO) { foregroundPackage() }
                 checkActive()
                 if (current !== this@AgentAccessibilityService || packageName !in targets) return@withContext false
@@ -433,6 +434,14 @@ class AgentAccessibilityService : AccessibilityService(), AgentDevice {
                     throw locked
                 }
                 if (foreground == packageName) {
+                    if (launched && phoneOperator) {
+                        // A splash screen can disappear as the process crashes. Never tap or relaunch it.
+                        delay(320)
+                        checkActive()
+                        if (Build.VERSION.SDK_INT >= 33) clearCache()
+                        if (current !== this@AgentAccessibilityService || packageName !in targets ||
+                            withContext(Dispatchers.IO) { foregroundPackage() } != packageName) return@withContext false
+                    }
                     previousApp = packageName
                     previousAt = SystemClock.elapsedRealtime()
                     return@withContext true
@@ -440,7 +449,7 @@ class AgentAccessibilityService : AccessibilityService(), AgentDevice {
                 if (!launched) {
                     launchSelected(packageName)
                     launched = true
-                } else if (!retriedFromHome && SystemClock.elapsedRealtime()-start>=5500 && foreground in homePackages()) {
+                } else if (!phoneOperator && !retriedFromHome && SystemClock.elapsedRealtime()-start>=5500 && foreground in homePackages()) {
                     retriedFromHome = true
                     launchSelected(packageName)
                 }

@@ -12,6 +12,7 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 
 public class DynamicNotebookActivity extends Activity {
+    static boolean finishNextLaunch;
     private final Handler timer = new Handler();
     private LinearLayout content;
     private TextView banner;
@@ -439,6 +440,24 @@ public class DynamicNotebookActivity extends Activity {
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         String change = intent.getStringExtra("change");
+        if ("finish-next-launch".equals(change)) {
+            finishNextLaunch = true;
+            return;
+        }
+        if ("protected-bottom".equals(change)) {
+            page.removeAllViews();
+            status = label("Bottom ready");
+            page.addView(status,new FrameLayout.LayoutParams(-1,150));
+            Button payment = new Button(this);
+            payment.setText("결제");
+            payment.setOnClickListener(v -> status.setText("Unexpected tab " + ++clicks));
+            page.addView(payment,new FrameLayout.LayoutParams(page.getWidth()/4,144,android.view.Gravity.BOTTOM | android.view.Gravity.CENTER_HORIZONTAL));
+            Button other = new Button(this);
+            other.setText("혜택보기");
+            other.setOnClickListener(v -> status.setText("Other touches " + ++clicks));
+            page.addView(other,new FrameLayout.LayoutParams(-1,160,android.view.Gravity.CENTER));
+            return;
+        }
         if ("chrome-link".equals(change)) {
             page.removeAllViews();
             Button link = new Button(this);

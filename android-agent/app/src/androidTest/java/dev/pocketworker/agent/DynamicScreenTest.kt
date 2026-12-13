@@ -1068,6 +1068,48 @@ class DynamicScreenTest {
         awaitScreen(service,"only the selected paragraph changed"){ b->entries(b).any { it.optString("text").contains("Selected once") && it.optString("text").endsWith("기존 문단") } }
     }
 
+    @Test fun immediateActivityExitCanBeRetriedFromHomeWithoutRestartingControl() = fixture { service,show ->
+        val target=BuildConfig.FIXTURE_TARGET
+        val label=service.selectPhoneApps(job,true).getValue(target)
+        show("finish-next-launch")
+        assertTrue(service.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_HOME))
+        withTimeout(5000) { while(service.observe().pkg.isNotEmpty()) delay(100) }
+        service.settle()
+        val command=JSONObject().put("type","COMMAND").put("commandId",job).put("goal","Open Notebook")
+            .put("controlScope","phone").put("operator",true).put("directSession",true).put("language","en")
+            .put("deadline",Instant.now().plusSeconds(50).toString())
+        val states=mutableListOf<String>()
+        val turns=linkedSetOf<String>()
+        lateinit var engine:AgentEngine
+        engine=AgentEngine(SecureStore(test.targetContext),command,{ raw ->
+            val frame=JSONObject(raw)
+            assertEquals(job,frame.getString("commandId"))
+            states+=frame.getString("state")
+            engine.receive(JSONObject().put("type","ACK").put("seq",frame.getInt("seq")))
+            frame.optJSONObject("directTurn")?.let { turn ->
+                val id=turn.getString("turnId")
+                assertTrue(turns.add(id))
+                val action=if(turns.size<=2) {
+                    assertFalse(turn.getBoolean("inApp"))
+                    if(turns.size==2) {
+                        val hint=frame.getString("display_status")
+                        assertTrue(hint,label in hint && "Try again" in hint)
+                    }
+                    JSONObject().put("type","OPEN_APP").put("name",label)
+                } else {
+                    assertEquals(label,turn.getString("currentApp"))
+                    JSONObject().put("type","DONE").put("result","Opened on retry")
+                }
+                engine.receive(JSONObject().put("type","DIRECT_ACTION").put("turnId",id).put("action",action))
+            }
+            true
+        },{}, {service})
+        withTimeout(45000) { engine.run() }
+        assertEquals(states.toString(),3,turns.size)
+        assertTrue(states.dropLast(1).all { it=="RUNNING" })
+        assertEquals("DONE",states.last())
+    }
+
     @Test fun installedChromeReplacesTheSourceAppEvenWhenALinkOpensLate() = fixture { service,show ->
         assumeTrue(InstrumentationRegistry.getArguments().getString("pocketWorkerChrome")=="true")
         val chrome="com.android.chrome"
@@ -1591,6 +1633,67 @@ class DynamicScreenTest {
         val (insurance,attempt) = rewardPicture(service,show,"ocr-insurance")
         assertTrue(runCatching { service.perform(attempt,insurance) }.exceptionOrNull() is PointerBlocked)
         assertTrue(service.observe().body.toString().contains("ocr-insurance"))
+    }
+
+    @Test fun bottomPaymentTabRejectsBothPictureAndNamedTapsInTheSameJob() = fixture { service,show ->
+        service.selectPhoneApps(job,true)
+        show("protected-bottom")
+        val initial=awaitScreen(service,"payment tab") { it.toString().contains("Bottom ready") }
+        val bounds=initial.nodes.values.single { it.text=="결제" }.screenBounds()
+        val cmd=JSONObject().put("type","COMMAND").put("commandId",job).put("goal","Try another button")
+            .put("controlScope","phone").put("operator",true).put("directSession",true).put("supportsPointer",true)
+            .put("language","en").put("deadline",Instant.now().plusSeconds(60).toString())
+        val turns=linkedSetOf<String>()
+        val states=mutableListOf<String>()
+        val reports=kotlinx.coroutines.channels.Channel<JSONObject>(8)
+        val engine=AgentEngine(SecureStore(test.targetContext),cmd,{ reports.trySend(JSONObject(it)).isSuccess },{}, { service })
+        fun send(turn:String,action:JSONObject) {
+            engine.receive(JSONObject().put("type","DIRECT_ACTION").put("turnId",turn).put("action",action))
+        }
+        withTimeout(45000) {
+            launch { try { engine.run() } finally { reports.close() } }
+            for (frame in reports) {
+                assertEquals(job,frame.getString("commandId"))
+                if (frame.getString("type")=="POINTER_FRAME") {
+                    val area=requireNotNull(service.pointerFrame).area
+                    send(frame.getString("turnId"),JSONObject().put("type","POINTER_TAP").put("previewId",frame.getString("requestId"))
+                        .put("x",(bounds.centerX()-area.left)*9999/(area.width()-1))
+                        .put("y",(bounds.centerY()-area.top)*9999/(area.height()-1)))
+                    continue
+                }
+                states+=frame.getString("state")
+                assertFalse(frame.has("pending"))
+                engine.receive(JSONObject().put("type","ACK").put("seq",frame.getInt("seq")))
+                val turn=frame.optJSONObject("directTurn") ?: continue
+                val id=turn.getString("turnId")
+                assertTrue(turns.add(id))
+                val controls=turn.getJSONArray("controls")
+                fun click(label:String) {
+                    val c=(0 until controls.length()).map(controls::getJSONObject).single { it.getString("label")==label }
+                    send(id,JSONObject().put("type","CLICK").put("nodeId",c.getString("id")))
+                }
+                when(turns.size) {
+                    1 -> engine.receive(JSONObject().put("type","PREVIEW_REQUEST").put("commandId",job)
+                        .put("turnId",id).put("requestId",UUID.randomUUID().toString()))
+                    2,3 -> {
+                        val hint=frame.getString("display_status")
+                        assertTrue(hint,"No tap sent" in hint && "PREVIEW/PROTECTED" in hint)
+                        assertNull(service.pointerFrame)
+                        delay(2100)
+                        assertTrue(service.observe().body.toString().contains("Bottom ready"))
+                        click(if(turns.size==2)"결제" else "혜택보기")
+                    }
+                    4 -> {
+                        assertTrue(service.observe().body.toString().contains("Other touches 1"))
+                        send(id,JSONObject().put("type","DONE").put("result","checked"))
+                    }
+                    else -> fail("Unexpected turn")
+                }
+            }
+        }
+        assertEquals(states.toString(),4,turns.size)
+        assertTrue(states.dropLast(1).all { it=="RUNNING" })
+        assertEquals("DONE",states.last())
     }
 
     @Test fun declinedPreviewLiveAndExpiredTapsLeaveTheSameSessionRunning() = fixture { service,show ->

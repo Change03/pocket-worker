@@ -7,6 +7,11 @@ import android.widget.*
 class FixtureActivity : Activity() {
     override fun onCreate(state:Bundle?) {
         super.onCreate(state)
+        if (DynamicNotebookActivity.finishNextLaunch) {
+            DynamicNotebookActivity.finishNextLaunch = false
+            finish()
+            return
+        }
         val content=LinearLayout(this).apply {orientation=LinearLayout.VERTICAL;isFocusableInTouchMode=true}
         val edit=EditText(this).apply {contentDescription="검증 입력";setSingleLine(true);showSoftInputOnFocus=false}
         val label=TextView(this).apply {text="시작 상태"}

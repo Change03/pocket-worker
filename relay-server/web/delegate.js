@@ -3,6 +3,7 @@ const el=id=>document.getElementById(id);
 const personal=location.pathname.replace(/\/$/,"")==="/control", base="/v1/direct-sessions";
 const terminal=new Set(["DONE","FAILED","CANCELLED","EXPIRED","OUTCOME_UNKNOWN"]);
 const words={
+  unknownVersion:["Version unavailable. Check the APK on the spare phone.","버전 정보 없음 · 공기계 APK를 확인하세요."],
   title:["Direct control","직접 제어"],connect:["Connect","연결"],device:["Spare phone","공기계"],screen:["Phone screen","공기계 화면"],
   start:["Start direct control","직접 제어 시작"],refresh:["Refresh screen status","화면 상태 새로고침"],stop:["Stop direct control","직접 제어 중지"],
   timeline:["Timeline","실행 기록"],manage:["Manage devices","기기 관리"],switch:["Sign in with device code","기기 코드로 로그인"],disconnect:["Disconnect","연결 끊기"],
@@ -65,14 +66,19 @@ async function loadDevices(){
 async function readJob(){
   if(job){
     job=await api(base+"/"+job.commandId);
-    const device=selectedDevice();if(device && job.device_connection)device.connection=job.device_connection;
+    const device=selectedDevice();
+    if(device && job.device_connection){
+      device.connection=job.device_connection;
+      device.worker_version=job.worker_version;
+    }
   }
 }
-async function nextScreen(){
-  for(const delay of [900,2000,3500]){
+async function nextScreen(opening=false){
+  // An Android launch can take 11 seconds to return. Only poll once more if no new turn arrived.
+  for(const delay of (opening ? [900,2000,3500,7500] : [900,2000,3500])){
     if(!active() || job.directTurn || document.hidden)return;
     await wait(delay);
-    if(document.hidden)return;
+    if(!active() || job.directTurn || document.hidden)return;
     await readJob();draw();
   }
 }
@@ -115,7 +121,7 @@ const renderControls=directControls((jobId,turnId,action)=>run(async()=>{
     if(action.previewId && job.directTurn?.pointer && !job.check_last_action)note(t("newPicture"));
     return;
   }
-  await nextScreen();
+  await nextScreen(action.type==="OPEN_APP");
 }),now,async(jobId,turnId)=>{
   try{return await api(base+"/"+jobId+"/preview",{turnId});}
   catch(e){
@@ -160,6 +166,8 @@ function draw(){
   el("device").replaceChildren(...(!selected?[new Option(t("choose"),"")]:[]),...devices.map(d=>new Option(d.displayName,d.deviceId)));
   el("device").value=selected;el("device").disabled=busy || !!active() || devices.length<=1;
   el("device-state").textContent=(selectedDevice()?.connection||"offline").toUpperCase();
+  const phoneInfo=selectedDevice();
+  el("worker-version").textContent=phoneInfo?.worker_version || (phoneInfo && phoneInfo.connection!=="offline"?t("unknownVersion"):"—");
   el("job-id").textContent=job?.commandId||"—";el("job-state").textContent=job?.state==="CANCELLED"?"CANCELED":job?.state||"IDLE";
   const budget=job && !job.persistentDirect ? " / "+(job.stepLimit||20) : "";
   el("progress").textContent=(job?.step||0)+budget+" · "+Math.floor((job?.elapsed_ms||0)/1000)+"s";

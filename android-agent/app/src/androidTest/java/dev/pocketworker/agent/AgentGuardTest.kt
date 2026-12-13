@@ -124,6 +124,72 @@ class AgentGuardTest {
         assertEquals("DONE",reports.last().getString("state"))
     }
 
+    @Test fun failedDirectOpensOfferFreshTurnsForRetryAndSwitchingApps() = runBlocking {
+        val apps=mapOf("lab.reader" to "Reader","lab.target" to "Target","lab.other" to "Other")
+        var foreground="lab.reader"
+        val attempts=mutableListOf<String>()
+        val device=object : AgentDevice by Screen() {
+            override suspend fun selectPhoneApps(commandId:String,operator:Boolean)=apps
+            override fun observe()=Observation(UUID.randomUUID().toString(),foreground,1,
+                JSONObject().put("allowedApps",JSONObject(apps)).put("nodes",org.json.JSONArray()),foreground,emptyMap())
+            override fun approvalSummary(action:JSONObject,o:Observation):String?=null
+            override suspend fun openAndConfirm(packageName:String,checkActive:()->Unit):Boolean {
+                checkActive()
+                attempts+=packageName
+                when(attempts.size) {
+                    1,2,3,4 -> return false
+                    5 -> throw android.content.ActivityNotFoundException()
+                    6 -> throw SecurityException("launch denied")
+                    7 -> throw ManualAction(R.string.install_app)
+                    8 -> kotlinx.coroutines.withTimeout(5) { kotlinx.coroutines.delay(500) }
+                    9 -> { foreground=packageName; return true }
+                }
+                error("Unexpected automatic retry")
+            }
+        }
+        val id=UUID.randomUUID().toString()
+        val cmd=JSONObject().put("type","COMMAND").put("commandId",id).put("goal","Open an app")
+            .put("controlScope","phone").put("operator",true).put("directSession",true).put("language","en")
+            .put("deadline",Instant.now().plusSeconds(40).toString())
+        val states=mutableListOf<String>()
+        val turns=linkedSetOf<String>()
+        lateinit var engine:AgentEngine
+        engine=AgentEngine(SecureStore(InstrumentationRegistry.getInstrumentation().targetContext),cmd,{ raw ->
+            val frame=JSONObject(raw)
+            assertEquals(id,frame.getString("commandId"))
+            states+=frame.getString("state")
+            assertFalse(frame.has("pending"))
+            engine.receive(JSONObject().put("type","ACK").put("seq",frame.getInt("seq")))
+            frame.optJSONObject("directTurn")?.let { turn ->
+                val turnId=turn.getString("turnId")
+                assertTrue(turns.add(turnId))
+                val hint=frame.getString("display_status")
+                if (turns.size in 2..9) {
+                    assertTrue(hint,"Target" in hint && "Try again" in hint)
+                    assertEquals("Reader",turn.getString("currentApp"))
+                }
+                if (turns.size==10) assertFalse(hint,hint.contains("Target") || hint.contains("Reader"))
+                val action=when(turns.size) {
+                    in 1..8 -> JSONObject().put("type","OPEN_APP").put("name","Target")
+                    9 -> JSONObject().put("type","OPEN_APP").put("name","Unknown")
+                    10 -> JSONObject().put("type","OPEN_APP").put("name","Other")
+                    11 -> {
+                        assertEquals("Other",turn.getString("currentApp"))
+                        done()
+                    }
+                    else -> error("Unexpected turn")
+                }
+                engine.receive(JSONObject().put("type","DIRECT_ACTION").put("turnId",turnId).put("action",action))
+            }
+            true
+        },{}, {device})
+        engine.run()
+        assertEquals(states.toString(),11,turns.size)
+        assertTrue(states.dropLast(1).all { it=="RUNNING" })
+        assertEquals("DONE",states.last())
+        assertEquals(List(8) { "lab.target" } + "lab.other", attempts)
+    }
+
     @Test fun plainLaunchResolvesLocallyAndRequiresForegroundConfirmation() {
         for (confirmed in listOf(true,false)) {
             val screen=Screen().apply { foregroundConfirmed=confirmed }

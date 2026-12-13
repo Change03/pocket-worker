@@ -10,6 +10,8 @@ import dev.pocketworker.agent.core.network.HttpFailure
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withTimeout
 import org.json.JSONArray
 import org.json.JSONObject
@@ -177,7 +179,12 @@ class AgentEngine(private val store: SecureStore, private val command: JSONObjec
             return JSONObject().put("type","ENTER").put("display_status",t(R.string.direct_enter))
         }
         if (raw.optString("type")=="TYPE_AT_POINT") require(screen.optBoolean("pointText") && raw.has("previewId"))
-        if (!raw.has("previewId")) return turn.action(raw) { t(it) }
+        if (!raw.has("previewId")) {
+            val action = turn.action(raw) { t(it) }
+            if (raw.optString("type") == "OPEN_APP" && action.optString("type") == "WAIT")
+                directRetryHint = action.getString("display_status")
+            return action
+        }
         require(pointer)
         val resolved = service.resolvePointer(view,raw)
         if (resolved.getString("type")=="POINTER_TAP") return resolved.put("display_status",t(R.string.direct_click))
@@ -246,6 +253,22 @@ class AgentEngine(private val store: SecureStore, private val command: JSONObjec
         report(if (confirmed) "DONE" else "OUTCOME_UNKNOWN", message, result = message.takeIf { confirmed })
         if (confirmed) ledger("done")
         takingAction = false
+    }
+
+    private suspend fun tryDirectLaunch(service: AgentDevice, pkg: String): Boolean {
+        return try {
+            service.openAndConfirm(pkg, ::guard)
+        } catch (_: android.content.ActivityNotFoundException) {
+            false
+        } catch (_: SecurityException) {
+            false
+        } catch (e: ManualAction) {
+            if (e.resource != R.string.install_app) throw e
+            false
+        } catch (_: kotlinx.coroutines.TimeoutCancellationException) {
+            currentCoroutineContext().ensureActive()
+            false
+        }
     }
 
     private suspend fun handleManualAction(e: ManualAction): Boolean {
@@ -388,6 +411,12 @@ class AgentEngine(private val store: SecureStore, private val command: JSONObjec
                     val debug = JSONObject().put("step",step).put("type",type)
                     for(key in listOf("nodeId","x","y","dir")) if(action.has(key)) debug.put(key,action.get(key))
                     log(debug.toString())
+                    if (directSession && type == "WAIT" && directRetryHint != null) {
+                        // An unmatched OPEN_APP already has an explanation for the next turn.
+                        previous = ""
+                        repeats = 0
+                        continue
+                    }
                     val signature = o.fingerprint + JSONObject(action.toString()).apply { remove("display_status") }.toString()
                     repeats = if (signature == previous) repeats + 1 else 0
                     previous = signature
@@ -440,7 +469,19 @@ class AgentEngine(private val store: SecureStore, private val command: JSONObjec
                             ledger("acting"); takingAction = true
                             if ((isDirect || automaticApps) && type=="LAUNCH_APP") {
                                 val pkg=live.getString("package")
-                                if (!service.openAndConfirm(pkg,::guard)) {
+                                val opened = if (directSession) tryDirectLaunch(service,pkg) else service.openAndConfirm(pkg,::guard)
+                                if (!opened && directSession) {
+                                    guard()
+                                    takingAction = false
+                                    ledger("observing")
+                                    directRetryHint = t(R.string.direct_open_retry,selectedApps.getValue(pkg).take(80))
+                                    previous = ""
+                                    repeats = 0
+                                    staleAttempts = 0
+                                    if (phoneControl) scopedDevice = null
+                                    continue
+                                }
+                                if (!opened) {
                                     ledger("acted")
                                     report("OUTCOME_UNKNOWN",t(R.string.app_open_unconfirmed,selectedApps.getValue(pkg)))
                                     return

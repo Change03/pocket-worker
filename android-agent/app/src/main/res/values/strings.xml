@@ -354,6 +354,7 @@
     <string name="direct_ready">%1$s is ready for the external agent.</string>
     <string name="direct_missing">The app “%1$s” could not be identified on this phone. Check its installed name in the connection kit.</string>
     <string name="direct_open">Opening the shared app.</string>
+    <string name="direct_open_retry">Could not confirm that %1$s opened. The session is still active. Try again or open another app.</string>
     <string name="direct_click">Tapping the selected control.</string>
     <string name="direct_type">Entering text in the selected field.</string>
     <string name="direct_scroll">Scrolling in the shared app.</string>

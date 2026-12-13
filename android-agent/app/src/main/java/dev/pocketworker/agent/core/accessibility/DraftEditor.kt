@@ -220,14 +220,25 @@ private fun Observation.buttonGuard(selected: ClickControl, chrome: List<String>
 
 internal fun Observation.recoverableClickBlock(action: JSONObject): PointerBlocked? {
     val chrome = editorChrome() + panes
-    if (chrome.any(guardedContext::containsMatchIn) || panes.any(::protectedPane) ||
-        chrome.any(::isTransactionTitle)) return null
+    if (chrome.any(guardedContext::containsMatchIn) || panes.any(::protectedPane)) return null
     val selected = intendedNodeId(action, this)?.let(::clickControl) ?: return null
     val node = nodes[selected.id] ?: return null
     val risk = buttonGuard(selected, chrome) ?: return null
+    // A named bottom tab and a picture tap must both be rejected before sending any input.
+    // Its own label can also match isTransactionTitle, so check the tab's location first.
+    val bounds = node.screenBounds()
+    val screen = body.optJSONArray("screenBounds")
+    if (risk == ControlRisk.PROTECTED && screen?.length()==4 && !node.isPassword && !node.isInputField() &&
+        selected.label.buttonCaption().trim().lowercase() in setOf("결제","결제 탭","payment","payment tab","pay")) {
+        val window = android.graphics.Rect(screen.getInt(0),screen.getInt(1),screen.getInt(2),screen.getInt(3))
+        if (window.contains(bounds) && bounds.centerY() >= window.top + window.height()*4/5 &&
+            bounds.height() <= window.height()/6 && bounds.width() <= window.width()*2/5)
+            return PointerBlocked(risk,node.className?.toString().orEmpty(),bounds,live=false)
+    }
+    if (chrome.any(::isTransactionTitle)) return null
     if (risk == ControlRisk.PROTECTED && (!chrome.any(::isBenefitSurface) || !offerWarning(selected.label) ||
         node.isPassword || node.isInputField() || protectedResource(node.viewIdResourceName.orEmpty().substringAfterLast('/')))) return null
-    return PointerBlocked(risk, node.className?.toString().orEmpty(), node.screenBounds(), live = true, stopSession = false)
+    return PointerBlocked(risk, node.className?.toString().orEmpty(), bounds, live = true, stopOnLive = false)
 }
 
 internal fun Observation.operatorNeedsOwner(action: JSONObject, label: String?): Boolean {

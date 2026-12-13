@@ -853,6 +853,46 @@ test("local Wrangler relay", { timeout: 150000 }, async t => {
     await frames.return();
   });
 
+  await t.test("a protected tab and a failed app launch offer new turns on the same connected worker",async t=>{
+    const grant=await result(webAdmin("/delegates/link","POST",{deviceIds:[device],controlScope:"phone",operator:true}),201);
+    const version="0.1.0-beta.36";
+    const w=new WebSocket(base.replace("http:","ws:")+"/v1/worker/socket",{headers:{
+      Authorization:"Bearer "+peer.access_token,"X-Pocket-Version":version,"X-Pocket-Direct":"1",
+      "X-Pocket-Phone-Control":"1","X-Pocket-Operator":"1"}});
+    const frames=on(w,"message",{signal:AbortSignal.timeout(20000)});
+    t.after(()=>w.terminate());await once(w,"open");
+    const take=async type=>{const value=JSON.parse((await frames.next()).value[0]);assert.equal(value.type,type);return value;};
+    const basePath="/v1/direct-sessions";
+    assert.equal((await result(req(basePath,grant.token))).devices[0].worker_version,version);
+    const {commandId}=await result(req(basePath,grant.token,{deviceId:device,requestId:randomUUID(),language:"ko"}),201);
+    const path=basePath+"/"+commandId;
+    assert.equal((await take("COMMAND")).commandId,commandId);
+    async function turn(seq,hint,action) {
+      const turnId=randomUUID();
+      w.send(JSON.stringify({type:"REPORT",commandId,seq,step:seq,state:"RUNNING",summary:"Benefits",display_status:hint,
+        directTurn:{turnId,currentApp:"Benefits",inApp:true,pointer:true,controls:[{id:"r.3",kind:"tap",label:"결제"}],text:[]}}));
+      assert.equal((await take("ACK")).state,"RUNNING");
+      const active=await result(req(path,grant.token));
+      assert.equal(active.commandId,commandId);
+      assert.equal(active.worker_version,version);
+      assert.equal(active.state,"RUNNING");
+      assert.equal(active.display_status,hint);
+      assert.ok(!active.action_pending);
+      assert.equal(active.directTurn.turnId,turnId);
+      await result(req(path+"/actions",grant.token,{turnId,action}),202);
+      assert.deepEqual((await take("DIRECT_ACTION")).action,action);
+      return turnId;
+    }
+    const first=await turn(1,"Ready",{type:"CLICK",nodeId:"r.3"});
+    await turn(2,"No tap sent. · PREVIEW/PROTECTED",{type:"OPEN_APP",name:"Target"});
+    assert.equal((await req(path+"/actions",grant.token,{turnId:first,action:{type:"CLICK",nodeId:"r.3"}})).status,409);
+    await turn(3,"Could not confirm that Target opened. Try again or open another app.",{type:"OPEN_APP",name:"Other"});
+    w.send(JSON.stringify({type:"REPORT",commandId,seq:4,step:3,state:"DONE",summary:"Opened Other",result:"Opened Other"}));
+    assert.equal((await take("ACK")).state,"DONE");
+    await result(webAdmin("/delegates/"+grant.id,"DELETE"));
+    await frames.return();
+  });
+
   await t.test("a late foreground switch retires the old controls and receipt before the browser turn",async t=>{
     const grant=await result(webAdmin("/delegates/link","POST",{deviceIds:[device],controlScope:"phone",operator:true}),201);
     const w=new WebSocket(base.replace("http:","ws:")+"/v1/worker/socket",{headers:{

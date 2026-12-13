@@ -194,12 +194,14 @@ export class OwnerRelay extends DurableObject {
     await this.save(job);
   }
 
-  async attach(device, generation, exp, direct, phoneControl, operator, resumeDirect, persistent, editorTools, extendedSteps) {
+  async attach(device, generation, exp, direct, phoneControl, operator, resumeDirect, persistent, editorTools, extendedSteps, version) {
     check(this.one("SELECT id FROM devices WHERE id=? AND generation=?", device, generation), 403, "DEVICE_REVOKED");
     const previous = this.ctx.getWebSockets(device);
     const [client, server] = Object.values(new WebSocketPair());
     this.ctx.acceptWebSocket(server, [device]);
-    server.serializeAttachment({device,generation,exp,direct,extendedSteps:direct && extendedSteps,phoneControl:direct && phoneControl,operator:direct && phoneControl && operator,
+    // Diagnostic only. The version belongs to this connection, never to a pairing or a permission.
+    const workerVersion=/^\d{1,4}\.\d{1,4}\.\d{1,4}(?:-(?:beta|alpha|rc)\.\d{1,4})?$/.test(version||"")?version:null;
+    server.serializeAttachment({device,generation,exp,direct,workerVersion,extendedSteps:direct && extendedSteps,phoneControl:direct && phoneControl,operator:direct && phoneControl && operator,
       resumeDirect:direct && resumeDirect,persistentDirect:direct && phoneControl && operator && resumeDirect && persistent,editorTools,lastActive:Date.now()});
     for (const old of previous) old.close(4001, "session replaced");
     const now=Date.now();
@@ -226,15 +228,18 @@ export class OwnerRelay extends DurableObject {
     return new Response(null, { status: 101, webSocket: client });
   }
 
+  directConnection(deviceId,now,previousActivity) {
+    const ws=this.socket(deviceId), peer=ws?.deserializeAttachment(), last=peer?.lastActive || previousActivity;
+    const connection=!ws?"offline":last && now-last>=60000?"hibernating":"online";
+    return {connection,...(peer?.workerVersion?{worker_version:peer.workerVersion}:{})};
+  }
+
   async directSession(route,data,now,delegate=null,scoped=null) {
     const allowed=delegate ? JSON.parse(delegate.devices) : scoped ? [scoped] : null;
     if(route.operation==="devices") {
       const rows=allowed ? allowed.map(key=>this.one("SELECT id,name,last_active FROM devices WHERE id=?",key)).filter(Boolean) :
         this.sql.exec("SELECT id,name,last_active FROM devices ORDER BY id").toArray();
-      const devices=rows.map(d=>{
-        const ws=this.socket(d.id), last=ws?.deserializeAttachment()?.lastActive || d.last_active;
-        return {deviceId:d.id,displayName:d.name,connection:!ws?"offline":last && now-last>=60000?"hibernating":"online"};
-      });
+      const devices=rows.map(d=>({deviceId:d.id,displayName:d.name,...this.directConnection(d.id,now,d.last_active)}));
       return json({server_time:iso(now),devices,can_manage:!delegate && !scoped,directApp:delegate?.direct_app||null,
         controlScope:!delegate || delegate.phone_scope===1?"phone":"app"});
     }
@@ -273,9 +278,8 @@ export class OwnerRelay extends DurableObject {
     const job=this.expire(this.one("SELECT * FROM jobs WHERE id=?",route.id),now);
     check(owns(job) && isDirect(job) && job.directSession,404,"NOT_FOUND");
     if(route.operation==="read") {
-      const ws=this.socket(job.deviceId);
-      const last=ws?.deserializeAttachment()?.lastActive;
-      return json({...delegateView(job,now),device_connection:!ws?"offline":last && now-last>=60000?"hibernating":"online"});
+      const {connection,...metadata}=this.directConnection(job.deviceId,now);
+      return json({...delegateView(job,now),device_connection:connection,...metadata});
     }
     if(route.operation==="preview") return requestPreview(this,job,data,now);
     if(route.operation==="cancel") {fields(data,[]);return this.cancel(job,now);}
@@ -425,7 +429,7 @@ export class OwnerRelay extends DurableObject {
           return json({ ok: true });
         }
         if (path === "/v1/controller/mirror" || path === "/v1/worker/mirror") return await attachMirror(this,request,path === "/v1/worker/mirror" ? "worker" : "viewer");
-        if (path === "/v1/worker/socket") return await this.attach(request.headers.get("X-Device"), request.headers.get("X-Generation"), Number(request.headers.get("X-Expires")),request.headers.get("X-Pocket-Direct")==="1",request.headers.get("X-Pocket-Phone-Control")==="1",request.headers.get("X-Pocket-Operator")==="1",request.headers.get("X-Pocket-Resume")==="1",request.headers.get("X-Pocket-Persistent")==="1",request.headers.get("X-Pocket-Editor")==="1", request.headers.get("X-Pocket-Direct-Steps")==="50");
+        if (path === "/v1/worker/socket") return await this.attach(request.headers.get("X-Device"), request.headers.get("X-Generation"), Number(request.headers.get("X-Expires")),request.headers.get("X-Pocket-Direct")==="1",request.headers.get("X-Pocket-Phone-Control")==="1",request.headers.get("X-Pocket-Operator")==="1",request.headers.get("X-Pocket-Resume")==="1",request.headers.get("X-Pocket-Persistent")==="1",request.headers.get("X-Pocket-Editor")==="1", request.headers.get("X-Pocket-Direct-Steps")==="50",request.headers.get("X-Pocket-Version"));
         if (path === "/status") {
           const worker = request.headers.get("X-Device");
           const device = worker || scoped;
