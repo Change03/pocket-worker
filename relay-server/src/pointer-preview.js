@@ -36,6 +36,19 @@ export function receivePreview(relay, ws, device, packet, now) {
   const grant = job?.delegateId && relay.one("SELECT expires FROM delegates WHERE id=?",job.delegateId);
   const live = job?.state === "RUNNING" && job.directTurn?.turnId === pending.turnId &&
     turnAvailable(job.directTurn,now) && (!job.delegateId || grant && (grant.expires === null || grant.expires > now));
+  if (live && ["SECURE_WINDOW","SECURITY_WARNING"].includes(packet.blocked)) {
+    // Retire every control from this turn, including on other tabs and reloads.
+    const {turnId,expiresAt}=job.directTurn;
+    job.directTurn={turnId,expiresAt,inApp:true,captureBlocked:packet.blocked,controls:[],text:[]};
+    delete job.pointerReceipt;
+    const secure=packet.blocked==="SECURE_WINDOW";
+    job.summary=job.display_status=job.language==="ko"
+      ? (secure ? "보안 창이 화면 캡처를 차단했어요." : "화면을 가져올 수 없고 보안 경고 문구가 감지됐어요.")
+      : (secure ? "A protected window blocked the picture." : "Picture unavailable. The phone detected a security warning.");
+    relay.write(job);
+    pending.finish(json({code:"PREVIEW_PROTECTED",reason:packet.blocked},409));
+    return;
+  }
   const image = packet.jpeg;
   if (!live || typeof image !== "string" || image.length > 160000 || !image.startsWith("/9j/") ||
       !/^[A-Za-z0-9+/]+={0,2}$/.test(image) || image.length % 4 !== 0) {

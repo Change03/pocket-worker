@@ -8,7 +8,7 @@ import dev.pocketworker.agent.core.accessibility.buttonRisk
 import dev.pocketworker.agent.core.accessibility.ControlRisk
 import dev.pocketworker.agent.core.accessibility.verifiedRewardRow
 import dev.pocketworker.agent.core.accessibility.ordinaryNavigation
-import dev.pocketworker.agent.core.accessibility.canCheckCoupon
+import dev.pocketworker.agent.core.accessibility.canCheckRewardPrompt
 import dev.pocketworker.agent.core.accessibility.hidePopup
 import dev.pocketworker.agent.core.accessibility.offerWarning
 import org.junit.Assert.*
@@ -37,8 +37,27 @@ class OwnerConfirmationTest {
             assertFalse(text,verifiedRewardRow(text,listOf("확인"),true,true))
         }
         assertFalse(verifiedRewardRow("쿠폰 15원",listOf("확인"),false,true))
-        assertFalse(canCheckCoupon("신청"))
-        assertTrue(hidePopup("다시 보지 않기 체크박스"))
+        assertFalse(canCheckRewardPrompt("신청"))
+        assertTrue(canCheckRewardPrompt("확인하기"))
+    }
+
+    @Test fun coinBadgeAndActionMustAgreeInTheSameBenefitRow() {
+        for (action in listOf("혜택보기","보러가기","클릭","확인하기")) {
+            val row = "[~54%]올해 마지막 먹기 / $action"
+            assertTrue(row, verifiedRewardRow(row,listOf("코인 15원",action),true,action=="확인하기"))
+            assertTrue(verifiedRewardRow("코인 15 원\n$row",listOf(action),true))
+        }
+        val notice = "알림받기 추가 혜택 / 확인하기"
+        assertTrue(verifiedRewardRow(notice,listOf("코인 15원","확인하기"),true,true))
+        assertTrue(verifiedRewardRow("코인 15원",listOf("알림받기 추가 혜택","확인하기"),true,true))
+        for (bad in listOf("결제","알림받기","약관 동의","신청","가입","구독","보험","코인 25원","구매")) {
+            assertFalse(bad,verifiedRewardRow(notice,listOf("코인 15원",bad),true,true))
+        }
+        assertFalse(verifiedRewardRow(notice,emptyList(),true,true))
+        assertFalse(verifiedRewardRow("알림받기 15원 확인하기",emptyList(),true,true))
+        assertFalse(verifiedRewardRow("상품 30 혜택보기",listOf("코인 15원"),true))
+        assertFalse(verifiedRewardRow(notice,listOf("코인 15원"),false,true))
+        assertFalse(verifiedRewardRow("확인",listOf("코인 15원"),true,true))
     }
 
     @Test fun payBrandCannotClearAnOrdinaryPaymentButton() {
@@ -86,6 +105,7 @@ class OwnerConfirmationTest {
     }
 
     @Test fun navigationRequiresAnExactNameOrIdAndTabsBelongAtTheBottom() {
+        assertTrue(hidePopup("다시 보지 않기 체크박스"))
         for (label in listOf("닫기","X","×","팝업 닫기 버튼","Close","취소","Cancel","오늘 하루 보지 않기",
             "다시 보지 않기","7일간 보지 않기","오늘은 그만 보기","Don't show again"))
             assertTrue(label,ordinaryNavigation(label,null,false))

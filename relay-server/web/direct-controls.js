@@ -3,6 +3,7 @@ const directTextLimit = 2000;
 export function directControls(send,serverNow,readPreview) {
   const panel=document.getElementById("direct"), controls=document.getElementById("screen-controls");
   let rendered=null, pendingBody=null, locked=false, clearPreview=()=>{}, nextPreviewAt=0;
+  let picturedJob=null;
   document.addEventListener("visibilitychange",()=>{if(document.hidden)clearPreview();});
   const text=(en,ko)=>document.documentElement.lang==="ko"?ko:en;
   function button(label,fn,container=controls) {
@@ -61,12 +62,26 @@ export function directControls(send,serverNow,readPreview) {
     if(job?.state==="DEVICE_LOCKED") hint+=" "+text("Wake and unlock the spare phone, then refresh its status.", "공기계 화면을 켜고 잠금을 해제한 뒤 상태를 새로고침하세요.");
     if (turn?.inspectBodyTurnId && job.display_status) hint=job.display_status;
     else if (job?.check_last_action) hint+=" "+text("Check the phone before repeating the last action. Its outcome is unknown.","직전 입력이나 클릭의 결과를 확인할 수 없어요. 다시 보내기 전에 공기계 화면을 확인하세요.");
-    document.getElementById("screen-state").textContent=hint;
-    const key=turn?turn.turnId+document.documentElement.lang:null;
+    const state=document.getElementById("screen-state");
+    if(turn?.captureBlocked) {
+      pendingBody=null;
+      state.setAttribute("role","alert");
+      hint=turn.captureBlocked==="SECURE_WINDOW"
+        ? text("Secure window · Android blocked screen capture.","보안 창 · Android에서 화면 캡처를 차단했어요.")
+        : text("Possible security popup · Picture unavailable and a security warning was detected.","보안 팝업 의심 · 화면을 가져올 수 없고 보안 경고 문구가 감지됐어요.");
+      hint+=" "+text("Check the spare phone, then select Read phone screen again.","공기계에서 확인한 뒤 ‘현재 화면 다시 읽기’를 누르세요.");
+    } else state.removeAttribute("role");
+    if(state.textContent!==hint)state.textContent=hint;
+    if(job?.commandId!==picturedJob || job?.state!=="RUNNING")picturedJob=null;
+    const key=turn?[job.commandId,turn.turnId,turn.captureBlocked,document.documentElement.lang].join(":"):null;
     if (rendered!==key) {
+      // Keep the scroll range while waiting for the phone to return a new turn.
+      controls.style.minHeight=(!turn && picturedJob) ? controls.getBoundingClientRect().height+"px" : "";
       clearPreview();clearPreview=()=>{};
       controls.replaceChildren();rendered=key;
-      if (turn) {
+      if(turn?.captureBlocked) {
+        button(text("Read phone screen again","현재 화면 다시 읽기"),()=>send(job.commandId,turn.turnId,{type:"REFRESH"}));
+      } else if (turn) {
         const act=action=>send(job.commandId,turn.turnId,action);
         if(turn.inApp) {
           const bodyInput=turn.bodyInput || turn.pointText;
@@ -74,23 +89,27 @@ export function directControls(send,serverNow,readPreview) {
           if(turn.pointer && readPreview) {
             const box=group(text("Tap the phone screen","화면에서 직접 누르기"));
             const hint=document.createElement("p"), img=document.createElement("img");
-            hint.setAttribute("role","status");box.append(hint);
+            hint.setAttribute("role","status");
             img.className="touch-preview";img.alt=text("Current app on the spare phone","공기계에 열린 앱 화면");
             const picture=document.createElement("div"), mark=document.createElement("span");
             picture.className="touch-picture";mark.className="touch-mark";mark.hidden=true;mark.setAttribute("aria-hidden","true");
-            let preview=null, url=null, fetching=false, generation=0;
+            const surface=document.createElement("div");
+            surface.className="touch-surface";
+            picture.hidden=picturedJob!==job.commandId;
+            let preview=null, url=null, fetching=false, generation=0, press=null;
             const instructions=()=>{hint.textContent=pickBody
               ? (preview ? text("Click the first line in the picture, then type the post body below.","그림에서 본문 첫 줄을 누른 뒤 아래에서 본문을 입력하세요.")
                 : text("Use Choose post body position on this page to click the line yourself.","이 페이지에서 ‘본문 위치 선택’을 열고 그림 속 첫 줄을 직접 누르세요."))
               : text("Click the spot you want to tap, including buttons missing from the list.","누를 위치를 그림에서 선택하세요. 목록에 없는 버튼도 누를 수 있어요.");};
             const reset=()=>{
-              generation++;preview=null;selectedPoint=null;mark.hidden=true;if(submitHere)submitHere.hidden=true;
+              generation++;press=null;preview=null;selectedPoint=null;mark.hidden=true;if(submitHere)submitHere.hidden=true;
               if(needsPoint && bodyHint)bodyHint.textContent=text("Choose the body line in the current picture.","현재 화면에서 본문을 넣을 줄을 선택하세요.");
               if(url)URL.revokeObjectURL(url);url=null;img.hidden=true;img.removeAttribute("src");
             };
             clearPreview=reset;
             const load=async()=>{
-              if(fetching||document.hidden)return;
+              if(fetching||document.hidden||locked||rendered!==key)return;
+              picturedJob=job.commandId;picture.hidden=false;
               reset();const current=generation;fetching=true;
               hint.textContent=text("Reading the current app picture…","현재 앱 화면을 가져오고 있어요.");
               try{
@@ -112,7 +131,11 @@ export function directControls(send,serverNow,readPreview) {
                 if(!valid() || response?.turnId!==turn.turnId)return;
                 const bytes=Uint8Array.from(atob(response.jpeg),c=>c.charCodeAt(0));
                 url=URL.createObjectURL(new Blob([bytes],{type:"image/jpeg"}));
-                preview=response.previewId;img.src=url;img.hidden=false;instructions();
+                img.src=url;
+                await img.decode();
+                if(!valid() || !img.naturalHeight || !img.naturalWidth)return;
+                surface.style.setProperty("--ratio",String(img.naturalWidth/img.naturalHeight));
+                preview=response.previewId;img.hidden=false;instructions();
               }catch(error){
                 if(current===generation) hint.textContent=error?.code==="DELEGATE_RATE_LIMIT" || error?.code==="DELEGATE_DAILY_REQUESTS" ? error.message :
                   error?.code==="PREVIEW_BUSY" ? text("Wait a moment, then open the picture again.","잠시 뒤 현재 공기계 화면 보기를 다시 누르세요.") :
@@ -123,12 +146,21 @@ export function directControls(send,serverNow,readPreview) {
             button(text("View current phone screen","현재 공기계 화면 보기"),load,box);
             if(bodyInput)button(text("Choose post body position","본문 위치 선택"),()=>{pickBody=true;needsPoint=true;instructions();if(!preview)load();},box);
             button(text("Tap an app control","화면 항목 누르기"),()=>{pickBody=false;needsPoint=Boolean(turn.pointText);selectedPoint=null;mark.hidden=true;if(submitHere)submitHere.hidden=true;instructions();if(!preview)load();},box);
-            img.hidden=true;img.draggable=false;picture.append(img,mark);box.append(picture);
+            img.hidden=true;img.draggable=false;
+            surface.append(img,mark);picture.append(surface);box.append(picture,hint);
             if(bodyInput){submitHere=button(text("Type body at selected position","선택한 위치에 본문 입력"),null,box);submitHere.hidden=true;}
+            // A press must start and end on the same decoded picture, outside the padding.
+            img.onpointerdown=e=>{
+              press=e.isPrimary && e.button===0 && preview && !locked
+                ? {preview,rect:img.getBoundingClientRect()} : null;
+            };
+            img.onpointercancel=()=>{press=null;};
             img.onclick=e=>{
-              if(!preview||document.hidden||locked||rendered!==key)return;
+              const start=press;press=null;
+              if(!preview||start?.preview!==preview||document.hidden||locked||rendered!==key)return;
               const rect=img.getBoundingClientRect();
-              if(!rect.width||!rect.height)return;
+              if(!rect.width || !rect.height || ["left","top","width","height"].some(k=>Math.abs(start.rect[k]-rect[k])>0.5) ||
+                  e.clientX<rect.left || e.clientX>=rect.right || e.clientY<rect.top || e.clientY>=rect.bottom)return;
               const unit=n=>Math.min(9999,Math.max(0,Math.floor(n*10000)));
               const point={previewId:preview,x:unit((e.clientX-rect.left)/rect.width),y:unit((e.clientY-rect.top)/rect.height)};
               if(pickBody && bodyInput){

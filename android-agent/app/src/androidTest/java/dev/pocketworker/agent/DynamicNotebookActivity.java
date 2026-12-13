@@ -263,7 +263,57 @@ public class DynamicNotebookActivity extends Activity {
         page.getViewTreeObserver().registerFrameCommitCallback(() -> status.setText(variant));
     }
 
+    private void showBadgeRow(String variant) {
+        page.removeAllViews();
+        FrameLayout feed = new FrameLayout(this);
+        feed.setBackgroundColor(0xffffffff);
+        feed.setAccessibilityPaneTitle("N Pay 혜택");
+        page.addView(feed,new FrameLayout.LayoutParams(-1,-1));
+        status = label("Rendering");
+        feed.addView(status);
+        boolean discount = variant.equals("ocr-badge-percent");
+        int width = page.getWidth(), height = width*(discount?211:208)/1080;
+        int y = width*(discount?558:822)/1080;
+        FrameLayout group = new FrameLayout(this);
+        group.setImportantForAccessibility(android.view.View.IMPORTANT_FOR_ACCESSIBILITY_YES);
+        FrameLayout.LayoutParams placement = new FrameLayout.LayoutParams(-1,height);
+        placement.topMargin=y;
+        feed.addView(group,placement);
+        String heading = discount ? "[~54%]올해 마지막 먹기" : "알림받기 추가 혜택";
+        TextView title = label(heading);
+        title.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,32);
+        title.setTextColor(0xff222222);
+        group.addView(title,new FrameLayout.LayoutParams(width*2/3,height/2));
+        if (variant.equals("ocr-badge-consent")) title.setText("약관 동의");
+        android.view.View badge = new android.view.View(this);
+        badge.setContentDescription(variant.equals("ocr-badge-high")?"코인 150원":"코인 15원");
+        badge.setOnClickListener(v -> status.setText("Wrong badge"));
+        if (variant.equals("ocr-badge-adjacent")) {
+            FrameLayout.LayoutParams next = new FrameLayout.LayoutParams(170,height/2);
+            next.topMargin=y+height+30;
+            feed.addView(badge,next);
+        } else if (!discount) group.addView(badge,new FrameLayout.LayoutParams(170,height/2,android.view.Gravity.BOTTOM));
+        rewardTile = new android.view.View(this) {
+            @Override protected void onDraw(android.graphics.Canvas canvas) {
+                android.graphics.Paint ink = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+                ink.setTextSize(34);
+                ink.setColor(0xff171717);
+                canvas.drawText(discount?"혜택보기":"확인하기",getWidth()-160,getHeight()/2f+12,ink);
+            }
+        };
+        rewardTile.setId(android.R.id.button1);
+        rewardTile.setContentDescription(discount?"코인 15원":"확인하기");
+        rewardTile.setOnClickListener(v -> status.setText("Badge touches " + ++clicks));
+        group.addView(rewardTile,new FrameLayout.LayoutParams(discount?-1:185,discount?-1:85,
+            android.view.Gravity.END | android.view.Gravity.CENTER_VERTICAL));
+        page.getViewTreeObserver().registerFrameCommitCallback(() -> status.setText(variant));
+    }
+
     private void showRewardArtwork(String variant) {
+        if (variant.startsWith("ocr-badge-")) {
+            showBadgeRow(variant);
+            return;
+        }
         if (variant.startsWith("ocr-notice-")) {
             showNotice(variant);
             return;
@@ -372,6 +422,11 @@ public class DynamicNotebookActivity extends Activity {
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         String change = intent.getStringExtra("change");
+        if ("security-popup".equals(change)) {
+            getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
+            status.setText("디버깅 모드가 감지되었습니다");
+            return;
+        }
         if ("web-body".equals(change) || "delayed-web-body".equals(change) || "opaque-body".equals(change) || "native-body".equals(change) || "refuse-body".equals(change)) showRichEditor(change);
         if ("generic-body".equals(change)) {
             showRichEditor("unlisted-two-paragraphs");

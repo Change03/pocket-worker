@@ -803,6 +803,56 @@ test("local Wrangler relay", { timeout: 150000 }, async t => {
     await take("ACK");await frames.return();
   });
 
+  await t.test("a protected preview retires its controls until the phone reports a fresh turn",async t=>{
+    const w=new WebSocket(base.replace("http:","ws:")+"/v1/worker/socket",{headers:{
+      Authorization:"Bearer "+peer.access_token,"X-Pocket-Direct":"1","X-Pocket-Phone-Control":"1","X-Pocket-Operator":"1"}});
+    const frames=on(w,"message",{signal:AbortSignal.timeout(20000)});
+    t.after(()=>w.terminate());await once(w,"open");
+    const take=async type=>{const value=JSON.parse((await frames.next()).value[0]);assert.equal(value.type,type);return value;};
+    for(const reason of ["SECURE_WINDOW","SECURITY_WARNING"]){
+      const grant=await result(webAdmin("/delegates/link","POST",{deviceIds:[device],controlScope:"phone",operator:true}),201);
+      const job=await result(req("/v1/direct-sessions",grant.token,{deviceId:device,requestId:randomUUID(),language:"en"}),201);
+      const path="/v1/direct-sessions/"+job.commandId;
+      assert.equal((await take("COMMAND")).commandId,job.commandId);
+      for(const seq of [1,2]){
+        const turnId=randomUUID();
+        w.send(JSON.stringify({type:"REPORT",commandId:job.commandId,seq,step:seq,state:"RUNNING",summary:"Benefits",
+          directTurn:{turnId,currentApp:"Benefits",inApp:true,pointer:true,controls:[{id:"r.3",kind:"tap",label:"Offer"}],text:["Card"]}}));
+        await take("ACK");
+        const request=req(path+"/preview",grant.token,{turnId});
+        const frame=await take("PREVIEW_REQUEST");
+        const act=action=>req(path+"/actions",grant.token,{turnId,action});
+        const click={type:"CLICK",nodeId:"r.3"};
+        if(seq===1)assert.equal((await result(act(click),409)).code,"PREVIEW_BUSY");
+        w.send(JSON.stringify({type:"POINTER_FRAME",commandId:job.commandId,turnId,requestId:frame.requestId,...(seq===1?{blocked:reason}:{})}));
+        const response=await result(request,409);
+        const active=await result(req(path,grant.token));
+        assert.equal(active.state,"RUNNING");
+        if(seq===2){
+          assert.equal(response.code,"PREVIEW_UNAVAILABLE");
+          assert.equal(active.directTurn.controls[0].label,"Offer");
+          assert.ok(!active.directTurn.captureBlocked);
+          break;
+        }
+        assert.deepEqual(response,{code:"PREVIEW_PROTECTED",reason});
+        assert.equal(active.directTurn.captureBlocked,reason);
+        assert.deepEqual(active.directTurn.controls,[]);
+        assert.deepEqual(active.directTurn.text,[]);
+        assert.ok(!active.directTurn.pointer);
+        for(const action of [click,{type:"BACK"},{type:"POINTER_TAP",previewId:frame.requestId,x:10,y:10}]){
+          assert.equal((await result(act(action),409)).code,"PREVIEW_PROTECTED");
+        }
+        await result(act({type:"REFRESH"}),202);
+        assert.deepEqual((await take("DIRECT_ACTION")).action,{type:"REFRESH"});
+      }
+      await result(webAdmin("/delegates/"+grant.id,"DELETE"));
+      assert.equal((await take("CANCEL")).commandId,job.commandId);
+      w.send(JSON.stringify({type:"REPORT",commandId:job.commandId,seq:3,step:2,state:"CANCELLED",summary:"Stopped"}));
+      await take("ACK");
+    }
+    await frames.return();
+  });
+
   await t.test("a private Pickle link survives repeat copies and time, and stops on disconnect or unpairing",async t=>{
     const pair=await result(req("/device/pairings",null,{name:"Link fixture"}),201);
     await result(req("/controller/pairings/claim",token,{ticket:pair.ticket}));

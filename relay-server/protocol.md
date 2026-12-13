@@ -104,6 +104,10 @@ In beta 32 a rejected preview amount, a failed live amount check or an expired p
 
 From beta 33, `GET /v1/direct-sessions/{commandId}` includes `action_turn_id` after an action is accepted. It identifies the last submitted turn. While `action_pending` is true, the current status says the phone is checking the action. A previous rejection remains in history. HTTP 202 acknowledges receipt only. Wait for the phone report and a new `directTurn` before sending another action. A repeated submission of the same action for the last turn returns the original receipt without sending a second touch. A submitted preview cannot be reused in a new turn.
 
+From beta 34, a failed capture can return a `POINTER_FRAME` with `blocked` set to `SECURE_WINDOW` (protected capture) or `SECURITY_WARNING` (failed capture with a warning detected on the phone). This frame omits the image and warning text. An unrelated capture failure still returns `PREVIEW_UNAVAILABLE`.
+
+For a matching request the relay returns HTTP 409 with `{"code":"PREVIEW_PROTECTED","reason":"SECURE_WINDOW"}` or the corresponding warning reason. It clears the picture receipt, replaces the current controls and text with empty arrays, and sets `directTurn.captureBlocked` to the reason. Keep the session in `RUNNING`. Only `REFRESH` and `DONE` actions are accepted for that turn. The session can also be stopped. While a picture request is in flight, attempts to operate the phone receive `PREVIEW_BUSY`. A new picture invalidates previous positions. Map taps to the decoded image, ignoring any surrounding padding.
+
 When `supportsBodyInspection` is offered, the worker can report `inspectBodyTurnId` for the preceding in-flight body submission if Android could not confirm the insertion. The relay sets `check_last_action` and offers a new screen in the same session. The controller clears the submitted text. This turn cannot also carry `retryBodyTurnId`.
 
 ### Direct session reconnection

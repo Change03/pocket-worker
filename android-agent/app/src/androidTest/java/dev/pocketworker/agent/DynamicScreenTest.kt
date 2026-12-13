@@ -1376,13 +1376,72 @@ class DynamicScreenTest {
         val choice = JSONObject().put("type","POINTER_TAP").put("previewId",token)
             .put("x",(target.centerX()-area.left)*9999/(area.width()-1))
             .put("y",(target.centerY()-area.top)*9999/(area.height()-1))
-        if (variant == "ocr-notice-icon") {
+        if (variant == "ocr-badge-percent") {
+            choice.put("x",(target.right-84-area.left)*9999/(area.width()-1))
+        } else if (variant == "ocr-notice-icon") {
             choice.put("x",(target.right-81-area.left)*9999/(area.width()-1))
         } else if (variant == "ocr-icon-wide") {
             choice.put("x",(target.right-60-area.left)*9999/(area.width()-1))
                 .put("y",(target.bottom-44-area.top)*9999/(area.height()-1))
         }
         return view to service.resolvePointer(view, choice)
+    }
+
+    @Test fun percentAndNotificationRowsUseTheirOwnCoinBadge() = fixture { service,show ->
+        service.selectPhoneApps(job,operator=true)
+        for ((index,variant) in listOf("ocr-badge-percent","ocr-badge-info").withIndex()) {
+            val (view,action) = rewardPicture(service,show,variant)
+            try { service.perform(action,view) }
+            catch (e: PointerBlocked) { throw AssertionError("$variant ${e.detail}",e) }
+            awaitScreen(service,variant) { it.toString().contains("Badge touches ${index+1}") }
+        }
+        for (variant in listOf("ocr-badge-adjacent","ocr-badge-high","ocr-badge-consent")) {
+            val (view,action) = rewardPicture(service,show,variant)
+            val held = runCatching { service.perform(action,view) }.exceptionOrNull()
+            assertTrue("$variant $held",held is PointerBlocked && held.stopSession == (variant=="ocr-badge-consent"))
+            assertTrue(service.observe().body.toString().contains(variant))
+        }
+    }
+
+    @Test fun protectedPictureSignalsNeverContainAnImageOrWarningText() = fixture { service,show ->
+        assumeTrue(android.os.Build.VERSION.SDK_INT >= 34)
+        show("security-popup")
+        service.selectPhoneApps(job,operator=true)
+        val view = awaitScreen(service,"warning") { it.toString().contains("디버깅 모드") }
+        assertTrue(view.hasCaptureWarning())
+        service.settle()
+        for (reason in listOf("SECURE_WINDOW","SECURITY_WARNING")) {
+            val commandId=UUID.randomUUID().toString()
+            val source = if (reason=="SECURE_WINDOW") service else object : AgentDevice by service {
+                override suspend fun preview(o: Observation,token: String): String? = null
+            }
+            val command=JSONObject().put("type","COMMAND").put("commandId",commandId).put("goal","Check capture")
+                .put("controlScope","phone").put("operator",true).put("directSession",true).put("supportsPointer",true)
+                .put("deadline",Instant.now().plusSeconds(50).toString())
+            var blocked = false
+            lateinit var engine: AgentEngine
+            engine=AgentEngine(SecureStore(test.targetContext),command,{ raw ->
+                val frame=JSONObject(raw)
+                if (frame.getString("type")=="POINTER_FRAME") {
+                    assertFalse(frame.has("jpeg"))
+                    assertFalse(raw.contains("디버깅"))
+                    assertEquals(reason,frame.optString("blocked"))
+                    blocked=true
+                    engine.receive(JSONObject().put("type","DIRECT_ACTION").put("turnId",frame.getString("turnId"))
+                        .put("action",JSONObject().put("type","DONE").put("result","checked")))
+                } else {
+                    engine.receive(JSONObject().put("type","ACK").put("seq",frame.getInt("seq")))
+                    frame.optJSONObject("directTurn")?.let { turn ->
+                        assertTrue(turn.getBoolean("pointer"))
+                        engine.receive(JSONObject().put("type","PREVIEW_REQUEST").put("turnId",turn.getString("turnId"))
+                            .put("commandId",commandId).put("requestId",UUID.randomUUID().toString()))
+                    }
+                }
+                true
+            },{}, { source })
+            withTimeout(25_000) { engine.run() }
+            assertTrue("Missing protected frame for $reason",blocked)
+        }
     }
 
     @Test fun fullWidthNotificationActionsAreIndependentOfAmounts() = fixture { service,show ->

@@ -12,16 +12,16 @@ Control apps on a spare Android phone from a browser on your iPhone, Android pho
 
 ## Download Pocket Worker for your spare Android
 
-The current Android release is **0.1.0-beta.33**.
+The current Android release is **0.1.0-beta.34**.
 
 | Which APK should I install? | Download |
 | --- | --- |
-| Follow the phone language. Korean phones open in Korean and English phones open in English. | [Standard APK](https://github.com/Change03/pocket-worker/releases/download/v0.1.0-beta.33/pocket-worker-v0.1.0-beta.33.apk) |
-| Open in English on the first launch, even on a Korean phone. | [English APK](https://github.com/Change03/pocket-worker/releases/download/v0.1.0-beta.33/pocket-worker-v0.1.0-beta.33-en.apk) |
+| Follow the phone language. Korean phones open in Korean and English phones open in English. | [Standard APK](https://github.com/Change03/pocket-worker/releases/download/v0.1.0-beta.34/pocket-worker-v0.1.0-beta.34.apk) |
+| Open in English on the first launch, even on a Korean phone. | [English APK](https://github.com/Change03/pocket-worker/releases/download/v0.1.0-beta.34/pocket-worker-v0.1.0-beta.34-en.apk) |
 
 Choose one file. Both contain the same controls and both languages. If Pocket Worker is already paired, tap **Update**, open it once and use your existing agent link. When updating an English installation, the English APK remembers a later choice of Korean or System.
 
-The APKs are available to everyone on GitHub Releases. Open the release in your spare phone’s browser, expand **Assets** and tap the `.apk` you chose. The `-en.apk` file is the English edition. The release also includes `SHA256SUMS.txt` with a separate checksum for each APK. [Release files and checksums](https://github.com/Change03/pocket-worker/releases/tag/v0.1.0-beta.33)
+The APKs are available to everyone on GitHub Releases. Open the release in your spare phone’s browser, expand **Assets** and tap the `.apk` you chose. The `-en.apk` file is the English edition. The release also includes `SHA256SUMS.txt` with a separate checksum for each APK. [Release files and checksums](https://github.com/Change03/pocket-worker/releases/tag/v0.1.0-beta.34)
 
 [APK download or installation blocked](#install-help) · [Accessibility access denied](#access-help) · [Change the app language](#app-language) · [Connect a browser agent](#browser-agents) · [Send a long post](#long-post)
 
@@ -118,11 +118,17 @@ On the spare Android phone, open **Pocket Worker → Settings → Owner confirma
 - **Off.** Connected agents can respond to ordinary prompts and submit forms on your behalf. This choice persists across restarts. Turn it back on at any time.
 - **Always handled on the phone.** Complete sign-in, payments, transfers, spending points and permission changes yourself. A reward offer that requires a purchase or sign-in still stops. If the target changes or the phone cannot verify the screen, read the screen again.
 
+#### If the phone picture changes or disappears
+
+- **View current phone screen** keeps the same space while loading. Wait for the new picture, then choose a point inside it. Blank margins ignore taps. If the phone rotates, choose the position again.
+- **Secure window** means capture was blocked. **Possible security popup** means capture failed and Pocket Worker detected a warning such as a debugging alert. Previous controls disappear. Check the spare phone, then select **Read phone screen again**. An ordinary capture error has a separate message.
+
 #### Free rewards on Android 13 and later
 
 If a button is missing or only the amount appears, select **View current phone screen** and tap the reward card. Keep owner confirmation on. For example, a label such as `N 클릭 15원 혜택보기` identifies a click reward. When accessibility information is insufficient, the phone can read the selected area using Korean optical character recognition (OCR).
 
 - Select the green **클릭** button in the row marked **클릭하고 15원 받기**. The phone checks both lines of a grouped row and its accessibility labels. It requires a single consistent **1–100 won** reward. A price alone, conflicting amounts, spending, transfers and sign-up offers do not qualify.
+- A **코인 15원** badge can match **혜택보기**, **확인하기**, **클릭** or **보러가기** in the same row. An ad percentage such as **54%** does not count as a second price. **알림받기 추가 혜택** can be an informational heading. Requests to enable notifications or accept terms remain protected.
 - On a benefits screen, the phone can match **쿠폰** (coupon), **코인** (coin) or **보러가기** (view offer) with a single 1–100 won amount on the same card. Purchase, insurance and sign-up offers are excluded. When the artwork changes, the phone can read the card once more and checks the new picture before tapping.
 - The phone distinguishes **구매하면 … 혜택보기** (view offer details) from a purchase button on a benefits list. A purchase condition does not establish a free reward. If **쿠폰 15원** appears as a generic confirmation, tap the card in the preview. The phone checks the selected card and excludes adjacent amounts.
 - Aim at the center of the popup’s X or choose **닫기** (close), **취소** (cancel) or **다시 보지 않기** (do not show again). Recognized dismissal controls do not require a reward amount. The last option changes which popups you will see later.

@@ -17,6 +17,21 @@ import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import kotlin.math.abs
 
+private val captureWarning = Regex(
+    """디버깅\s*(?:모드|감지|설정|사용|활성)|개발자\s*(?:모드|옵션).{0,24}(?:감지|해제|종료|켜져|활성)|보안\s*(?:경고|알림|정책|위험)|(?:캡처|캡쳐|화면\s*녹화).{0,18}(?:차단|금지|제한|불가|할 수 없)|(?:usb\s+)?debugging\s+(?:mode|detected|is enabled)|security\s+(?:warning|alert|policy)|(?:screen\s*shot|screen\s*capture).{0,20}(?:blocked|disabled|restricted|not allowed)""",
+    RegexOption.IGNORE_CASE
+)
+
+internal fun Observation.hasCaptureWarning(): Boolean {
+    if (panes.any(captureWarning::containsMatchIn)) return true
+    val items = body.optJSONArray("nodes") ?: return false
+    return (0 until items.length()).any { i ->
+        val node = items.getJSONObject(i)
+        !node.optBoolean("editable") && (captureWarning.containsMatchIn(node.optString("text")) ||
+            captureWarning.containsMatchIn(node.optString("description")))
+    }
+}
+
 internal data class PreviewControl(val id: String, val identity: ControlIdentity, val label: String?, val bounds: Rect, val row: List<String>?)
 internal data class AppPreview(val token: String, val turn: String, val pkg: String, val window: Int,
     val area: Rect, val windowBounds: Rect, val rotation: Int, val panes: List<String>, val jpeg: String,

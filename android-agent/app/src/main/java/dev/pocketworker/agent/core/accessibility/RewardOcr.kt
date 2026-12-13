@@ -59,7 +59,7 @@ internal class RewardRow(
 
     private class Reading(val text: String, val dismissals: List<Pair<Rect,String>>)
 
-    suspend fun evidence(point: Point, benefits: Boolean, couponOnly: Boolean): String? = withContext(Dispatchers.Default) {
+    suspend fun evidence(point: Point, benefits: Boolean, prompt: Boolean): String? = withContext(Dispatchers.Default) {
         val reading = withTimeoutOrNull(6_000) { recognize() } ?: return@withContext null
         val text = reading.text.replace(Regex("""[\s\p{Z}\u200B]+"""), "")
         val dismiss = reading.dismissals.singleOrNull { (box, label) ->
@@ -69,7 +69,7 @@ internal class RewardRow(
             hit.contains(point.x - area.left, point.y - area.top)
         }
         if (dismiss != null) return@withContext "dismiss/" + dismiss.second
-        if (verifiedRewardRow(reading.text, labels, benefits, couponOnly)) "reward/" + text else null
+        if (verifiedRewardRow(reading.text, labels, benefits, prompt)) "reward/" + text else null
     }
 
     private suspend fun recognize(): Reading? {

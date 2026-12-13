@@ -21,7 +21,7 @@ private data class TapAnchor(val role: String, val resource: String?, val label:
 private class TapGuard(
     val bounds: Rect, val role: String, val risk: ControlRisk, val path: String,
     val row: Rect? = null, val source: Rect = bounds, val container: Boolean = false,
-    val checkCoupon: Boolean = false, val offerWarning: Boolean = false
+    val rewardPrompt: Boolean = false, val offerWarning: Boolean = false
 ) {
     val childButtons = mutableListOf<Rect>()
     fun inheritedAt(point: Point) = container || !source.contains(point.x, point.y) ||
@@ -73,7 +73,7 @@ internal class PointerLayout private constructor(
                 val startsButton = (node.isClickable || node.isCheckable) && !node.isScrollable
                 val button = if (startsButton) bounds else parentButton
                 val row = if (!node.isScrollable && isRow(bounds) && bounds.width() >= window.width() / 5 &&
-                    node.childCount > 0 && !startsButton) bounds else parentRow
+                    node.childCount > 0 && (!startsButton || bounds.width() >= window.width()*3/5)) bounds else parentRow
                 val reward = if (startsButton) {
                     node.text?.toString()?.let(::isRewardAction) == true ||
                         node.contentDescription?.toString()?.let(::isRewardAction) == true ||
@@ -104,11 +104,11 @@ internal class PointerLayout private constructor(
                     }
                     if (risk != null) {
                         val area = if (risk == ControlRisk.READOUT) bounds else button ?: bounds
-                        val checkCoupon = risk == ControlRisk.PROMPT && canCheckCoupon(name) &&
+                        val rewardPrompt = risk == ControlRisk.PROMPT && canCheckRewardPrompt(name) &&
                             !node.isCheckable && !node.isInputField() && node.isEnabled
                         val offer = risk == ControlRisk.PROTECTED && !node.isPassword && !node.isInputField() &&
                             !protectedResource(resource.orEmpty()) && offerWarning(name.orEmpty())
-                        blocked.add(TapGuard(area,role,risk,path,row,bounds,!interactive && node.childCount > 0,checkCoupon,offer))
+                        blocked.add(TapGuard(area,role,risk,path,row,bounds,!interactive && node.childCount > 0,rewardPrompt,offer))
                     } else if (startsButton && !ordinary && !reward && label == null && !node.isInputField() && !node.isCheckable &&
                         isRow(bounds) && bounds.width() >= window.width() / 5 && bounds.width() >= bounds.height() &&
                         view.clickControl(path) == null) {
@@ -139,12 +139,17 @@ internal class PointerLayout private constructor(
                 val target = guard.bounds
                 val popup = benefits && guard.risk == ControlRisk.PROTECTED &&
                     (guard.container || guard.source != target || guard.childButtons.isNotEmpty())
-                val prompt = benefits && guard.checkCoupon
+                val prompt = benefits && guard.rewardPrompt
                 if (guard.risk != ControlRisk.AMOUNT && !popup && !prompt || !isRow(target) || target in crops) continue
                 val row = guard.row?.takeIf { it.contains(target) && it.height() <= target.height() * 3 }
                 val band = Rect(window.left, row?.top ?: target.top, window.right, row?.bottom ?: target.bottom)
-                val sibling = anchors.any { it.interactive && Rect.intersects(row ?: band, it.bounds) &&
-                    !it.bounds.contains(target) && !target.contains(it.bounds) }
+                val region = row ?: band
+                val sibling = anchors.any {
+                    val badge = benefits && region.contains(it.bounds) && it.bounds.right <= target.left &&
+                        it.bounds.width() <= window.width()/3 && isCoinBadge(it.label)
+                    it.interactive && !badge && Rect.intersects(region, it.bounds) &&
+                        !it.bounds.contains(target) && !target.contains(it.bounds)
+                }
                 val area = when {
                     sibling -> target
                     row != null -> row
@@ -152,7 +157,7 @@ internal class PointerLayout private constructor(
                     else -> band
                 }
                 if (blocked.any { it !== guard && it.risk != ControlRisk.AMOUNT &&
-                    !(it.checkCoupon && it.bounds == target) && Rect.intersects(area, it.bounds) }) continue
+                    !(it.rewardPrompt && it.bounds == target) && Rect.intersects(area, it.bounds) }) continue
                 val hints = captions.filter { (box, _) -> area.contains(box.centerX(), box.centerY()) &&
                     box.height() <= area.height() }.map { it.second }.distinct()
                 capture.crop(area, hints)?.let { crops[target] = it }
@@ -193,9 +198,10 @@ internal class PointerLayout private constructor(
         val row = crops[guard.bounds]
         if (row != null) {
             if (closeIcon(row, guard, point)) return VerifiedTap(guard.bounds,guard.risk,row,"close")
-            if (guard.risk == ControlRisk.AMOUNT || benefits && guard.checkCoupon)
-                row.evidence(point,benefits,guard.checkCoupon)?.let {
-                return VerifiedTap(guard.bounds,guard.risk,row,it)
+            if (guard.risk == ControlRisk.AMOUNT || benefits && guard.rewardPrompt) {
+                row.evidence(point,benefits,guard.rewardPrompt)?.let {
+                    return VerifiedTap(guard.bounds,guard.risk,row,it)
+                }
             }
         }
         throw blockedAt(guard,point,live=false,ocr=row!=null && guard.risk==ControlRisk.AMOUNT)
@@ -211,7 +217,7 @@ internal class PointerLayout private constructor(
                 if (verified.evidence == "close") {
                     if (closeIcon(current,guard,point)) return null
                 } else if (verified.row.unchanged(current)) return null
-                else if (allowReread && current.evidence(point,benefits,guard.checkCoupon) == verified.evidence) {
+                else if (allowReread && current.evidence(point,benefits,guard.rewardPrompt) == verified.evidence) {
                     return VerifiedTap(guard.bounds,guard.risk,current,verified.evidence)
                 }
             }

@@ -51,7 +51,7 @@ async function api(path,body,renew=true){
     }
     const key=code==="DIRECT_GRANT_REQUIRED"?"scoped":code==="DEVICE_BUSY" || code==="DELEGATE_BUSY"?"busy":code==="DEVICE_OFFLINE" || code==="DIRECT_WORKER_UNAVAILABLE"?"offline":
       code.startsWith("UPDATE_WORKER")?"update":code==="DELEGATE_DAILY_REQUESTS"?"dailyRate":r.status===429?"rate":"network";
-    throw Object.assign(Error(t(key)),{code});
+    throw Object.assign(Error(t(key)),{code,reason:data.reason});
   }
   return data;
 }
@@ -109,7 +109,7 @@ const renderControls=directControls((jobId,turnId,action)=>run(async()=>{
   catch(e){
     if(job?.commandId!==jobId)throw e;
     job.display_status=t("unconfirmed");
-    if(!["REFRESH_DIRECT_SCREEN","TURN_ALREADY_USED","CONTROL_NOT_OFFERED","DIRECT_WORKER_UNAVAILABLE","DIRECT_DELIVERY_INTERRUPTED"].includes(e.code))throw e;
+    if(!["REFRESH_DIRECT_SCREEN","PREVIEW_PROTECTED","PREVIEW_BUSY","TURN_ALREADY_USED","CONTROL_NOT_OFFERED","DIRECT_WORKER_UNAVAILABLE","DIRECT_DELIVERY_INTERRUPTED"].includes(e.code))throw e;
     await readJob();
     if(action.previewId && job.directTurn?.pointer && !job.check_last_action)note(t("newPicture"));
     return;
@@ -118,6 +118,12 @@ const renderControls=directControls((jobId,turnId,action)=>run(async()=>{
 }),now,async(jobId,turnId)=>{
   try{return await api(base+"/"+jobId+"/preview",{turnId});}
   catch(e){
+    if(e.code==="PREVIEW_PROTECTED" && job?.commandId===jobId && job.directTurn?.turnId===turnId){
+      const {expiresAt}=job.directTurn;
+      job.directTurn={turnId,expiresAt,inApp:true,captureBlocked:e.reason,controls:[],text:[]};
+      job.display_status="";
+      draw();
+    }
     if(job?.commandId===jobId && ["REFRESH_DIRECT_SCREEN","PREVIEW_UNAVAILABLE","DIRECT_WORKER_UNAVAILABLE"].includes(e.code)){
       await readJob();draw();
     }
@@ -149,11 +155,13 @@ function draw(){
   el("job-id").textContent=job?.commandId||"—";el("job-state").textContent=job?.state==="CANCELLED"?"CANCELED":job?.state||"IDLE";
   const budget=job && !job.persistentDirect ? " / "+(job.stepLimit||20) : "";
   el("progress").textContent=(job?.step||0)+budget+" · "+Math.floor((job?.elapsed_ms||0)/1000)+"s";
-  el("action").textContent=job?.action_pending?t("processing"):job?.display_status||"—";el("result").textContent=job?.result||(job && terminal.has(job.state)?job.display_status:"")||"—";
+  renderControls(job,app,busy,phone);
+  el("action").textContent=job?.directTurn?.captureBlocked?el("screen-state").textContent:
+    job?.action_pending?t("processing"):job?.display_status||"—";
+  el("result").textContent=job?.result||(job && terminal.has(job.state)?job.display_status:"")||"—";
   el("history").replaceChildren(...(job?.history||[]).map(h=>{const item=document.createElement("li");item.textContent=h.step+" · "+h.display_status;return item;}));
   el("start").hidden=!connected || !selected || !job || !!active() || closing;el("start").disabled=busy || selectedDevice()?.connection==="offline";
   el("refresh").disabled=busy || !connected;el("cancel").disabled=busy || !active() || job?.state==="CANCEL_REQUESTED";
-  renderControls(job,app,busy,phone);
 }
 let canManage=false;
 async function connect(){

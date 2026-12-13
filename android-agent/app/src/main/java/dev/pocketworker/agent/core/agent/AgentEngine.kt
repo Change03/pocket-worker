@@ -128,20 +128,40 @@ class AgentEngine(private val store: SecureStore, private val command: JSONObjec
             inspectBodyTurn = null
         }
         directRetryHint = null
+        var blockedPreview: String? = null
         report("RUNNING",status,directTurn=screen)
         val choice = waitFor("DIRECT_ACTION", until?.let { (it-android.os.SystemClock.elapsedRealtime()).coerceAtLeast(1) },
             screenCheck=if (persistentDirect) null else service::ensureDisplayReady, onPreview={ request ->
             if (pointer && request.optString("turnId")==view.id && request.optString("commandId")==id) {
                 val token = UUID.fromString(request.getString("requestId")).toString()
-                val jpeg = try { service.ensureDisplayReady(); service.preview(view,token) } catch (e:CancellationException) { throw e } catch (_:Exception) { null }
+                val jpeg = try {
+                    service.ensureDisplayReady()
+                    if (blockedPreview == null) service.preview(view,token) else null
+                } catch (e:CancellationException) { throw e }
+                catch (e: ManualAction) {
+                    if (e.resource == R.string.secure_window || e.resource == R.string.sensitive_screen)
+                        blockedPreview = "SECURE_WINDOW"
+                    null
+                } catch (_:Exception) { null }
+                if (jpeg == null && blockedPreview == null) {
+                    val warned = view.hasCaptureWarning() || try {
+                        service.observe().hasCaptureWarning()
+                    } catch (e: ManualAction) {
+                        e.resource == R.string.secure_window || e.resource == R.string.sensitive_screen
+                    } catch (e: CancellationException) { throw e } catch (_: Exception) { false }
+                    if (warned) blockedPreview = "SECURITY_WARNING"
+                }
                 guard()
-                send(packet("POINTER_FRAME").put("requestId",token).put("turnId",view.id).apply { if(jpeg!=null) put("jpeg",jpeg) }.toString())
+                send(packet("POINTER_FRAME").put("requestId",token).put("turnId",view.id).apply {
+                    if (jpeg!=null) put("jpeg",jpeg) else blockedPreview?.let { put("blocked",it) }
+                }.toString())
             }
         }) { it.optString("turnId")==view.id }
         guard()
         service.ensureDisplayReady()
         check(until == null || android.os.SystemClock.elapsedRealtime() < until) { t(R.string.wait_expired) }
         val raw = choice.getJSONObject("action")
+        if (blockedPreview != null && raw.optString("type") !in setOf("REFRESH","DONE")) throw ScreenChanged()
         pictureTap = raw.optString("type") == "POINTER_TAP"
         lastBodyTurn = view.id.takeIf { raw.optString("type") in setOf("TYPE_BODY","TYPE_AT_POINT") }
         if (raw.optString("type")=="ENTER") {

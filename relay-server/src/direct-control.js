@@ -72,6 +72,10 @@ export async function submitAction(relay,job,data,now) {
   }
   const turn=job.directTurn;
   check(job.state==="RUNNING" && turn?.turnId===turnId && turnAvailable(turn,Math.max(now,Date.now())),409,"REFRESH_DIRECT_SCREEN");
+  if (!["REFRESH","DONE"].includes(action.type)) {
+    check(!turn.captureBlocked,409,"PREVIEW_PROTECTED");
+    check(!relay.previews.has(job.deviceId),409,"PREVIEW_BUSY");
+  }
   const phone=job.controlScope==="phone";
   if(action.type==="OPEN_APP" || action.type==="HOME")check(phone,403,"PHONE_SCOPE_REQUIRED");
   if(action.type==="OPEN")check(!phone,403,"APP_SCOPE");
